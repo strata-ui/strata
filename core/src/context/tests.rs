@@ -228,3 +228,48 @@ fn window_property_changes_reach_the_platform() {
     assert_eq!(types(&events), [event_type::WINDOW_RESIZED]);
     assert_eq!(events[0].v[0], 300.0f32.to_bits());
 }
+
+#[test]
+fn negative_timeouts_other_than_minus_one_are_rejected() {
+    let ctx = started();
+    let mut out = vec![0u8; MIN_EVENT_BUFFER];
+    assert_eq!(ctx.frame(-2, &mut out).unwrap_err(), Error::InvalidArgument);
+    assert_eq!(
+        ctx.frame(i32::MIN, &mut out).unwrap_err(),
+        Error::InvalidArgument
+    );
+}
+
+#[test]
+fn embedded_never_blocks_and_opens_no_event_loop() {
+    let ctx = Context::new(&Config {
+        flags: init_flags::EMBEDDED,
+        ..config()
+    })
+    .unwrap();
+    let mut out = vec![0u8; MIN_EVENT_BUFFER];
+    ctx.frame(0, &mut out).unwrap();
+    let start = Instant::now();
+    assert_eq!(ctx.frame(-1, &mut out).unwrap().events, 0);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn shutdown_works_after_a_poisoned_lock() {
+    let ctx = started();
+    let other = ctx.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = other.shared.pending.lock();
+        panic!("poison the pending lock");
+    })
+    .join();
+    assert!(ctx.shared.pending.is_poisoned());
+    ctx.shutdown().unwrap();
+    assert!(
+        ctx.shared
+            .backend
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+    );
+}

@@ -11,7 +11,7 @@ mod desktop;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use thread_bound::ThreadBound;
+pub(crate) use thread_bound::ThreadBound;
 
 /// Wakes a blocking [`Backend::pump`] from any thread (spec 02.2: a submit wakes `strata_frame`).
 pub type Waker = Arc<dyn Fn() + Send + Sync>;

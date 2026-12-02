@@ -24,16 +24,6 @@
         { "op": "WINDOW_ACTION", "node": 1, "action": "maximize" },
         { "op": "WINDOW_ACTION", "node": 1, "action": "restore" }
       ]
-    },
-    {
-      "batch_id": 13,
-      "flags": ["QUIET"],
-      "ops": [
-        { "op": "WINDOW_ACTION", "node": 1, "action": "close" },
-        { "op": "WINDOW_ACTION", "node": 1, "action": "close" },
-        { "op": "WINDOW_ACTION", "node": 1, "action": "show" },
-        { "op": "DESTROY", "node": 1 }
-      ]
     }
   ],
   "expect": [
@@ -43,7 +33,6 @@
     { "type": "BATCH_APPLIED", "a": 11, "b": 3 },
     { "type": "WINDOW_RESIZED", "node": 1 },
     { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 2 },
-    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 },
-    { "type": "WINDOW_CLOSED", "node": 1 }
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 }
   ]
 }

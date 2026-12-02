@@ -42,17 +42,22 @@ impl Headless {
                     // headless windows have scale 1 and exactly the requested size
                     out.push(PlatformEvent::Resized(id, spec.size, 1.0));
                 }
-                let state = self
-                    .windows
-                    .get(&id)
-                    .map_or(window_state::NORMAL, |(_, s)| *s);
-                self.windows.insert(id, (spec, state));
+                // a changed window_state property is applied like the matching action
+                let (old_state, wanted) = match self.windows.get(&id) {
+                    Some((old, s)) if old.state == spec.state => (*s, *s),
+                    Some((_, s)) => (*s, spec.state),
+                    None => (window_state::NORMAL, spec.state),
+                };
+                if wanted != old_state {
+                    out.push(PlatformEvent::StateChanged(id, wanted));
+                }
+                self.windows.insert(id, (spec, wanted));
             }
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
             }
             WindowOp::Request(id, request) => {
-                let Some((_, state)) = self.windows.get_mut(&id) else {
+                let Some((spec, state)) = self.windows.get_mut(&id) else {
                     return;
                 };
                 let new_state = match request {
@@ -70,6 +75,8 @@ impl Headless {
                 };
                 if *state != new_state {
                     *state = new_state;
+                    // like the desktop: the platform's state counts as applied
+                    spec.state = new_state;
                     out.push(PlatformEvent::StateChanged(id, new_state));
                 }
             }
