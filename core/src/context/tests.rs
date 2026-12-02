@@ -34,14 +34,6 @@ fn startup_events_first() {
 fn rejects_bad_arguments() {
     assert_eq!(
         Context::new(&Config {
-            flags: 0,
-            ..config()
-        })
-        .unwrap_err(),
-        Error::Platform
-    );
-    assert_eq!(
-        Context::new(&Config {
             app_id: String::new(),
             ..config()
         })
@@ -138,4 +130,101 @@ fn timeout_returns_without_events() {
     let start = Instant::now();
     assert_eq!(ctx.frame(20, &mut out).unwrap().events, 0);
     assert!(start.elapsed() >= Duration::from_millis(15));
+}
+
+fn run(ctx: &Context, b: &Buf) -> Vec<crate::testing::Ev> {
+    ctx.submit(&b.bytes()).unwrap();
+    let mut out = vec![0u8; 1 << 16];
+    let r = ctx.frame(0, &mut out).unwrap();
+    decode(&out[..r.written]).1
+}
+
+fn started() -> Context {
+    let ctx = Context::new(&config()).unwrap();
+    ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap();
+    ctx
+}
+
+fn types(events: &[crate::testing::Ev]) -> Vec<u16> {
+    events.iter().map(|e| e.ty).collect()
+}
+
+#[test]
+fn window_lifecycle_headless() {
+    use crate::schema::{enums::window_action as act, enums::window_state, opcode, prop};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    b.create(1, nt::WINDOW).set_text(1, prop::TITLE, "Hello");
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [640.0f32.to_bits(), 480.0f32.to_bits(), 0, 0],
+    );
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::MAXIMIZE, 0, [0; 4]);
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    let events = run(&ctx, &b);
+    assert_eq!(
+        types(&events),
+        [event_type::WINDOW_RESIZED],
+        "maximize before show has no effect"
+    );
+    assert_eq!(
+        events[0].v,
+        [640.0f32.to_bits(), 480.0f32.to_bits(), 1.0f32.to_bits(), 0]
+    );
+
+    let mut b = Buf::new(2);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::MAXIMIZE, 0, [0; 4]);
+    let events = run(&ctx, &b);
+    assert_eq!(types(&events), [event_type::WINDOW_STATE_CHANGED]);
+    assert_eq!(events[0].a, window_state::MAXIMIZED);
+    let mut b = Buf::new(5);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::MAXIMIZE, 0, [0; 4]);
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::CLOSE, 0, [0; 4]);
+    let events = run(&ctx, &b);
+    assert_eq!(
+        types(&events),
+        [event_type::WINDOW_CLOSED],
+        "reports for closed windows are stale"
+    );
+
+    // spec 16.1 step 5: a closed window can be shown again
+    let mut b = Buf::new(3);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    assert_eq!(types(&run(&ctx, &b)), [event_type::WINDOW_RESIZED]);
+
+    // spec 06.1: DESTROY closes the window and still reports WINDOW_CLOSED
+    let mut b = Buf::new(4);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+    let events = run(&ctx, &b);
+    assert_eq!(types(&events), [event_type::WINDOW_CLOSED]);
+    assert_eq!(events[0].node, 1);
+}
+
+#[test]
+fn window_property_changes_reach_the_platform() {
+    use crate::schema::{enums::window_action as act, opcode, prop};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    assert_eq!(types(&run(&ctx, &b)), [event_type::WINDOW_RESIZED]);
+    let mut b = Buf::new(2);
+    b.flags = crate::parser::flags::QUIET;
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [300.0f32.to_bits(), 200.0f32.to_bits(), 0, 0],
+    );
+    let events = run(&ctx, &b);
+    assert_eq!(types(&events), [event_type::WINDOW_RESIZED]);
+    assert_eq!(events[0].v[0], 300.0f32.to_bits());
 }

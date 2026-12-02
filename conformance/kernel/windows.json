@@ -1,0 +1,49 @@
+{
+  "id": "kernel/windows",
+  "spec": "16-windows-overlays.md#161-window-lifecycle",
+  "batches": [
+    {
+      "batch_id": 11,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "SET_DATA", "node": 1, "prop": "title", "value": "Hello, Strata" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [320, 240] },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "minimize" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" },
+        { "op": "WINDOW_ACTION", "node": 2, "action": "show" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": 99 },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "begin_move" }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "WINDOW_ACTION", "node": 1, "action": "maximize" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "restore" }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "WINDOW_ACTION", "node": 1, "action": "close" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "close" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" },
+        { "op": "DESTROY", "node": 1 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "WRONG_NODE_TYPE", "a": 6, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 7, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 8, "node": 1 },
+    { "type": "BATCH_APPLIED", "a": 11, "b": 3 },
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 2 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 },
+    { "type": "WINDOW_CLOSED", "node": 1 }
+  ]
+}
