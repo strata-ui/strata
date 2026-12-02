@@ -1,0 +1,439 @@
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::cast_possible_truncation,
+    reason = "test runner: malformed test data must fail loudly; JSON numbers are narrowed on purpose"
+)]
+
+//! Conformance runner of the Rust core (spec 27.1): `conformance/writer` checks the neutral
+//! operation encoding used here against the expected bytes, `conformance/kernel` runs command
+//! buffers through a headless context and compares the events.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value as Json;
+use strata::context::init_flags;
+use strata::schema::{
+    COMMAND_MAGIC, DiagnosticCode, ENUMS, FORMAT_VERSION, NodeType, PropertyInfo, ValueType, enums,
+    event_type, opcode, query_kind,
+};
+use strata::{Config, Context};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance")
+}
+
+fn cases(part: &str) -> Vec<(PathBuf, Json)> {
+    let mut out: Vec<(PathBuf, Json)> = std::fs::read_dir(root().join(part))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| {
+            let json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            (p, json)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+// --- Neutral operations to bytes -------------------------------------------------------------
+
+#[derive(Default)]
+struct Writer {
+    records: Vec<[u32; 8]>,
+    data: Vec<u8>,
+}
+
+fn u(j: &Json, key: &str) -> u32 {
+    j.get(key)
+        .and_then(Json::as_u64)
+        .map_or(0, |v| u32::try_from(v).unwrap())
+}
+
+fn f(v: &Json) -> u32 {
+    let x = match v {
+        Json::String(s) if s == "NaN" => f32::NAN,
+        Json::String(s) if s == "inf" => f32::INFINITY,
+        _ => v.as_f64().unwrap() as f32,
+    };
+    x.to_bits()
+}
+
+fn enum_value(enum_name: &str, value: &Json) -> u32 {
+    if let Some(n) = value.as_u64() {
+        return u32::try_from(n).unwrap();
+    }
+    let name = value.as_str().unwrap();
+    let info = ENUMS.iter().find(|e| e.name == enum_name).unwrap();
+    // flags as "a|b"
+    name.split('|')
+        .map(|part| {
+            lookup_enum(info.name, part).unwrap_or_else(|| panic!("{enum_name} has no {part}"))
+        })
+        .fold(0, |acc, v| if info.flags { acc | v } else { v })
+}
+
+fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
+    match enum_name {
+        "StateMask" => enums::state_mask::from_name(value),
+        "WindowAction" => enums::window_action::from_name(value),
+        "Display" => enums::display::from_name(value),
+        "FlexDirection" => enums::flex_direction::from_name(value),
+        "Unit" => enums::unit::from_name(value),
+        "EventMask" => enums::event_mask::from_name(value),
+        other => panic!("runner: add enum {other} to lookup_enum"),
+    }
+}
+
+fn state(op: &Json) -> u32 {
+    op.get("state").map_or(0, |s| enum_value("StateMask", s))
+}
+
+fn prop(op: &Json) -> &'static PropertyInfo {
+    let name = op["prop"].as_str().unwrap();
+    PropertyInfo::by_name(name).unwrap_or_else(|| panic!("unknown property {name}"))
+}
+
+/// spec 04.1: encodes a JSON value for `SET` according to the property type.
+fn fixed(info: &PropertyInfo, v: &Json) -> [u32; 4] {
+    let arr = |n: usize| -> [u32; 4] {
+        let mut w = [0; 4];
+        for (i, x) in v.as_array().unwrap().iter().take(n).enumerate() {
+            w[i] = f(x);
+        }
+        w
+    };
+    match info.ty {
+        ValueType::F32 => [f(v), 0, 0, 0],
+        ValueType::Bool => [u32::from(v.as_bool().unwrap()), 0, 0, 0],
+        ValueType::I32 => [
+            u32::from_ne_bytes(i32::try_from(v.as_i64().unwrap()).unwrap().to_ne_bytes()),
+            0,
+            0,
+            0,
+        ],
+        ValueType::U32 | ValueType::Node | ValueType::Resource => {
+            [u32::try_from(v.as_u64().unwrap()).unwrap(), 0, 0, 0]
+        }
+        ValueType::Enum(e) | ValueType::Flags(e) => {
+            [enum_value(e.info().unwrap().name, v), 0, 0, 0]
+        }
+        ValueType::Color | ValueType::Vec4 | ValueType::Rect => arr(4),
+        ValueType::Vec2 => arr(2),
+        ValueType::Length => match v {
+            Json::Object(o) => [
+                o.get("value").map_or(0, f),
+                enum_value("Unit", &o["unit"]),
+                0,
+                0,
+            ],
+            _ => [f(v), enums::unit::PX, 0, 0],
+        },
+        ValueType::Gridline => arr(3),
+        ValueType::String | ValueType::Data(_) => panic!("{} needs SET_DATA", info.name),
+    }
+}
+
+impl Writer {
+    fn rec(&mut self, op: u16, prop: u16, node: u32, a: u32, b: u32, v: [u32; 4]) {
+        self.records.push([
+            u32::from(op) | (u32::from(prop) << 16),
+            node,
+            a,
+            b,
+            v[0],
+            v[1],
+            v[2],
+            v[3],
+        ]);
+    }
+
+    fn data(&mut self, bytes: &[u8]) -> [u32; 2] {
+        let at = u32::try_from(self.data.len()).unwrap();
+        self.data.extend_from_slice(bytes);
+        self.data.resize(self.data.len().next_multiple_of(4), 0);
+        [at, u32::try_from(bytes.len()).unwrap()]
+    }
+
+    fn op(&mut self, op: &Json) {
+        let name = op["op"].as_str().unwrap();
+        let node = u(op, "node");
+        match name {
+            "CREATE" => {
+                let ty = NodeType::from_name(op["type"].as_str().unwrap()).unwrap() as u32;
+                self.rec(opcode::CREATE, 0, node, ty, 0, [0; 4]);
+            }
+            "APPEND" => self.rec(
+                opcode::APPEND,
+                0,
+                node,
+                u(op, "child"),
+                u(op, "slot"),
+                [0; 4],
+            ),
+            "INSERT_BEFORE" => self.rec(
+                opcode::INSERT_BEFORE,
+                0,
+                node,
+                u(op, "child"),
+                u(op, "before"),
+                [0; 4],
+            ),
+            "DESTROY" | "DETACH" => {
+                self.rec(opcode::from_name(name).unwrap(), 0, node, 0, 0, [0; 4]);
+            }
+            "DESTROY_CHILDREN" => {
+                self.rec(opcode::DESTROY_CHILDREN, 0, node, 0, u(op, "slot"), [0; 4]);
+            }
+            "SET" => {
+                let info = prop(op);
+                self.rec(
+                    opcode::SET,
+                    info.id,
+                    node,
+                    0,
+                    state(op),
+                    fixed(info, &op["value"]),
+                );
+            }
+            "SET_DATA" => {
+                let info = prop(op);
+                let [o, l] = self.data(op["value"].as_str().unwrap().as_bytes());
+                self.rec(opcode::SET_DATA, info.id, node, 0, state(op), [o, l, 0, 0]);
+            }
+            "RESET" => {
+                let id = op.get("prop").map_or(0, |_| prop(op).id);
+                let b = if op.get("all_states").is_some() {
+                    u32::MAX
+                } else {
+                    state(op)
+                };
+                self.rec(opcode::RESET, id, node, 0, b, [0; 4]);
+            }
+            "SET_BULK" => {
+                let info = prop(op);
+                let entries = op["entries"].as_array().unwrap();
+                let mut bytes = Vec::new();
+                for e in entries {
+                    bytes.extend(u32::try_from(e[0].as_u64().unwrap()).unwrap().to_le_bytes());
+                    for w in fixed(info, &e[1]) {
+                        bytes.extend(w.to_le_bytes());
+                    }
+                }
+                let [o, l] = self.data(&bytes);
+                let count = op
+                    .get("count")
+                    .map_or(u32::try_from(entries.len()).unwrap(), |c| {
+                        u32::try_from(c.as_u64().unwrap()).unwrap()
+                    });
+                self.rec(opcode::SET_BULK, info.id, 0, count, state(op), [o, l, 0, 0]);
+            }
+            "WINDOW_ACTION" => self.rec(
+                opcode::WINDOW_ACTION,
+                0,
+                node,
+                enum_value("WindowAction", &op["action"]),
+                0,
+                [0; 4],
+            ),
+            "MARK" => self.rec(opcode::MARK, 0, 0, u(op, "marker"), 0, [0; 4]),
+            "QUERY" => {
+                let kind = query_kind::from_name(op["kind"].as_str().unwrap()).unwrap();
+                self.rec(opcode::QUERY, 0, node, kind, u(op, "request"), [0; 4]);
+            }
+            "RAW" => {
+                let v: Vec<u32> = op.get("v").map_or(vec![0; 4], |v| {
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
+                        .collect()
+                });
+                let p = u16::try_from(u(op, "prop")).unwrap();
+                self.rec(
+                    u16::try_from(u(op, "opcode")).unwrap(),
+                    p,
+                    node,
+                    u(op, "a"),
+                    u(op, "b"),
+                    [v[0], v[1], v[2], v[3]],
+                );
+            }
+            other => panic!("runner: unknown neutral op {other}"),
+        }
+    }
+
+    fn finish(&self, batch_id: u32, flags: u16) -> Vec<u8> {
+        let n = u32::try_from(self.records.len()).unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(&COMMAND_MAGIC);
+        out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        for w in [
+            n,
+            32 + 32 * n,
+            u32::try_from(self.data.len()).unwrap(),
+            batch_id,
+            0,
+            0,
+        ] {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        for r in &self.records {
+            let head = r[0];
+            out.extend_from_slice(&u16::try_from(head & 0xFFFF).unwrap().to_le_bytes());
+            out.extend_from_slice(&u16::try_from(head >> 16).unwrap().to_le_bytes());
+            for w in &r[1..] {
+                out.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&self.data);
+        out
+    }
+}
+
+fn buffer_flags(j: &Json) -> u16 {
+    let names = j
+        .get("flags")
+        .and_then(Json::as_array)
+        .cloned()
+        .unwrap_or_default();
+    names.iter().fold(0, |acc, n| {
+        acc | match n.as_str().unwrap() {
+            "STRICT" => 1,
+            "QUIET" => 2,
+            "VALIDATE" => 4,
+            other => panic!("unknown flag {other}"),
+        }
+    }) | j
+        .get("flags")
+        .and_then(Json::as_u64)
+        .map_or(0, |v| u16::try_from(v).unwrap())
+}
+
+fn encode(batch: &Json) -> Vec<u8> {
+    let mut w = Writer::default();
+    for op in batch["ops"].as_array().unwrap() {
+        w.op(op);
+    }
+    w.finish(u(batch, "batch_id"), buffer_flags(batch))
+}
+
+#[test]
+fn writer() {
+    for (path, case) in cases("writer") {
+        let expected = std::fs::read(path.with_extension("bin")).unwrap();
+        assert_eq!(encode(&case), expected, "{}", case["id"]);
+    }
+}
+
+// --- Kernel ----------------------------------------------------------------------------------
+
+struct Event {
+    ty: u16,
+    sub: u16,
+    node: u32,
+    a: u32,
+    b: u32,
+}
+
+fn word(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+}
+
+fn decode(buf: &[u8]) -> Vec<Event> {
+    (0..word(buf, 8) as usize)
+        .map(|i| {
+            let at = 32 + 32 * i;
+            Event {
+                ty: u16::from_le_bytes([buf[at], buf[at + 1]]),
+                sub: u16::from_le_bytes([buf[at + 2], buf[at + 3]]),
+                node: word(buf, at + 4),
+                a: word(buf, at + 8),
+                b: word(buf, at + 12),
+            }
+        })
+        .collect()
+}
+
+fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
+    let ty = event_type::from_name(want["type"].as_str().unwrap()).unwrap();
+    assert_eq!(got.ty, ty, "{id}: event {i} type");
+    if let Some(code) = want.get("code") {
+        let code = DiagnosticCode::from_name(code.as_str().unwrap()).unwrap();
+        assert_eq!(got.b, code as u32, "{id}: event {i} diagnostic code");
+        assert_eq!(
+            u32::from(got.sub),
+            code.severity(),
+            "{id}: event {i} severity"
+        );
+    }
+    for (key, value) in [
+        ("node", got.node),
+        ("a", got.a),
+        ("b", got.b),
+        ("sub", u32::from(got.sub)),
+    ] {
+        if let Some(w) = want.get(key).and_then(Json::as_u64) {
+            assert_eq!(u64::from(value), w, "{id}: event {i} field {key}");
+        }
+    }
+}
+
+#[test]
+fn kernel() {
+    let config = Config {
+        flags: init_flags::HEADLESS,
+        app_id: "dev.strata.conformance".into(),
+        app_name: "Conformance".into(),
+        ..Config::default()
+    };
+    let cases = cases("kernel");
+    assert!(!cases.is_empty());
+    for (_, case) in cases {
+        let id = case["id"].as_str().unwrap();
+        assert!(
+            case["spec"].is_string(),
+            "{id}: every test names its spec section (spec 27.1)"
+        );
+        let ctx = Context::new(&config).unwrap();
+        let mut out = vec![0u8; 1 << 20];
+        let startup = ctx.frame(0, &mut out).unwrap();
+        assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
+        for batch in case["batches"].as_array().unwrap() {
+            let bytes = match batch.get("hex") {
+                Some(h) => hex(h.as_str().unwrap()),
+                None => encode(batch),
+            };
+            let result = ctx.submit(&bytes).map_err(strata::Error::code);
+            let want = batch.get("submit").and_then(Json::as_i64).unwrap_or(0);
+            assert_eq!(
+                result.err().map_or(0, i64::from),
+                want,
+                "{id}: return code of strata_submit"
+            );
+        }
+        let mut events = Vec::new();
+        loop {
+            let r = ctx.frame(0, &mut out).unwrap();
+            if r.events == 0 {
+                break;
+            }
+            events.extend(decode(&out[..r.written]));
+        }
+        let want = case["expect"].as_array().unwrap();
+        assert_eq!(events.len(), want.len(), "{id}: number of events");
+        for (i, (got, w)) in events.iter().zip(want).enumerate() {
+            check_event(id, i, got, w);
+        }
+    }
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    let digits: Vec<u8> = text.bytes().filter(u8::is_ascii_hexdigit).collect();
+    digits
+        .chunks(2)
+        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
+        .collect()
+}

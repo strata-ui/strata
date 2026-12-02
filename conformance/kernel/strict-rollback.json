@@ -1,0 +1,35 @@
+{
+  "id": "kernel/strict-rollback",
+  "spec": "03-buffer-format.md#32-flags",
+  "batches": [
+    {
+      "batch_id": 4,
+      "flags": ["STRICT"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "box" },
+        { "op": "MARK", "marker": 7 },
+        { "op": "SET", "node": 1, "prop": "opacity", "value": "NaN" }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "CREATE", "node": 1, "type": "box" }]
+    },
+    {
+      "batch_id": 6,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DESTROY", "node": 1 },
+        { "op": "DESTROY", "node": 1 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 2, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "BATCH_REJECTED" },
+    { "type": "BATCH_APPLIED", "a": 4, "b": 1 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_NODE", "a": 1, "node": 1 },
+    { "type": "BATCH_APPLIED", "a": 6, "b": 1 }
+  ]
+}

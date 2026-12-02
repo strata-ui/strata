@@ -1,0 +1,31 @@
+{
+  "id": "kernel/set-bulk",
+  "spec": "06-commands.md#62-properties",
+  "batches": [
+    {
+      "batch_id": 8,
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "box" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        {
+          "op": "SET_BULK",
+          "prop": "opacity",
+          "entries": [
+            [1, 0.25],
+            [9, 0.5],
+            [2, "NaN"]
+          ]
+        },
+        { "op": "SET_BULK", "prop": "opacity", "count": 4, "entries": [[1, 0.25]] },
+        { "op": "SET_BULK", "prop": "text", "entries": [] }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_NODE", "a": 2, "node": 9 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 2, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "DATA_OUT_OF_RANGE", "a": 3 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 4 },
+    { "type": "BATCH_APPLIED", "a": 8, "b": 4 }
+  ]
+}

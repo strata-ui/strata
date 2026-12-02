@@ -1,0 +1,23 @@
+{
+  "id": "kernel/mark-and-query",
+  "spec": "09-queries.md#91-sequence",
+  "batches": [
+    {
+      "batch_id": 10,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "box" },
+        { "op": "MARK", "marker": 42 },
+        { "op": "QUERY", "node": 1, "kind": "node_state", "request": 5 },
+        { "op": "QUERY", "node": 77, "kind": "node_state", "request": 6 },
+        { "op": "QUERY", "node": 1, "kind": "node_rect", "request": 7 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "MARK_REACHED", "a": 42, "b": 10 },
+    { "type": "QUERY_RESULT", "b": 5, "a": 0, "node": 1 },
+    { "type": "QUERY_RESULT", "b": 6, "a": 1, "node": 77 },
+    { "type": "QUERY_RESULT", "b": 7, "a": 2, "node": 1 }
+  ]
+}

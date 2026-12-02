@@ -1,0 +1,30 @@
+{
+  "id": "kernel/tree-rules",
+  "spec": "05-data-model.md#53-tree-rules",
+  "batches": [
+    {
+      "batch_id": 1,
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "text" },
+        { "op": "CREATE", "node": 4, "type": "window" },
+        { "op": "APPEND", "node": 1, "child": 2, "slot": 0 },
+        { "op": "APPEND", "node": 2, "child": 3, "slot": 0 },
+        { "op": "APPEND", "node": 3, "child": 2, "slot": 0 },
+        { "op": "APPEND", "node": 2, "child": 4, "slot": 0 },
+        { "op": "APPEND", "node": 3, "child": 1, "slot": 0 },
+        { "op": "APPEND", "node": 1, "child": 2, "slot": 1 },
+        { "op": "INSERT_BEFORE", "node": 1, "child": 3, "before": 99 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "INVALID_PARENT", "a": 6, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_PARENT", "a": 7, "node": 4 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_PARENT", "a": 8, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 9, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_NODE", "a": 10, "node": 99 },
+    { "type": "BATCH_APPLIED", "a": 1, "b": 5 }
+  ]
+}

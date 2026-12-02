@@ -1,0 +1,18 @@
+# Editor defaults that match the formatters (rustfmt, ruff, Prettier). https://editorconfig.org
+# Canonical for all Strata repositories, synced verbatim. Rules: docs/rules/codestyle-general.md.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+max_line_length = 100
+
+[*.{cjs,css,html,js,json,jsonc,md,mjs,mts,cts,ts,tsx,yaml,yml}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab

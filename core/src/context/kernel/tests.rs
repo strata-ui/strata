@@ -1,0 +1,252 @@
+use super::*;
+use crate::parser::Batch;
+use crate::schema::DiagnosticCode as D;
+use crate::schema::{DiagnosticCode, enums::node_type as nt};
+use crate::testing::{Buf, Ev, decode};
+
+fn kernel() -> Kernel {
+    Kernel::new(true, enums::renderer::SOFTWARE)
+}
+
+fn run(k: &mut Kernel, buf: &Buf) -> Vec<Ev> {
+    k.apply(&Batch::new(&buf.bytes()).unwrap());
+    let mut out = vec![0u8; 1 << 16];
+    let written = k.write_events(&mut out).unwrap();
+    decode(&out[..written.bytes]).1
+}
+
+fn diag_codes(events: &[Ev]) -> Vec<u32> {
+    events
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| e.b)
+        .collect()
+}
+
+#[test]
+fn hello_applies_without_errors() {
+    let mut k = kernel();
+    k.apply(&Batch::new(include_bytes!("../../../../conformance/writer/hello.bin")).unwrap());
+    let mut out = vec![0u8; 4096];
+    let w = k.write_events(&mut out).unwrap();
+    let (_, events) = decode(&out[..w.bytes]);
+    // WINDOW_ACTION is not implemented yet and reports an info diagnostic
+    assert_eq!(
+        diag_codes(&events),
+        [DiagnosticCode::UnsupportedOnPlatform as u32]
+    );
+    let applied = events.last().unwrap();
+    assert_eq!(
+        (applied.ty, applied.a, applied.b),
+        (event_type::BATCH_APPLIED, 1, 0)
+    );
+    let text = k.nodes().slot(NodeId(2)).unwrap();
+    assert_eq!(k.nodes().parent(text), k.nodes().slot(NodeId(1)));
+}
+
+#[test]
+fn errors_are_skipped_and_counted() {
+    let mut k = kernel();
+    let mut b = Buf::new(7);
+    b.create(1, nt::BOX)
+        .create(1, nt::BOX)
+        .append(1, 99)
+        .create(0, nt::BOX)
+        .create(2, nt::APP);
+    b.set_f32(1, 0x7FFF, 1.0).rec(0x7777, 0, 0, 0, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    let want = [
+        D::NodeExists,
+        D::UnknownNode,
+        D::InvalidValue,
+        D::InvalidValue,
+        D::UnknownProperty,
+        D::UnknownOpcode,
+    ];
+    assert_eq!(diag_codes(&events), want.map(|d| d as u32));
+    let first = &events[0];
+    assert_eq!(
+        (
+            first.sub,
+            first.a,
+            first.v[0],
+            u16::try_from(first.v[1]).unwrap()
+        ),
+        (2, 1, 7, opcode::CREATE)
+    );
+    assert_eq!(
+        events.last().map(|e| (e.ty, e.b)),
+        Some((event_type::BATCH_APPLIED, 4))
+    );
+    assert!(k.nodes().slot(NodeId(1)).is_some());
+}
+
+#[test]
+fn strict_rolls_back() {
+    let mut k = kernel();
+    let mut b = Buf::new(3);
+    b.flags = flags::STRICT;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .append(1, 2)
+        .append(2, 1)
+        .rec(opcode::MARK, 0, 0, 5, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [
+            DiagnosticCode::InvalidParent as u32,
+            DiagnosticCode::BatchRejected as u32
+        ]
+    );
+    assert!(
+        events.iter().all(|e| e.ty != event_type::MARK_REACHED),
+        "events of a rejected batch are dropped"
+    );
+    assert!(k.nodes().slot(NodeId(1)).is_none());
+}
+
+#[test]
+fn quiet_suppresses_batch_applied() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::BOX);
+    assert!(run(&mut k, &b).is_empty());
+}
+
+#[test]
+fn set_data_validation() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::TEXT).set_text(1, prop::TEXT, "Hello");
+    b.rec(opcode::SET_DATA, prop::TEXT, 1, 0, 0, [0, 999, 0, 0]);
+    let bad = b.data(&[0xFF, 0xFE]);
+    b.rec(
+        opcode::SET_DATA,
+        prop::TEXT,
+        1,
+        0,
+        0,
+        [bad[0], bad[1], 0, 0],
+    );
+    b.rec(opcode::SET, prop::TEXT, 1, 0, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [D::DataOutOfRange, D::MalformedData, D::InvalidValue].map(|d| d as u32)
+    );
+    let slot = k.nodes().slot(NodeId(1)).unwrap();
+    let info = PropertyInfo::get(prop::TEXT).unwrap();
+    assert!(matches!(k.effective(slot, info), Resolved::Set(Value::Data(d)) if &**d == b"Hello"));
+}
+
+#[test]
+fn applicability_and_app_node() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::TEXT).set_f32(1, prop::OPACITY, 0.5);
+    b.set(1, prop::APP_BADGE_COUNT, 0, [3, 0, 0, 0]);
+    b.set(NodeId::APP.0, prop::APP_BADGE_COUNT, 0, [3, 0, 0, 0]);
+    b.set_f32(NodeId::APP.0, prop::OPACITY, 0.5);
+    b.rec(opcode::DESTROY, 0, NodeId::APP.0, 0, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [
+            D::PropertyNotApplicable,
+            D::PropertyNotApplicable,
+            D::WrongNodeType
+        ]
+        .map(|d| d as u32)
+    );
+}
+
+#[test]
+fn set_bulk_per_entry_errors() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::BOX).create(2, nt::BOX);
+    let mut entries = Vec::new();
+    for (node, value) in [(1u32, 0.25f32), (5, 0.5), (2, f32::NAN)] {
+        entries.extend(node.to_le_bytes());
+        entries.extend(value.to_bits().to_le_bytes());
+        entries.extend([0u8; 12]);
+    }
+    let r = b.data(&entries);
+    b.rec(opcode::SET_BULK, prop::OPACITY, 0, 3, 0, [r[0], r[1], 0, 0]);
+    b.rec(opcode::SET_BULK, prop::OPACITY, 0, 4, 0, [r[0], r[1], 0, 0]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [D::UnknownNode, D::InvalidValue, D::DataOutOfRange].map(|d| d as u32)
+    );
+    let info = PropertyInfo::get(prop::OPACITY).unwrap();
+    let slot = k.nodes().slot(NodeId(1)).unwrap();
+    assert_eq!(
+        k.effective(slot, info),
+        Resolved::Set(&Value::Fixed([0.25f32.to_bits(), 0, 0, 0]))
+    );
+}
+
+#[test]
+fn disabled_is_inherited_as_state() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .create(3, nt::BOX)
+        .append(1, 2)
+        .append(2, 3);
+    b.set(2, prop::DISABLED, 0, [1, 0, 0, 0]);
+    b.set_f32(3, prop::OPACITY, 1.0).set(
+        3,
+        prop::OPACITY,
+        enums::state_mask::DISABLED,
+        [0.5f32.to_bits(), 0, 0, 0],
+    );
+    b.rec(opcode::QUERY, 0, 3, query_kind::NODE_STATE, 42, [0; 4]);
+    let events = run(&mut k, &b);
+    let q = events
+        .iter()
+        .find(|e| e.ty == event_type::QUERY_RESULT)
+        .unwrap();
+    assert_eq!(
+        (q.a, q.b, q.v[0]),
+        (enums::query_status::OK, 42, enums::state_mask::DISABLED)
+    );
+    let slot = k.nodes().slot(NodeId(3)).unwrap();
+    let info = PropertyInfo::get(prop::OPACITY).unwrap();
+    assert_eq!(
+        k.effective(slot, info),
+        Resolved::Set(&Value::Fixed([0.5f32.to_bits(), 0, 0, 0]))
+    );
+}
+
+#[test]
+fn diagnostics_are_merged_per_code() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    for _ in 0..40 {
+        b.rec(opcode::DESTROY, 0, 12345, 0, 0, [0; 4]);
+    }
+    let events = run(&mut k, &b);
+    assert_eq!(diag_codes(&events).len(), 17);
+    assert_eq!(
+        events.last().map(|e| e.b),
+        Some(40),
+        "all errors are counted"
+    );
+}
+
+#[test]
+fn events_of_destroyed_nodes_are_dropped() {
+    let mut k = kernel();
+    let mut e = Event::new(event_type::LAYOUT);
+    e.node = 1;
+    e.node_bound = true;
+    k.events.push(e);
+    let mut out = vec![0u8; 4096];
+    let w = k.write_events(&mut out).unwrap();
+    assert_eq!(w.count, 0);
+}

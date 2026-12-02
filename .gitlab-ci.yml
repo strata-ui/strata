@@ -1,0 +1,57 @@
+# CI of strata/strata. Language jobs come from the reusable files in .gitlab/ci/, which satellite
+# repositories include from strata/strata at their pinned commit (docs/rules/repositories.md).
+# Jobs for code that does not exist yet skip themselves (`rules:exists`) until it appears.
+# Merge request metadata checks are in .gitlab/ci/mr.yml.
+#
+# Runner tags: every job asks for `linux`, rust:build also for `windows` and `macos`. The tags must
+# match the runners registered on the GitLab instance; change them here and in the inputs of
+# .gitlab/ci/rust.yml if the instance uses other names.
+# NOTE: images are referenced by tag until their digests are pinned (dependencies.md).
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+default:
+  interruptible: true # newer pipelines of the same ref cancel older ones (project setting on)
+
+include:
+  - local: .gitlab/ci/rules.yml
+  - local: .gitlab/ci/mr.yml
+  - local: .gitlab/ci/python.yml
+  - local: .gitlab/ci/typescript.yml
+  - local: .gitlab/ci/rust.yml
+    inputs:
+      runners: [linux, windows, macos] # spec 29.5 step 1
+      miri: true
+      fuzz: true
+
+schema:
+  # Schema tables up to date (N4).
+  image: python:3.11-bookworm # minimum for tools/schema_tool.py
+  tags: [linux]
+  rules:
+    - exists:
+        - tools/schema_tool.py
+  script:
+    - python3 tools/schema_tool.py verify
+
+generated:
+  # Generated bindings up to date (N4, spec 23.2).
+  image: rust:1-bookworm
+  tags: [linux]
+  rules:
+    - exists:
+        - tools/strata-gen/Cargo.toml
+  script:
+    - rustup toolchain install # the version pinned in rust-toolchain.toml
+    - cargo run --locked -p strata-gen -- --lang python --out bindings/python/strata/_generated
+    - cargo run --locked -p strata-gen -- --lang rust --out bindings/rust/strata/src/generated
+    - cargo run --locked -p strata-gen -- --lang typescript --out bindings/typescript/src/generated
+    - git add --intent-to-add --all
+    - git diff --exit-code
+
+# Planned: a benchmark job with the 5 % regression gate of spec 27.2, added together with the
+# first benchmark in bench/ (docs/rules/performance.md, "Measuring").

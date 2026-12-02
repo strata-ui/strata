@@ -1,0 +1,3 @@
+# Line endings: LF everywhere (.editorconfig); the schema hash is computed over LF text.
+* text=auto eol=lf
+*.bin binary

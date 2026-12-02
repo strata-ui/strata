@@ -1,0 +1,6 @@
+# Prettier checks every file type it understands except the paths below.
+# The spec's generated tables are maintained by tools/schema_tool.py, the schema is formatted by hand.
+spec/
+schema/
+# Conformance vectors are data; their exact bytes and layout are part of the test.
+conformance/

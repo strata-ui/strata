@@ -1,0 +1,26 @@
+{
+  "include": ["bindings/python", "conformance", "examples", "tools", ".gitlab/scripts"],
+  "exclude": ["**/node_modules", "**/__pycache__", "**/.venv", "**/target"],
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "strict",
+  "deprecateTypingAliases": true,
+  "reportImplicitOverride": "error",
+  "reportImportCycles": "error",
+  "reportMissingModuleSource": "error",
+  "reportPropertyTypeMismatch": "error",
+  "reportUninitializedInstanceVariable": "error",
+  "reportUnnecessaryTypeIgnoreComment": "error",
+  "executionEnvironments": [
+    {
+      "root": "tools",
+      "pythonVersion": "3.11"
+    },
+    {
+      "root": ".gitlab/scripts",
+      "pythonVersion": "3.11"
+    },
+    {
+      "root": "."
+    }
+  ]
+}

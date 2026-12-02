@@ -1,0 +1,92 @@
+# Organisation rule checks that no standard tool covers (docs/rules/README.md, "Checks without a
+# dedicated tool"), the soft-limit report and the weekly rule bump of satellites.
+# Included by .gitlab-ci.yml here; satellites include it from strata/strata at their pinned commit
+# (docs/rules/repositories.md). mr.yml and the bump job extend `.strata-canonical` from this file.
+# NOTE: images are referenced by tag until their digests are pinned (dependencies.md).
+
+# Finds the canonical rule files: this checkout in strata ("local"), else a clone of strata at the
+# `canonical_ref` of .strata-rules.toml. Sets STRATA_SOURCE for the job script.
+.strata-canonical:
+  variables:
+    STRATA_CANONICAL_URL: https://code.moddingforge.com/strata/strata.git
+  before_script:
+    - |
+      ref=$(python3 -c 'import tomllib; print(tomllib.load(open(".strata-rules.toml", "rb"))["canonical_ref"])')
+      if [ "$ref" = "local" ]; then
+        STRATA_SOURCE=.
+      else
+        git clone --quiet --filter=blob:none "$STRATA_CANONICAL_URL" .strata-canonical
+        git -C .strata-canonical checkout --quiet "$ref"
+        STRATA_SOURCE=.strata-canonical
+      fi
+      export STRATA_SOURCE
+
+rules:check:
+  extends: .strata-canonical
+  image: python:3.13-bookworm
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - .strata-rules.toml
+  script:
+    # Synced copies, links, marker comments, unsafe placement, crate lints.
+    - python3 "$STRATA_SOURCE/.gitlab/scripts/strata_rules.py" check --source "$STRATA_SOURCE"
+
+rules:soft-limits:
+  extends: .strata-canonical
+  image: python:3.13-bookworm
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - .strata-rules.toml
+  script:
+    # Report only: prints warnings and never fails.
+    - python3 "$STRATA_SOURCE/.gitlab/scripts/strata_rules.py" soft-limits
+
+# Satellites only: a pipeline schedule on the default branch with the variable
+# STRATA_RULES_BUMP=true runs only this job. It moves canonical_ref and the pinned `ref:` lines of
+# .gitlab-ci.yml to strata `master`, rewrites the synced copies and opens the merge request
+# `build(rules): sync organisation rules` through Git push options. Needs the protected, masked
+# CI/CD variable STRATA_RULES_TOKEN: a project access token with role Developer and scope
+# `write_repository` (CI_JOB_TOKEN cannot push). The commit is authored as the project bot
+# (`project_<id>_bot@noreply.<host>`), so the DCO check of strata_rules.py exempts it.
+rules:bump:
+  image: python:3.13-bookworm
+  variables:
+    STRATA_CANONICAL_URL: https://code.moddingforge.com/strata/strata.git
+    STRATA_CANONICAL_BRANCH: master
+  rules:
+    - if: $STRATA_RULES_BUMP == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      exists:
+        - .strata-rules.toml
+  script:
+    - |
+      if [ -z "${STRATA_RULES_TOKEN:-}" ]; then
+        echo "error: set the masked CI/CD variable STRATA_RULES_TOKEN (see .gitlab/ci/rules.yml)" >&2
+        exit 1
+      fi
+      git clone --quiet --filter=blob:none --branch "$STRATA_CANONICAL_BRANCH" \
+        "$STRATA_CANONICAL_URL" .strata-canonical
+      sha=$(git -C .strata-canonical rev-parse HEAD)
+      sed -i "s/^canonical_ref = .*/canonical_ref = \"$sha\"/" .strata-rules.toml
+      # The `ref:` of every include pinned to a full commit SHA moves with it.
+      sed -i "s/^\( *ref: \)[0-9a-f]\{40\}\( *#.*\)\?$/\1$sha\2/" .gitlab-ci.yml
+      python3 .strata-canonical/.gitlab/scripts/strata_rules.py sync --source .strata-canonical
+      if git diff --quiet; then exit 0; fi
+      short=$(printf '%s' "$sha" | cut -c1-12)
+      branch="rules-sync/$short"
+      remote="${CI_SERVER_PROTOCOL}://oauth2:${STRATA_RULES_TOKEN}@${CI_SERVER_FQDN}/${CI_PROJECT_PATH}.git"
+      if git ls-remote --exit-code "$remote" "refs/heads/$branch" >/dev/null; then exit 0; fi
+      git switch -c "$branch"
+      git -c user.name="Strata rules bot" \
+        -c user.email="project_${CI_PROJECT_ID}_bot@noreply.${CI_SERVER_HOST}" \
+        commit -am "build(rules): sync organisation rules to $short"
+      git push "$remote" "$branch" \
+        -o merge_request.create \
+        -o merge_request.target="$CI_DEFAULT_BRANCH" \
+        -o merge_request.remove_source_branch \
+        -o merge_request.label=rules \
+        -o merge_request.title="build(rules): sync organisation rules" \
+        -o merge_request.description="Moves canonical_ref to strata/strata@$sha and rewrites the synced copies."

@@ -1,0 +1,69 @@
+# Python: ruff format, ruff lint, pyright strict and pytest (docs/rules/codestyle-python.md).
+# Included by .gitlab-ci.yml here; satellites include it from strata/strata at their pinned
+# commit. Each job skips itself while the repository has no matching files.
+# Requires GitLab 17.0 or newer (spec:inputs).
+# NOTE: images are referenced by tag until their digests are pinned (dependencies.md).
+spec:
+  inputs:
+    pyright-version:
+      description: Pinned pyright version (the only place this pin is set).
+      default: "1.1.414"
+    test-python-versions:
+      description: CPython versions for the test jobs, one job per version.
+      type: array
+      default: ["3.10", "3.13"]
+    install-command:
+      description: Installs the packages under test and pytest.
+      default: python -m pip install pytest
+---
+python:lint:
+  image: python:3.13-bookworm
+  tags: [linux]
+  variables:
+    PYRIGHT_VERSION: $[[ inputs.pyright-version ]]
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - "**/*.py"
+        - "**/*.pyi"
+  script:
+    # Install the pinned ruff and pyright. The ruff pin is `required-version` in ruff.toml
+    # (satellites: .strata/ruff.toml).
+    - |
+      ruff_spec=$(python3 - <<'EOF'
+      import pathlib
+      import tomllib
+
+      for name in ("ruff.toml", ".strata/ruff.toml"):
+          path = pathlib.Path(name)
+          if path.is_file():
+              data = tomllib.loads(path.read_text(encoding="utf-8"))
+              if "required-version" in data:
+                  print(data["required-version"])
+                  break
+      EOF
+      )
+      python3 -m pip install "ruff${ruff_spec}" "pyright==${PYRIGHT_VERSION}"
+    - ruff format --check .
+    - ruff check --output-format=gitlab --output-file=gl-code-quality-report.json . || (ruff check . && false)
+    - pyright
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+
+python:test:
+  image: python:${PYTHON}-bookworm
+  tags: [linux]
+  parallel:
+    matrix:
+      - PYTHON: $[[ inputs.test-python-versions ]]
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - "**/test_*.py"
+  script:
+    - $[[ inputs.install-command ]]
+    - python -m pytest

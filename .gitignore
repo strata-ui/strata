@@ -1,0 +1,10 @@
+# Build output and local tool state
+target/
+node_modules/
+dist/
+coverage/
+__pycache__/
+.venv/
+*.profraw
+# Checkout of strata/strata used by the rule sync in satellites (docs/rules/repositories.md)
+.strata-canonical/

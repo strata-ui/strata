@@ -1,0 +1,36 @@
+{
+  "id": "kernel/properties",
+  "spec": "06-commands.md#62-properties",
+  "batches": [
+    {
+      "batch_id": 7,
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "text" },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 24 },
+        { "op": "SET", "node": 1, "prop": "opacity", "value": 0.5, "state": "hover|pressed" },
+        { "op": "SET_DATA", "node": 1, "prop": "text", "value": "Hello" },
+        { "op": "SET", "node": 1, "prop": "display", "value": 9 },
+        { "op": "SET", "node": 1, "prop": "padding_top", "value": { "unit": "auto" } },
+        { "op": "SET", "node": 1, "prop": "app_badge_count", "value": 3 },
+        { "op": "SET", "node": 4294967295, "prop": "app_badge_count", "value": 3 },
+        { "op": "RAW", "opcode": 16, "prop": 32767, "node": 1 },
+        { "op": "RAW", "opcode": 16, "prop": 643, "node": 1, "b": 2147483648 },
+        { "op": "RAW", "opcode": 17, "prop": 640, "node": 1, "v": [0, 64, 0, 0] },
+        { "op": "RAW", "opcode": 16, "prop": 640, "node": 1 },
+        { "op": "RESET", "node": 1, "all_states": true },
+        { "op": "RAW", "opcode": 30583 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 4, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 5, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "PROPERTY_NOT_APPLICABLE", "a": 6, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_PROPERTY", "a": 8, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 9, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "DATA_OUT_OF_RANGE", "a": 10, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 11, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_OPCODE", "a": 13 },
+    { "type": "BATCH_APPLIED", "a": 7, "b": 5 }
+  ]
+}

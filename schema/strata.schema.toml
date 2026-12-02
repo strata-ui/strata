@@ -1,0 +1,849 @@
+# Strata schema
+#
+# This file is the single normative source for all node types, enums,
+# commands, properties, events and queries of Strata. The catalog tables in
+# spec/05, spec/06, spec/07, spec/08, spec/09 and spec/24 are generated from
+# this file with tools/schema_tool.py. If anything disagrees, this file wins.
+#
+# Conventions:
+# - IDs are integers (written in hexadecimal).
+# - Enum values are numbered in the order they are listed, starting at
+#   `start` (default 0). Flag enums (flags = true) use bit positions: the
+#   first entry is bit 0 (value 1).
+# - Property types: see spec/04-value-encoding.md.
+# - Each catalog lives under [<catalog>].entries.
+# - "nodes" names a node type or a group from [node_groups].
+# - anim = true: the property can be animated. inherit = true: the value is
+#   inherited by descendants unless they set their own.
+
+[meta]
+name = "strata"
+schema_version = "1.0.0-draft.2"
+format_version = 1
+abi_version = 1
+command_magic = "STRA"
+event_magic = "STRE"
+header_size = 32
+record_size = 32
+app_node_id = 0xFFFFFFFF
+app_id_range = [0x00000001, 0x7FFFFFFF]
+kernel_id_range = [0x80000000, 0xFFFFFFFE]
+dynamic_property_range = [0x8000, 0xFFFF]
+
+[node_groups]
+container = ["window", "box", "scroll", "overlay", "template_instance"]
+visual = ["window", "box", "text", "image", "path", "canvas", "input", "scroll", "overlay", "template_instance"]
+item = ["box", "text", "image", "path", "canvas", "input", "scroll", "template_instance"]
+text_host = ["window", "box", "text", "input", "scroll", "overlay", "template_instance", "menu_item"]
+interactive = ["box", "text", "image", "path", "canvas", "input", "scroll", "template_instance"]
+semantic = ["window", "box", "text", "image", "path", "canvas", "input", "scroll", "overlay", "template_instance"]
+
+# ---------------------------------------------------------------------------
+# Node types
+# ---------------------------------------------------------------------------
+
+[node_types]
+entries = [
+  { id = 1, name = "window", children = "one_or_more", doc = "Top-level window or embedded host surface. Has no parent. Behaves like a box for its children." },
+  { id = 2, name = "box", children = "many", doc = "Rectangular container. Carries layout, background, border, shadows and effects." },
+  { id = 3, name = "text", children = "none", doc = "Static text, also multi-line and formatted." },
+  { id = 4, name = "image", children = "none", doc = "Raster or vector image from a resource." },
+  { id = 5, name = "path", children = "none", doc = "Vector shape from SVG path data." },
+  { id = 6, name = "canvas", children = "none", doc = "Free drawing surface: draw list, shader or writable image." },
+  { id = 7, name = "input", children = "none", doc = "Smart primitive: single- or multi-line text input with caret, selection, IME, clipboard and undo." },
+  { id = 8, name = "scroll", children = "many", doc = "Smart primitive: scroll area with inertia, scrollbars, virtualization." },
+  { id = 9, name = "overlay", children = "many", doc = "Floating layer (menu, tooltip, popover, dialog, toast). Has no parent; belongs to a window via owner_window." },
+  { id = 10, name = "menu", children = "menu_items", doc = "Menu structure. Shown natively (macOS menu bar, context menus depending on platform) or as an overlay." },
+  { id = 11, name = "menu_item", children = "none", doc = "Entry of a menu. Submenus via the submenu property." },
+  { id = 12, name = "tray", children = "none", doc = "Icon in the notification area (tray, menu bar). Not part of the tree." },
+  { id = 13, name = "template_instance", children = "slots", doc = "Instance of a template. Created only through TEMPLATE_INSTANTIATE." },
+  { id = 14, name = "app", children = "none", creatable = false, doc = "Implicit application node with the fixed ID 0xFFFFFFFF. Carries application-wide properties." },
+]
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+
+[enums.NodeType]
+start = 1
+values = ["window", "box", "text", "image", "path", "canvas", "input", "scroll", "overlay", "menu", "menu_item", "tray", "template_instance", "app"]
+
+[enums.Unit]
+values = ["px", "percent", "auto", "fr", "min_content", "max_content", "none", "em"]
+doc = "Unit of a length value."
+
+[enums.Display]
+values = ["flex", "grid", "block", "none"]
+
+[enums.Position]
+values = ["relative", "absolute"]
+
+[enums.FlexDirection]
+values = ["row", "column", "row_reverse", "column_reverse"]
+
+[enums.FlexWrap]
+values = ["nowrap", "wrap", "wrap_reverse"]
+
+[enums.JustifyContent]
+values = ["start", "end", "center", "space_between", "space_around", "space_evenly", "stretch"]
+
+[enums.AlignItems]
+values = ["stretch", "start", "end", "center", "baseline"]
+
+[enums.AlignSelf]
+values = ["auto", "stretch", "start", "end", "center", "baseline"]
+
+[enums.AlignContent]
+values = ["stretch", "start", "end", "center", "space_between", "space_around", "space_evenly"]
+
+[enums.GridAutoFlow]
+values = ["row", "column", "row_dense", "column_dense"]
+
+[enums.Overflow]
+values = ["visible", "clip"]
+
+[enums.Sticky]
+values = ["none", "top", "bottom", "left", "right"]
+
+[enums.LayoutDirection]
+values = ["inherit", "ltr", "rtl"]
+
+[enums.BorderStyle]
+values = ["solid", "dashed", "dotted"]
+
+[enums.BlendMode]
+values = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color_dodge", "color_burn", "hard_light", "soft_light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"]
+
+[enums.FontStyle]
+values = ["normal", "italic", "oblique"]
+
+[enums.TextAlign]
+values = ["start", "end", "left", "right", "center", "justify"]
+
+[enums.TextWrap]
+values = ["wrap", "nowrap", "balance"]
+
+[enums.TextOverflow]
+values = ["clip", "ellipsis"]
+
+[enums.TextDecoration]
+flags = true
+values = ["underline", "line_through", "overline"]
+
+[enums.Hyphens]
+values = ["none", "auto"]
+
+[enums.PointerEvents]
+values = ["auto", "none", "children_only"]
+
+[enums.Cursor]
+values = ["default", "pointer", "text", "vertical_text", "crosshair", "move", "grab", "grabbing", "not_allowed", "wait", "progress", "help", "context_menu", "cell", "copy", "alias", "no_drop", "zoom_in", "zoom_out", "ew_resize", "ns_resize", "nesw_resize", "nwse_resize", "col_resize", "row_resize", "all_scroll", "none"]
+
+[enums.Focusable]
+values = ["none", "tab", "programmatic"]
+
+[enums.FocusScope]
+values = ["none", "contain", "group"]
+
+[enums.Checked]
+values = ["false", "true", "mixed"]
+
+[enums.Expanded]
+values = ["none", "collapsed", "expanded"]
+
+[enums.EventMask]
+flags = true
+values = ["pointer_buttons", "pointer_move", "hover", "wheel", "click", "context_menu", "keys", "focus", "gestures", "drag", "layout", "scroll", "text_input"]
+
+[enums.Haptic]
+values = ["none", "light", "medium", "heavy", "selection", "success", "warning", "error"]
+
+[enums.StateMask]
+flags = true
+values = ["hover", "pressed", "focus", "focus_visible", "disabled", "selected", "checked", "expanded", "invalid", "drag_over", "focus_within", "read_only"]
+doc = "States for property state variants (field b of SET, SET_DATA, RESET)."
+
+[enums.Role]
+values = ["none", "generic", "group", "region", "button", "toggle_button", "link", "checkbox", "radio", "radio_group", "switch", "slider", "spin_button", "progress_bar", "meter", "text_input", "search_input", "password_input", "combo_box", "list_box", "option", "list", "list_item", "tree", "tree_item", "grid", "table", "row", "cell", "column_header", "row_header", "tab_list", "tab", "tab_panel", "menu", "menu_bar", "menu_item", "menu_item_checkbox", "menu_item_radio", "toolbar", "status", "alert", "log", "timer", "dialog", "alert_dialog", "tooltip", "heading", "paragraph", "label", "image", "figure", "separator", "splitter", "scroll_view", "navigation", "main", "banner", "content_info", "complementary", "search", "form", "title_bar", "window", "document", "application", "canvas"]
+
+[enums.LiveRegion]
+values = ["off", "polite", "assertive"]
+
+[enums.A11yActions]
+flags = true
+values = ["click", "focus", "increment", "decrement", "expand", "collapse", "scroll_into_view", "show_context_menu", "set_value", "dismiss"]
+
+[enums.WindowRole]
+values = ["none", "drag", "no_drag", "caption_minimize", "caption_maximize", "caption_close", "caption_menu"]
+
+[enums.ObjectFit]
+values = ["fill", "contain", "cover", "none", "scale_down"]
+
+[enums.ImageRendering]
+values = ["smooth", "pixelated"]
+
+[enums.FillRule]
+values = ["nonzero", "evenodd"]
+
+[enums.StrokeCap]
+values = ["butt", "round", "square"]
+
+[enums.StrokeJoin]
+values = ["miter", "round", "bevel"]
+
+[enums.InputKind]
+values = ["text", "password", "number", "email", "url", "search", "multiline"]
+
+[enums.Autocomplete]
+values = ["off", "on", "username", "current_password", "new_password", "one_time_code", "email", "name", "tel", "url"]
+
+[enums.ScrollAxis]
+values = ["vertical", "horizontal", "both"]
+
+[enums.Scrollbar]
+values = ["auto", "always", "never", "overlay"]
+
+[enums.Overscroll]
+values = ["auto", "bounce", "none"]
+
+[enums.ScrollSnap]
+values = ["none", "start", "center", "end"]
+
+[enums.ScrollBehavior]
+values = ["instant", "smooth"]
+
+[enums.ScrollAlign]
+values = ["nearest", "start", "center", "end"]
+
+[enums.Titlebar]
+values = ["native", "extended", "hidden"]
+
+[enums.CaptionButtons]
+values = ["system", "custom"]
+
+[enums.Backdrop]
+values = ["none", "mica", "mica_alt", "acrylic", "sidebar", "glass"]
+
+[enums.WindowTheme]
+values = ["system", "light", "dark"]
+
+[enums.CornerPreference]
+values = ["default", "round", "round_small", "square"]
+
+[enums.WindowKind]
+values = ["normal", "utility", "dialog", "splash"]
+
+[enums.WindowState]
+values = ["normal", "minimized", "maximized", "fullscreen"]
+
+[enums.WindowAction]
+values = ["show", "hide", "close", "focus", "minimize", "maximize", "restore", "enter_fullscreen", "exit_fullscreen", "center", "request_attention", "begin_move"]
+
+[enums.OverlayKind]
+values = ["popover", "menu", "tooltip", "dialog", "toast", "sheet"]
+
+[enums.Placement]
+values = ["bottom_start", "bottom", "bottom_end", "top_start", "top", "top_end", "left_start", "left", "left_end", "right_start", "right", "right_end", "center", "cursor"]
+
+[enums.Dismiss]
+flags = true
+values = ["outside_pointer", "escape", "focus_loss", "scroll", "window_blur"]
+
+[enums.OverlaySurface]
+values = ["auto", "in_window", "os_window"]
+
+[enums.MenuItemKind]
+values = ["normal", "checkbox", "radio", "separator", "submenu", "header"]
+
+[enums.MenuSystemRole]
+values = ["none", "about", "preferences", "quit", "hide", "hide_others", "show_all", "services", "window_menu", "help_menu", "undo", "redo", "cut", "copy", "paste", "paste_and_match_style", "delete", "select_all", "minimize", "zoom", "fullscreen", "bring_all_to_front"]
+
+[enums.ResourceKind]
+start = 1
+values = ["image", "svg", "font", "shader", "keyframes", "path", "template", "style", "cursor_image"]
+
+[enums.ResourceFlags]
+flags = true
+values = ["data_is_path", "data_is_url", "shader_animated", "shader_backdrop", "premultiplied", "no_shaders"]
+
+[enums.PixelFormat]
+values = ["rgba8_srgb", "bgra8_srgb", "rgba8_srgb_premul", "r8_alpha"]
+
+[enums.Easing]
+values = ["linear", "ease", "ease_in", "ease_out", "ease_in_out", "standard", "emphasized", "cubic_bezier", "spring", "steps"]
+
+[enums.AnimationFlags]
+flags = true
+values = ["essential", "alternate", "keep_final"]
+
+[enums.QueryKind]
+start = 1
+values = ["node_rect", "node_content_size", "text_measure", "text_hit_test", "text_caret_rect", "scroll_state", "hit_test", "node_state", "clipboard_read", "clipboard_formats", "window_geometry", "monitors", "system_settings", "capabilities", "font_families", "template_info", "a11y_snapshot", "property_value"]
+
+[enums.QueryStatus]
+values = ["ok", "not_found", "unsupported", "denied", "failed", "cancelled"]
+
+[enums.Severity]
+values = ["info", "warning", "error"]
+
+[enums.PointerType]
+values = ["mouse", "touch", "pen"]
+
+[enums.MouseButton]
+values = ["none", "primary", "secondary", "middle", "back", "forward", "pen_eraser"]
+
+[enums.WheelDeltaMode]
+values = ["pixel", "line", "page"]
+
+[enums.Modifiers]
+flags = true
+values = ["shift", "ctrl", "alt", "meta", "primary", "caps_lock", "num_lock"]
+
+[enums.ActivateSource]
+values = ["pointer", "keyboard", "shortcut", "a11y", "agent", "programmatic"]
+
+[enums.FocusReason]
+values = ["pointer", "keyboard", "programmatic", "window_activation", "restore"]
+
+[enums.GesturePhase]
+values = ["began", "changed", "ended", "cancelled"]
+
+[enums.BackPhase]
+values = ["started", "progressed", "committed", "cancelled"]
+
+[enums.DismissReason]
+values = ["outside_pointer", "escape", "focus_loss", "scroll", "window_blur", "programmatic"]
+
+[enums.LifecyclePhase]
+values = ["resumed", "paused", "low_memory", "will_terminate", "backgrounded", "foregrounded"]
+
+[enums.TrayEventKind]
+values = ["click", "double_click", "context_click"]
+
+[enums.TaskbarState]
+values = ["none", "normal", "paused", "error", "indeterminate"]
+
+[enums.FileDialogKind]
+values = ["open_file", "open_files", "open_folder", "save_file"]
+
+[enums.MessageBoxKind]
+values = ["info", "warning", "error", "question"]
+
+[enums.ClipboardFormat]
+values = ["text", "html", "rtf", "png", "file_list", "uri_list", "custom"]
+
+[enums.DropEffect]
+values = ["none", "copy", "move", "link"]
+
+[enums.DragResult]
+values = ["none", "copy", "move", "link", "cancelled"]
+
+[enums.Platform]
+values = ["headless", "windows", "macos", "linux_wayland", "linux_x11", "android", "ios", "web_canvas", "web_dom"]
+
+[enums.Renderer]
+values = ["auto", "gpu", "software"]
+
+[enums.ColorScheme]
+values = ["light", "dark"]
+
+[enums.Contrast]
+values = ["normal", "more", "system_high_contrast"]
+
+[enums.CompositionPhase]
+values = ["start", "update", "commit", "cancel"]
+
+[enums.HostPointerKind]
+values = ["down", "up", "move", "leave", "wheel", "cancel"]
+
+[enums.HostFocus]
+values = ["leave", "enter_first", "enter_last", "enter_restore"]
+
+[enums.SurfaceKind]
+start = 1
+values = ["win32_hwnd", "appkit_nsview", "uikit_uiview", "x11_window", "wayland_surface", "android_native_window", "web_canvas_id"]
+
+[enums.FocusExitDirection]
+values = ["next", "previous"]
+
+# ---------------------------------------------------------------------------
+# Commands (opcode in the command record)
+# The fields node, prop, a, b, v describe how the record fields are used.
+# ---------------------------------------------------------------------------
+
+[commands]
+entries = [
+  { id = 0x0000, name = "NOP", group = "General", doc = "No effect. May be used as padding." },
+
+  { id = 0x0001, name = "CREATE", group = "Tree", node = "new node ID", a = "NodeType", doc = "Creates a node. Afterwards it has no parent and all properties at their defaults." },
+  { id = 0x0002, name = "DESTROY", group = "Tree", node = "node", doc = "Destroys the node with its subtree, running animations and pending queries. Also applies to window, overlay, menu, tray." },
+  { id = 0x0003, name = "APPEND", group = "Tree", node = "parent", a = "child", b = "slot index (0 = default)", doc = "Appends the child at the end. A child that is already attached is moved." },
+  { id = 0x0004, name = "INSERT_BEFORE", group = "Tree", node = "parent", a = "child", b = "reference node", doc = "Inserts the child before the reference node. Reference 0 equals APPEND into slot 0." },
+  { id = 0x0005, name = "DETACH", group = "Tree", node = "node", doc = "Detaches the node without destroying it." },
+  { id = 0x0006, name = "DESTROY_CHILDREN", group = "Tree", node = "parent", b = "slot index, or 0xFFFFFFFF for all", doc = "Destroys all children (of one slot)." },
+
+  { id = 0x0010, name = "SET", group = "Properties", node = "node", prop = "property ID", b = "StateMask (0 = base value)", v = "value", doc = "Sets a fixed-size property." },
+  { id = 0x0011, name = "SET_DATA", group = "Properties", node = "node", prop = "property ID", b = "StateMask", v = "DataRef", doc = "Sets a variable-length property (string, data:*)." },
+  { id = 0x0012, name = "RESET", group = "Properties", node = "node", prop = "property ID, or 0 for all", b = "StateMask", doc = "Removes a set value. Afterwards the inherited or default value applies." },
+  { id = 0x0013, name = "SET_BULK", group = "Properties", prop = "property ID", a = "count", b = "StateMask", v = "DataRef to BulkEntries", doc = "Sets the same fixed-size property on many nodes. For mass updates from slow languages." },
+  { id = 0x0014, name = "SET_TRANSITION", group = "Animation", node = "node", prop = "property ID", v = "DataRef to TransitionSpec", doc = "Makes later changes of this property animate. Empty data removes the transition." },
+  { id = 0x0015, name = "ANIMATE", group = "Animation", node = "node", prop = "property ID", v = "DataRef to AnimationSpec", doc = "Animates the property from its current value to the target value." },
+  { id = 0x0016, name = "ANIMATE_KEYFRAMES", group = "Animation", node = "node", prop = "property ID", a = "keyframes resource", b = "AnimationFlags", v = "f32[0] iterations (inf allowed), f32[1] duration ms, f32[2] delay ms", doc = "Plays a keyframes resource on the property." },
+  { id = 0x0017, name = "STOP_ANIMATION", group = "Animation", node = "node", prop = "property ID, or 0 for all", a = "0 = jump to end value, 1 = keep current value", doc = "Stops running animations. Produces ANIMATION_END with cancelled." },
+
+  { id = 0x0020, name = "RESOURCE_CREATE", group = "Resources", node = "new resource ID", a = "ResourceKind", b = "ResourceFlags", v = "DataRef to content or path/URL", doc = "Registers a resource. Loading and decoding run asynchronously; the result arrives as RESOURCE_READY or RESOURCE_FAILED." },
+  { id = 0x0021, name = "RESOURCE_DESTROY", group = "Resources", node = "resource ID", doc = "Frees the resource as soon as no node uses it any more." },
+  { id = 0x0022, name = "RESOURCE_WRITE", group = "Resources", node = "image resource", a = "PixelFormat", v = "DataRef to PixelWrite", doc = "Writes pixels into an image resource (whole or a sub-rectangle). For canvases, video frames, dynamic images." },
+
+  { id = 0x0028, name = "TEMPLATE_INSTANTIATE", group = "Templates", node = "new instance ID", a = "template resource", doc = "Creates a template_instance. Internal nodes get IDs from the kernel range and cannot be addressed by the app." },
+
+  { id = 0x0030, name = "WINDOW_ACTION", group = "Windows", node = "window", a = "WindowAction", doc = "Performs a window action." },
+  { id = 0x0031, name = "WINDOW_RESTORE_GEOMETRY", group = "Windows", node = "window", v = "DataRef to geometry blob", doc = "Restores a window geometry saved earlier with the window_geometry query." },
+
+  { id = 0x0040, name = "FOCUS", group = "Focus and input", node = "node", b = "1 = force focus ring", doc = "Moves focus programmatically." },
+  { id = 0x0041, name = "BLUR", group = "Focus and input", node = "node", doc = "Removes focus if this node has it." },
+  { id = 0x0042, name = "SCROLL_TO", group = "Focus and input", node = "scroll", a = "ScrollBehavior", v = "f32[0..1] target position", doc = "Scrolls to a position." },
+  { id = 0x0043, name = "SCROLL_INTO_VIEW", group = "Focus and input", node = "node", a = "ScrollBehavior", b = "ScrollAlign", doc = "Scrolls all enclosing scroll nodes so the node becomes visible." },
+  { id = 0x0044, name = "INPUT_SET_SELECTION", group = "Focus and input", node = "input", a = "start (code point)", b = "end (code point)", doc = "Sets the selection or the caret (start = end)." },
+  { id = 0x0045, name = "INPUT_REPLACE", group = "Focus and input", node = "input", a = "start", b = "end", v = "DataRef to UTF-8 text", doc = "Replaces a range as an undoable edit." },
+  { id = 0x0046, name = "POINTER_CAPTURE", group = "Focus and input", node = "node", a = "pointer ID", doc = "Routes all events of this pointer to the node until release or POINTER_RELEASE." },
+  { id = 0x0047, name = "POINTER_RELEASE", group = "Focus and input", node = "node", a = "pointer ID", doc = "Ends a pointer capture." },
+  { id = 0x0048, name = "SHOW_CONTEXT_MENU", group = "Focus and input", node = "menu", a = "window", v = "f32[0..1] position in window coordinates", doc = "Opens a context menu (native or as an overlay, see spec/16)." },
+
+  { id = 0x0050, name = "QUERY", group = "Queries", node = "queried node or 0", a = "QueryKind", b = "request ID (chosen by the app)", v = "arguments depending on QueryKind", doc = "Asks a query. The answer arrives as QUERY_RESULT with the same request ID." },
+
+  { id = 0x0060, name = "CLIPBOARD_WRITE", group = "Platform services", v = "DataRef to ClipboardData", doc = "Writes one or more formats to the clipboard." },
+  { id = 0x0061, name = "NOTIFY", group = "Platform services", node = "notification ID (chosen by the app)", v = "DataRef to NotificationSpec", doc = "Shows a system notification." },
+  { id = 0x0062, name = "NOTIFY_WITHDRAW", group = "Platform services", node = "notification ID", doc = "Removes a notification." },
+  { id = 0x0063, name = "TASKBAR_PROGRESS", group = "Platform services", node = "window", a = "TaskbarState", v = "f32[0] progress 0..1", doc = "Progress in the taskbar, dock or launcher." },
+  { id = 0x0064, name = "FILE_DIALOG", group = "Platform services", node = "owner window or 0", a = "FileDialogKind", b = "request ID", v = "DataRef to FileDialogSpec", doc = "Opens a native file dialog. The result arrives as DIALOG_RESULT." },
+  { id = 0x0065, name = "MESSAGE_BOX", group = "Platform services", node = "owner window or 0", a = "MessageBoxKind", b = "request ID", v = "DataRef to MessageBoxSpec", doc = "Shows a native message box. The result arrives as DIALOG_RESULT." },
+  { id = 0x0066, name = "OPEN_URI", group = "Platform services", v = "DataRef to UTF-8 URI", doc = "Opens a URI with the default application." },
+  { id = 0x0067, name = "REVEAL_IN_FILE_MANAGER", group = "Platform services", v = "DataRef to UTF-8 path", doc = "Shows a file in the file manager." },
+  { id = 0x0068, name = "HAPTIC", group = "Platform services", a = "Haptic", doc = "Triggers haptic feedback where available." },
+
+  { id = 0x0070, name = "MARK", group = "Diagnostics", a = "any marker", doc = "Produces MARK_REACHED once all preceding commands are applied." },
+  { id = 0x0071, name = "DEBUG_SET", group = "Diagnostics", a = "debug flags", doc = "Toggles debug features (layout outlines, repaint highlighting, lint checks, manual clock)." },
+  { id = 0x0072, name = "DEBUG_ADVANCE_TIME", group = "Diagnostics", v = "f32[0] milliseconds", doc = "Only with the manual clock (DEBUG_SET bit 5, headless): advances the kernel clock and renders a frame." },
+
+  { id = 0x0080, name = "HOST_RESIZE", group = "Embedding", node = "embedded window", v = "f32[0..1] logical size, f32[2] scale factor", doc = "The host reports size and scale of the surface." },
+  { id = 0x0081, name = "HOST_POINTER", group = "Embedding", node = "embedded window", a = "HostPointerKind", b = "(PointerType << 8) | MouseButton, Modifiers in bits 16..31", v = "f32[0..1] position, f32[2..3] wheel delta", doc = "The host forwards a pointer event." },
+  { id = 0x0082, name = "HOST_KEY", group = "Embedding", node = "embedded window", a = "logical key", b = "Modifiers, bit 31 = pressed", v = "u32[0] physical code, u32[1] location", doc = "The host forwards a key event." },
+  { id = 0x0083, name = "HOST_TEXT", group = "Embedding", node = "embedded window", v = "DataRef to UTF-8 text", doc = "The host forwards committed text." },
+  { id = 0x0084, name = "HOST_IME", group = "Embedding", node = "embedded window", a = "CompositionPhase", v = "DataRef to ImeState", doc = "The host forwards the IME state." },
+  { id = 0x0085, name = "HOST_FOCUS", group = "Embedding", node = "embedded window", a = "HostFocus", doc = "The host hands focus in or takes it away." },
+  { id = 0x0086, name = "HOST_VISIBILITY", group = "Embedding", node = "embedded window", a = "0 = hidden, 1 = visible", doc = "The host reports visibility. Hidden surfaces are not rendered." },
+]
+
+# ---------------------------------------------------------------------------
+# Properties
+# ---------------------------------------------------------------------------
+
+[properties]
+entries = [
+  # Layout 0x0001-0x00FF
+  { id = 0x0001, name = "display", group = "Layout", type = "enum:Display", default = "flex", nodes = "visual", doc = "Layout mode for the children; none removes the node from layout and rendering." },
+  { id = 0x0002, name = "position", group = "Layout", type = "enum:Position", default = "relative", nodes = "item", doc = "absolute takes the node out of the flow; inset_* refer to the parent." },
+  { id = 0x0003, name = "inset_top", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Distance to the top edge (with position absolute)." },
+  { id = 0x0004, name = "inset_right", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Distance to the right edge." },
+  { id = 0x0005, name = "inset_bottom", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Distance to the bottom edge." },
+  { id = 0x0006, name = "inset_left", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Distance to the left edge." },
+  { id = 0x0007, name = "width", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Width (border box, including padding and border)." },
+  { id = 0x0008, name = "height", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Height." },
+  { id = 0x0009, name = "min_width", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Minimum width." },
+  { id = 0x000A, name = "min_height", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Minimum height." },
+  { id = 0x000B, name = "max_width", group = "Layout", type = "length", default = "none", nodes = "item", anim = true, doc = "Maximum width." },
+  { id = 0x000C, name = "max_height", group = "Layout", type = "length", default = "none", nodes = "item", anim = true, doc = "Maximum height." },
+  { id = 0x000D, name = "aspect_ratio", group = "Layout", type = "f32", default = "0", nodes = "item", anim = true, doc = "Aspect ratio width/height; 0 = none." },
+  { id = 0x000E, name = "padding_top", group = "Layout", type = "length", default = "0px", nodes = "visual", anim = true, doc = "Inner spacing at the top (px or percent)." },
+  { id = 0x000F, name = "padding_right", group = "Layout", type = "length", default = "0px", nodes = "visual", anim = true, doc = "Inner spacing on the right." },
+  { id = 0x0010, name = "padding_bottom", group = "Layout", type = "length", default = "0px", nodes = "visual", anim = true, doc = "Inner spacing at the bottom." },
+  { id = 0x0011, name = "padding_left", group = "Layout", type = "length", default = "0px", nodes = "visual", anim = true, doc = "Inner spacing on the left." },
+  { id = 0x0012, name = "margin_top", group = "Layout", type = "length", default = "0px", nodes = "item", anim = true, doc = "Outer spacing at the top (px, percent, auto)." },
+  { id = 0x0013, name = "margin_right", group = "Layout", type = "length", default = "0px", nodes = "item", anim = true, doc = "Outer spacing on the right." },
+  { id = 0x0014, name = "margin_bottom", group = "Layout", type = "length", default = "0px", nodes = "item", anim = true, doc = "Outer spacing at the bottom." },
+  { id = 0x0015, name = "margin_left", group = "Layout", type = "length", default = "0px", nodes = "item", anim = true, doc = "Outer spacing on the left." },
+  { id = 0x0016, name = "flex_direction", group = "Layout", type = "enum:FlexDirection", default = "row", nodes = "container", doc = "Main axis of the flex layout." },
+  { id = 0x0017, name = "flex_wrap", group = "Layout", type = "enum:FlexWrap", default = "nowrap", nodes = "container", doc = "Wrapping of the children." },
+  { id = 0x0018, name = "flex_grow", group = "Layout", type = "f32", default = "0", nodes = "item", anim = true, doc = "Share of the free space." },
+  { id = 0x0019, name = "flex_shrink", group = "Layout", type = "f32", default = "1", nodes = "item", anim = true, doc = "Shrink factor when space is short." },
+  { id = 0x001A, name = "flex_basis", group = "Layout", type = "length", default = "auto", nodes = "item", anim = true, doc = "Initial size on the main axis." },
+  { id = 0x001B, name = "justify_content", group = "Layout", type = "enum:JustifyContent", default = "start", nodes = "container", doc = "Distribution on the main axis." },
+  { id = 0x001C, name = "align_items", group = "Layout", type = "enum:AlignItems", default = "stretch", nodes = "container", doc = "Alignment of the children on the cross axis." },
+  { id = 0x001D, name = "align_self", group = "Layout", type = "enum:AlignSelf", default = "auto", nodes = "item", doc = "Overrides align_items for this child." },
+  { id = 0x001E, name = "align_content", group = "Layout", type = "enum:AlignContent", default = "stretch", nodes = "container", doc = "Distribution of several lines (with wrapping or grid)." },
+  { id = 0x001F, name = "gap_row", group = "Layout", type = "length", default = "0px", nodes = "container", anim = true, doc = "Spacing between rows." },
+  { id = 0x0020, name = "gap_column", group = "Layout", type = "length", default = "0px", nodes = "container", anim = true, doc = "Spacing between columns (with flex row: between children)." },
+  { id = 0x0021, name = "grid_template_columns", group = "Layout", type = "data:TrackList", default = "empty", nodes = "container", doc = "Column tracks of the grid." },
+  { id = 0x0022, name = "grid_template_rows", group = "Layout", type = "data:TrackList", default = "empty", nodes = "container", doc = "Row tracks of the grid." },
+  { id = 0x0023, name = "grid_auto_flow", group = "Layout", type = "enum:GridAutoFlow", default = "row", nodes = "container", doc = "Automatic placement." },
+  { id = 0x0024, name = "grid_auto_columns", group = "Layout", type = "data:TrackList", default = "empty", nodes = "container", doc = "Size of implicitly created columns." },
+  { id = 0x0025, name = "grid_auto_rows", group = "Layout", type = "data:TrackList", default = "empty", nodes = "container", doc = "Size of implicitly created rows." },
+  { id = 0x0026, name = "grid_column", group = "Layout", type = "gridline", default = "auto", nodes = "item", doc = "Column placement: start, end, span." },
+  { id = 0x0027, name = "grid_row", group = "Layout", type = "gridline", default = "auto", nodes = "item", doc = "Row placement." },
+  { id = 0x0028, name = "overflow", group = "Layout", type = "enum:Overflow", default = "visible", nodes = "container", doc = "clip cuts children off at the inner edge (with corner radius). Scrolling only through scroll nodes." },
+  { id = 0x0029, name = "z_index", group = "Layout", type = "i32", default = "0", nodes = "item", doc = "Paint order among siblings; higher is on top." },
+  { id = 0x002A, name = "visible", group = "Layout", type = "bool", default = "true", nodes = "visual", doc = "false: invisible and not interactive, but still takes up space." },
+  { id = 0x002B, name = "layout_direction", group = "Layout", type = "enum:LayoutDirection", default = "inherit", nodes = "visual", inherit = true, doc = "Writing direction for start/end and mirroring." },
+  { id = 0x002C, name = "sticky", group = "Layout", type = "enum:Sticky", default = "none", nodes = "item", doc = "Sticks to an edge of the nearest scroll ancestor." },
+  { id = 0x002D, name = "sticky_offset", group = "Layout", type = "f32", default = "0", nodes = "item", doc = "Distance to the edge while sticking (px)." },
+
+  # Appearance 0x0100-0x01FF
+  { id = 0x0100, name = "background", group = "Appearance", type = "data:PaintList", default = "empty", nodes = "visual", doc = "List of fills (color, gradients, image), painted bottom to top above background_color." },
+  { id = 0x0101, name = "background_color", group = "Appearance", type = "color", default = "transparent", nodes = "visual", anim = true, doc = "Solid background. The fastest way to fill simple areas." },
+  { id = 0x0102, name = "border_width", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Border widths top, right, bottom, left (px). Part of the border box." },
+  { id = 0x0103, name = "border_color", group = "Appearance", type = "color", default = "transparent", nodes = "visual", anim = true, doc = "Border color." },
+  { id = 0x0104, name = "border_style", group = "Appearance", type = "enum:BorderStyle", default = "solid", nodes = "visual", doc = "Line style of the border." },
+  { id = 0x0105, name = "corner_radius", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Corner radii top-left, top-right, bottom-right, bottom-left (px)." },
+  { id = 0x0106, name = "corner_smoothing", group = "Appearance", type = "f32", default = "0", nodes = "visual", anim = true, doc = "Corner smoothing 0..1 (0 = circular arc, 0.6 is close to the iOS squircle)." },
+  { id = 0x0107, name = "box_shadow", group = "Appearance", type = "data:ShadowList", default = "empty", nodes = "visual", doc = "List of outer and inner shadows." },
+  { id = 0x0108, name = "outline_width", group = "Appearance", type = "f32", default = "0", nodes = "visual", anim = true, doc = "Outline outside the border, does not affect layout (focus rings)." },
+  { id = 0x0109, name = "outline_color", group = "Appearance", type = "color", default = "transparent", nodes = "visual", anim = true, doc = "Outline color." },
+  { id = 0x010A, name = "outline_offset", group = "Appearance", type = "f32", default = "0", nodes = "visual", anim = true, doc = "Distance of the outline from the border (px, negative allowed)." },
+  { id = 0x010B, name = "opacity", group = "Appearance", type = "f32", default = "1", nodes = "visual", anim = true, doc = "Opacity of the whole subtree 0..1. Values below 1 create a layer of their own." },
+  { id = 0x010C, name = "blur", group = "Appearance", type = "f32", default = "0", nodes = "visual", anim = true, doc = "Blur of the node's own subtree (px)." },
+  { id = 0x010D, name = "backdrop_blur", group = "Appearance", type = "f32", default = "0", nodes = "visual", anim = true, doc = "In-app material: blur of what was already painted behind the node (px)." },
+  { id = 0x010E, name = "backdrop_saturation", group = "Appearance", type = "f32", default = "1", nodes = "visual", anim = true, doc = "Saturation of the backdrop behind the node (with backdrop_blur)." },
+  { id = 0x010F, name = "blend_mode", group = "Appearance", type = "enum:BlendMode", default = "normal", nodes = "visual", doc = "Blend mode with what lies below." },
+  { id = 0x0110, name = "clip_path", group = "Appearance", type = "resource", default = "0", nodes = "visual", doc = "Path resource used as clip (coordinates relative to the border box)." },
+  { id = 0x0111, name = "mask", group = "Appearance", type = "resource", default = "0", nodes = "visual", doc = "Image resource used as alpha mask, stretched to the border box." },
+  { id = 0x0112, name = "shader", group = "Appearance", type = "resource", default = "0", nodes = "visual", doc = "Fragment shader (WGSL) used as fill of the node, between background and content." },
+  { id = 0x0113, name = "shader_param_0", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 0." },
+  { id = 0x0114, name = "shader_param_1", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 1." },
+  { id = 0x0115, name = "shader_param_2", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 2." },
+  { id = 0x0116, name = "shader_param_3", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 3." },
+  { id = 0x0117, name = "shader_param_4", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 4." },
+  { id = 0x0118, name = "shader_param_5", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 5." },
+  { id = 0x0119, name = "shader_param_6", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 6." },
+  { id = 0x011A, name = "shader_param_7", group = "Appearance", type = "vec4", default = "0,0,0,0", nodes = "visual", anim = true, doc = "Free shader parameter 7." },
+
+  # Transform 0x0200-0x027F
+  { id = 0x0200, name = "translate", group = "Transform", type = "vec2", default = "0,0", nodes = "item", anim = true, doc = "Translation in px. Does not affect layout." },
+  { id = 0x0201, name = "scale", group = "Transform", type = "vec2", default = "1,1", nodes = "item", anim = true, doc = "Scale." },
+  { id = 0x0202, name = "rotate", group = "Transform", type = "f32", default = "0", nodes = "item", anim = true, doc = "Rotation in degrees, clockwise." },
+  { id = 0x0203, name = "skew", group = "Transform", type = "vec2", default = "0,0", nodes = "item", anim = true, doc = "Skew in degrees." },
+  { id = 0x0204, name = "transform_origin", group = "Transform", type = "vec2", default = "0.5,0.5", nodes = "item", anim = true, doc = "Origin as a fraction of the border box." },
+
+  # Text 0x0280-0x02FF
+  { id = 0x0280, name = "text", group = "Text", type = "string", default = "empty", nodes = "text", doc = "Text content (plain text)." },
+  { id = 0x0281, name = "rich_text", group = "Text", type = "data:RichText", default = "empty", nodes = "text", doc = "Formatted text made of spans. Takes precedence over text when set." },
+  { id = 0x0282, name = "font_family", group = "Text", type = "data:StringList", default = "system-ui", nodes = "text_host", inherit = true, doc = "Font families in priority order; generic names see spec/12." },
+  { id = 0x0283, name = "font_size", group = "Text", type = "f32", default = "14", nodes = "text_host", inherit = true, anim = true, doc = "Font size in px." },
+  { id = 0x0284, name = "font_weight", group = "Text", type = "f32", default = "400", nodes = "text_host", inherit = true, anim = true, doc = "Font weight 1..1000 (continuous for variable fonts)." },
+  { id = 0x0285, name = "font_style", group = "Text", type = "enum:FontStyle", default = "normal", nodes = "text_host", inherit = true, doc = "Italic or oblique." },
+  { id = 0x0286, name = "font_stretch", group = "Text", type = "f32", default = "1", nodes = "text_host", inherit = true, anim = true, doc = "Width of the font (1 = normal, 0.5..2)." },
+  { id = 0x0287, name = "line_height", group = "Text", type = "length", default = "auto", nodes = "text_host", inherit = true, anim = true, doc = "Line height: auto (font metrics), px or em." },
+  { id = 0x0288, name = "letter_spacing", group = "Text", type = "f32", default = "0", nodes = "text_host", inherit = true, anim = true, doc = "Additional letter spacing in px." },
+  { id = 0x0289, name = "color", group = "Text", type = "color", default = "#000000FF", nodes = "text_host", inherit = true, anim = true, doc = "Text color." },
+  { id = 0x028A, name = "text_align", group = "Text", type = "enum:TextAlign", default = "start", nodes = "text_host", inherit = true, doc = "Horizontal alignment." },
+  { id = 0x028B, name = "text_wrap", group = "Text", type = "enum:TextWrap", default = "wrap", nodes = "text_host", inherit = true, doc = "Wrapping behavior." },
+  { id = 0x028C, name = "text_overflow", group = "Text", type = "enum:TextOverflow", default = "clip", nodes = "text", doc = "Rendering of truncated text." },
+  { id = 0x028D, name = "max_lines", group = "Text", type = "u32", default = "0", nodes = "text", doc = "Maximum number of lines; 0 = unlimited." },
+  { id = 0x028E, name = "text_decoration", group = "Text", type = "flags:TextDecoration", default = "0", nodes = "text_host", inherit = true, doc = "Underline, line-through, overline." },
+  { id = 0x028F, name = "font_features", group = "Text", type = "data:FontFeatures", default = "empty", nodes = "text_host", inherit = true, doc = "OpenType features, e.g. tnum for tabular figures." },
+  { id = 0x0290, name = "selectable", group = "Text", type = "bool", default = "false", nodes = "text", doc = "Static text can be selected and copied with mouse and keyboard." },
+  { id = 0x0291, name = "hyphens", group = "Text", type = "enum:Hyphens", default = "none", nodes = "text_host", inherit = true, doc = "Hyphenation (needs lang)." },
+  { id = 0x0292, name = "selection_color", group = "Text", type = "color", default = "system", nodes = "text_host", inherit = true, doc = "Background color of the selection; defaults to the system color." },
+  { id = 0x02F0, name = "span_link", group = "Text", type = "string", default = "empty", nodes = "text", doc = "Only in RichText spans: link target. Activation produces ACTIVATE with b = span index." },
+  { id = 0x02F1, name = "span_background", group = "Text", type = "color", default = "transparent", nodes = "text", doc = "Only in RichText spans: highlight." },
+
+  # Interaction 0x0300-0x037F
+  { id = 0x0300, name = "pointer_events", group = "Interaction", type = "enum:PointerEvents", default = "auto", nodes = "interactive", doc = "none lets pointer events pass through the node and its children; children_only only through the node itself." },
+  { id = 0x0301, name = "cursor", group = "Interaction", type = "enum:Cursor", default = "default", nodes = "interactive", doc = "Mouse cursor over the node." },
+  { id = 0x0302, name = "focusable", group = "Interaction", type = "enum:Focusable", default = "none", nodes = "interactive", doc = "tab: reachable with Tab; programmatic: only via FOCUS or click." },
+  { id = 0x0303, name = "tab_index", group = "Interaction", type = "i32", default = "0", nodes = "interactive", doc = "Sort key inside the focus scope; equal values in tree order." },
+  { id = 0x0304, name = "focus_scope", group = "Interaction", type = "enum:FocusScope", default = "none", nodes = "container", doc = "contain keeps Tab inside the subtree (dialogs); group turns the subtree into an arrow-key group." },
+  { id = 0x0305, name = "disabled", group = "Interaction", type = "bool", default = "false", nodes = "interactive", doc = "Disables node and subtree; sets the disabled state." },
+  { id = 0x0306, name = "selected", group = "Interaction", type = "bool", default = "false", nodes = "interactive", doc = "Sets the selected state." },
+  { id = 0x0307, name = "checked", group = "Interaction", type = "enum:Checked", default = "false", nodes = "interactive", doc = "Sets the checked state (true or mixed)." },
+  { id = 0x0308, name = "invalid", group = "Interaction", type = "bool", default = "false", nodes = "interactive", doc = "Sets the invalid state (validation error)." },
+  { id = 0x0309, name = "events", group = "Interaction", type = "flags:EventMask", default = "0", nodes = "interactive", doc = "Which events the node reports. Without the bit, the matching events are not produced." },
+  { id = 0x030A, name = "activatable", group = "Interaction", type = "bool", default = "false", nodes = "interactive", doc = "The node produces ACTIVATE on click, Enter/Space (when focused), shortcut and assistive technology." },
+  { id = 0x030B, name = "shortcut", group = "Interaction", type = "data:KeyChordList", default = "empty", nodes = "interactive", doc = "Keyboard shortcuts that trigger ACTIVATE (source shortcut) while the node is visible and enabled." },
+  { id = 0x030C, name = "draggable", group = "Interaction", type = "bool", default = "false", nodes = "interactive", doc = "The node can be dragged; payload from drag_data." },
+  { id = 0x030D, name = "drag_data", group = "Interaction", type = "data:ClipboardData", default = "empty", nodes = "interactive", doc = "Payload while dragging." },
+  { id = 0x030E, name = "drop_target", group = "Interaction", type = "data:FormatList", default = "empty", nodes = "interactive", doc = "Accepted formats for dropping; empty = not a target." },
+  { id = 0x030F, name = "drop_effect", group = "Interaction", type = "enum:DropEffect", default = "copy", nodes = "interactive", doc = "Effect shown when dropping on this target." },
+  { id = 0x0310, name = "haptic", group = "Interaction", type = "enum:Haptic", default = "none", nodes = "interactive", doc = "Haptics on press (mobile devices)." },
+  { id = 0x0311, name = "hit_slop", group = "Interaction", type = "vec4", default = "0,0,0,0", nodes = "interactive", doc = "Enlarges the hit area top, right, bottom, left (px)." },
+  { id = 0x0312, name = "cursor_image", group = "Interaction", type = "resource", default = "0", nodes = "interactive", doc = "Custom mouse cursor (resource cursor_image); takes precedence over cursor." },
+
+  # Semantics 0x0380-0x03FF
+  { id = 0x0380, name = "role", group = "Semantics", type = "enum:Role", default = "generic", nodes = "semantic", doc = "Role for assistive technology and agents." },
+  { id = 0x0381, name = "label", group = "Semantics", type = "string", default = "empty", nodes = "semantic", doc = "Accessible name." },
+  { id = 0x0382, name = "description", group = "Semantics", type = "string", default = "empty", nodes = "semantic", doc = "Additional description." },
+  { id = 0x0383, name = "value_text", group = "Semantics", type = "string", default = "empty", nodes = "semantic", doc = "Value as text (e.g. 62 percent)." },
+  { id = 0x0384, name = "value_now", group = "Semantics", type = "f32", default = "NaN", nodes = "semantic", doc = "Current numeric value." },
+  { id = 0x0385, name = "value_min", group = "Semantics", type = "f32", default = "NaN", nodes = "semantic", doc = "Minimum." },
+  { id = 0x0386, name = "value_max", group = "Semantics", type = "f32", default = "NaN", nodes = "semantic", doc = "Maximum." },
+  { id = 0x0387, name = "expanded", group = "Semantics", type = "enum:Expanded", default = "none", nodes = "semantic", doc = "Expanded or collapsed; sets the expanded state." },
+  { id = 0x0388, name = "live_region", group = "Semantics", type = "enum:LiveRegion", default = "off", nodes = "semantic", doc = "Changes are announced." },
+  { id = 0x0389, name = "labelled_by", group = "Semantics", type = "node", default = "0", nodes = "semantic", doc = "Node whose text serves as the name." },
+  { id = 0x038A, name = "described_by", group = "Semantics", type = "node", default = "0", nodes = "semantic", doc = "Node whose text serves as the description." },
+  { id = 0x038B, name = "controls", group = "Semantics", type = "node", default = "0", nodes = "semantic", doc = "Node that this node controls." },
+  { id = 0x038C, name = "heading_level", group = "Semantics", type = "u32", default = "0", nodes = "semantic", doc = "Heading level 1..6 with role heading." },
+  { id = 0x038D, name = "a11y_hidden", group = "Semantics", type = "bool", default = "false", nodes = "semantic", doc = "Hides the subtree from assistive technology and agents." },
+  { id = 0x038E, name = "a11y_actions", group = "Semantics", type = "flags:A11yActions", default = "0", nodes = "semantic", doc = "Additionally offered actions (click is included automatically when activatable)." },
+  { id = 0x038F, name = "window_role", group = "Semantics", type = "enum:WindowRole", default = "none", nodes = "item", doc = "Role for the window hit test (dragging, title bar buttons)." },
+  { id = 0x0390, name = "test_id", group = "Semantics", type = "string", default = "empty", nodes = "semantic", doc = "Stable identifier for tests and agents." },
+  { id = 0x0391, name = "lang", group = "Semantics", type = "string", default = "empty", nodes = "semantic", inherit = true, doc = "Language as BCP 47 (hyphenation, font selection, assistive technology)." },
+
+  # Image, path, canvas 0x0400-0x047F
+  { id = 0x0400, name = "image", group = "Image", type = "resource", default = "0", nodes = "image", doc = "Image or SVG resource." },
+  { id = 0x0401, name = "object_fit", group = "Image", type = "enum:ObjectFit", default = "contain", nodes = "image", doc = "Fit into the content box." },
+  { id = 0x0402, name = "object_position", group = "Image", type = "vec2", default = "0.5,0.5", nodes = "image", anim = true, doc = "Alignment as a fraction." },
+  { id = 0x0403, name = "image_rendering", group = "Image", type = "enum:ImageRendering", default = "smooth", nodes = "image", doc = "Scaling filter." },
+  { id = 0x0404, name = "nine_slice", group = "Image", type = "vec4", default = "0,0,0,0", nodes = "image", doc = "Insets for nine-slice scaling top, right, bottom, left (image pixels)." },
+  { id = 0x0405, name = "tint", group = "Image", type = "color", default = "transparent", nodes = "image", anim = true, doc = "Tint (for single-color icons). transparent = none." },
+  { id = 0x0410, name = "path_data", group = "Path", type = "string", default = "empty", nodes = "path", doc = "SVG path syntax (d attribute)." },
+  { id = 0x0411, name = "view_box", group = "Path", type = "rect", default = "0,0,0,0", nodes = "path", doc = "Coordinate space of the path data; zero size = path bounds." },
+  { id = 0x0412, name = "fill_color", group = "Path", type = "color", default = "#000000FF", nodes = "path", anim = true, doc = "Fill color." },
+  { id = 0x0413, name = "fill_rule", group = "Path", type = "enum:FillRule", default = "nonzero", nodes = "path", doc = "Fill rule." },
+  { id = 0x0414, name = "stroke_color", group = "Path", type = "color", default = "transparent", nodes = "path", anim = true, doc = "Stroke color." },
+  { id = 0x0415, name = "stroke_width", group = "Path", type = "f32", default = "1", nodes = "path", anim = true, doc = "Stroke width in view_box space." },
+  { id = 0x0416, name = "stroke_cap", group = "Path", type = "enum:StrokeCap", default = "butt", nodes = "path", doc = "Line caps." },
+  { id = 0x0417, name = "stroke_join", group = "Path", type = "enum:StrokeJoin", default = "miter", nodes = "path", doc = "Line joins." },
+  { id = 0x0418, name = "stroke_dash", group = "Path", type = "data:DashArray", default = "empty", nodes = "path", doc = "Dash pattern." },
+  { id = 0x0419, name = "trim", group = "Path", type = "vec2", default = "0,1", nodes = "path", anim = true, doc = "Visible part of the path from..to (for drawing animations)." },
+  { id = 0x0420, name = "draw_list", group = "Canvas", type = "data:DrawList", default = "empty", nodes = "canvas", doc = "Drawing commands (see spec/14)." },
+  { id = 0x0421, name = "canvas_image", group = "Canvas", type = "resource", default = "0", nodes = "canvas", doc = "Image resource that is written with RESOURCE_WRITE." },
+
+  # Input 0x0480-0x04FF
+  { id = 0x0480, name = "value", group = "Input", type = "string", default = "empty", nodes = "input", doc = "Content. Setting it from the app replaces the content and does not clear the undo history." },
+  { id = 0x0481, name = "placeholder", group = "Input", type = "string", default = "empty", nodes = "input", doc = "Placeholder text." },
+  { id = 0x0482, name = "placeholder_color", group = "Input", type = "color", default = "#00000080", nodes = "input", anim = true, doc = "Color of the placeholder." },
+  { id = 0x0483, name = "input_kind", group = "Input", type = "enum:InputKind", default = "text", nodes = "input", doc = "Kind of input (controls keyboard, masking, multi-line)." },
+  { id = 0x0484, name = "read_only", group = "Input", type = "bool", default = "false", nodes = "input", doc = "Selectable but not editable." },
+  { id = 0x0485, name = "max_length", group = "Input", type = "u32", default = "0", nodes = "input", doc = "Maximum length in code points; 0 = unlimited." },
+  { id = 0x0486, name = "caret_color", group = "Input", type = "color", default = "system", nodes = "input", doc = "Caret color." },
+  { id = 0x0487, name = "spellcheck", group = "Input", type = "bool", default = "true", nodes = "input", doc = "Spell checking where the platform offers it." },
+  { id = 0x0488, name = "autocomplete", group = "Input", type = "enum:Autocomplete", default = "off", nodes = "input", doc = "Hint for autofill and password managers." },
+  { id = 0x0489, name = "submit_on_enter", group = "Input", type = "bool", default = "true", nodes = "input", doc = "Enter produces SUBMIT (with multiline: only with the primary modifier)." },
+  { id = 0x048A, name = "select_on_focus", group = "Input", type = "bool", default = "false", nodes = "input", doc = "Select the whole content when focused by keyboard." },
+
+  # Scroll 0x0500-0x057F
+  { id = 0x0500, name = "scroll_axis", group = "Scroll", type = "enum:ScrollAxis", default = "vertical", nodes = "scroll", doc = "Scroll direction(s)." },
+  { id = 0x0501, name = "scroll_offset", group = "Scroll", type = "vec2", default = "0,0", nodes = "scroll", doc = "Position; setting it jumps immediately (for smooth scrolling use SCROLL_TO)." },
+  { id = 0x0502, name = "scrollbar", group = "Scroll", type = "enum:Scrollbar", default = "auto", nodes = "scroll", doc = "Visibility of the scrollbars; auto follows the platform." },
+  { id = 0x0503, name = "overscroll", group = "Scroll", type = "enum:Overscroll", default = "auto", nodes = "scroll", doc = "Behavior at the edge." },
+  { id = 0x0504, name = "virtual_count", group = "Scroll", type = "u32", default = "0", nodes = "scroll", doc = "Number of virtual rows; 0 = not virtual." },
+  { id = 0x0505, name = "virtual_estimated_size", group = "Scroll", type = "f32", default = "32", nodes = "scroll", doc = "Estimated row size in px for rows not measured yet." },
+  { id = 0x0506, name = "virtual_overscan", group = "Scroll", type = "u32", default = "4", nodes = "scroll", doc = "Additional rows before and after the visible range." },
+  { id = 0x0507, name = "scroll_snap", group = "Scroll", type = "enum:ScrollSnap", default = "none", nodes = "scroll", doc = "Snapping to children." },
+  { id = 0x0508, name = "scroll_anchoring", group = "Scroll", type = "bool", default = "true", nodes = "scroll", doc = "Keep visible content in place when content above it changes." },
+  { id = 0x0509, name = "stick_to_end", group = "Scroll", type = "bool", default = "false", nodes = "scroll", doc = "Stay at the end when content is appended and the view was already at the end (logs, chats)." },
+  { id = 0x050A, name = "virtual_first_index", group = "Scroll", type = "u32", default = "0", nodes = "scroll", doc = "Index of the row the first child represents (set by the app after VISIBLE_RANGE)." },
+
+  # Window 0x0580-0x05FF
+  { id = 0x0580, name = "title", group = "Window", type = "string", default = "empty", nodes = "window", doc = "Window title (also taskbar, assistive technology)." },
+  { id = 0x0581, name = "window_size", group = "Window", type = "vec2", default = "800,600", nodes = "window", doc = "Inner size in logical px." },
+  { id = 0x0582, name = "window_min_size", group = "Window", type = "vec2", default = "0,0", nodes = "window", doc = "Minimum size." },
+  { id = 0x0583, name = "window_max_size", group = "Window", type = "vec2", default = "inf,inf", nodes = "window", doc = "Maximum size." },
+  { id = 0x0584, name = "window_position", group = "Window", type = "vec2", default = "NaN,NaN", nodes = "window", doc = "Position in desktop coordinates; NaN = the system decides. No effect on Wayland." },
+  { id = 0x0585, name = "resizable", group = "Window", type = "bool", default = "true", nodes = "window", doc = "The user can resize the window." },
+  { id = 0x0586, name = "titlebar", group = "Window", type = "enum:Titlebar", default = "native", nodes = "window", doc = "Title bar mode." },
+  { id = 0x0587, name = "caption_buttons", group = "Window", type = "enum:CaptionButtons", default = "system", nodes = "window", doc = "Window buttons drawn by the system or by the app (only with titlebar extended/hidden)." },
+  { id = 0x0588, name = "backdrop", group = "Window", type = "enum:Backdrop", default = "none", nodes = "window", doc = "System material behind the window." },
+  { id = 0x0589, name = "window_theme", group = "Window", type = "enum:WindowTheme", default = "system", nodes = "window", doc = "Light/dark for system parts of the window." },
+  { id = 0x058A, name = "corner_preference", group = "Window", type = "enum:CornerPreference", default = "default", nodes = "window", doc = "Corner rounding of the window (Windows 11)." },
+  { id = 0x058B, name = "always_on_top", group = "Window", type = "bool", default = "false", nodes = "window", doc = "Above other windows." },
+  { id = 0x058C, name = "window_kind", group = "Window", type = "enum:WindowKind", default = "normal", nodes = "window", doc = "Kind of window; only effective before the first show." },
+  { id = 0x058D, name = "modal_for", group = "Window", type = "node", default = "0", nodes = "window", doc = "Window that this window blocks modally." },
+  { id = 0x058E, name = "icon", group = "Window", type = "resource", default = "0", nodes = "window", doc = "Window icon." },
+  { id = 0x058F, name = "window_state", group = "Window", type = "enum:WindowState", default = "normal", nodes = "window", doc = "Target state; the actual state arrives as WINDOW_STATE_CHANGED." },
+  { id = 0x0590, name = "show_in_taskbar", group = "Window", type = "bool", default = "true", nodes = "window", doc = "Show in the taskbar or dock." },
+  { id = 0x0591, name = "prevent_close", group = "Window", type = "bool", default = "false", nodes = "window", doc = "Only the app closes the window; the user only produces WINDOW_CLOSE_REQUESTED." },
+  { id = 0x0592, name = "transparent", group = "Window", type = "bool", default = "false", nodes = "window", doc = "Transparent window background (for custom shapes); only before the first show." },
+  { id = 0x0593, name = "host_surface", group = "Window", type = "data:SurfaceHandle", default = "empty", nodes = "window", doc = "Foreign native surface for embedded mode; only before the first show." },
+  { id = 0x0594, name = "menu_bar", group = "Window", type = "node", default = "0", nodes = "window", doc = "menu used as the menu bar of this window (Windows, Linux: native where available)." },
+  { id = 0x0595, name = "frame_events", group = "Window", type = "bool", default = "false", nodes = "window", doc = "FRAME event on every display refresh while true." },
+  { id = 0x0596, name = "default_button", group = "Window", type = "node", default = "0", nodes = "window", doc = "Node that receives ACTIVATE on Enter when nothing else consumes it." },
+  { id = 0x0597, name = "cancel_button", group = "Window", type = "node", default = "0", nodes = "window", doc = "Node that receives ACTIVATE on Escape when nothing else consumes it." },
+  { id = 0x0598, name = "titlebar_height", group = "Window", type = "f32", default = "0", nodes = "window", doc = "Height of the title bar with extended/hidden in px; 0 = platform default (Windows 32, 48 is common with a search field or tabs; macOS 28, or 52 with a toolbar)." },
+  { id = 0x0599, name = "style_mode", group = "Window", type = "string", default = "empty", nodes = "window", doc = "Theme mode for this window only (e.g. dark); empty = the application's mode." },
+
+  # Overlay 0x0600-0x067F
+  { id = 0x0600, name = "overlay_kind", group = "Overlay", type = "enum:OverlayKind", default = "popover", nodes = "overlay", doc = "Kind of overlay (sets default behavior and role)." },
+  { id = 0x0601, name = "owner_window", group = "Overlay", type = "node", default = "0", nodes = "overlay", doc = "Window the overlay belongs to. Required." },
+  { id = 0x0602, name = "anchor", group = "Overlay", type = "node", default = "0", nodes = "overlay", doc = "Node the overlay is positioned against." },
+  { id = 0x0603, name = "anchor_rect", group = "Overlay", type = "rect", default = "0,0,0,0", nodes = "overlay", doc = "Alternatively: rectangle in window coordinates (when anchor is 0)." },
+  { id = 0x0604, name = "placement", group = "Overlay", type = "enum:Placement", default = "bottom_start", nodes = "overlay", doc = "Preferred position relative to the anchor." },
+  { id = 0x0605, name = "placement_offset", group = "Overlay", type = "vec2", default = "0,4", nodes = "overlay", doc = "Offset along the main and cross axis (px)." },
+  { id = 0x0606, name = "flip", group = "Overlay", type = "bool", default = "true", nodes = "overlay", doc = "Switch to the opposite side when space is short and shift inside screen edges." },
+  { id = 0x0607, name = "modal", group = "Overlay", type = "bool", default = "false", nodes = "overlay", doc = "Blocks input in the owner window." },
+  { id = 0x0608, name = "dismiss", group = "Overlay", type = "flags:Dismiss", default = "outside_pointer|escape", nodes = "overlay", doc = "When the kernel reports DISMISS and closes the overlay." },
+  { id = 0x0609, name = "open", group = "Overlay", type = "bool", default = "false", nodes = "overlay", doc = "Show the overlay." },
+  { id = 0x060A, name = "overlay_surface", group = "Overlay", type = "enum:OverlaySurface", default = "auto", nodes = "overlay", doc = "Forces a layer inside the window or an OS window of its own." },
+  { id = 0x060B, name = "scrim_color", group = "Overlay", type = "color", default = "transparent", nodes = "overlay", anim = true, doc = "Dimming behind modal overlays." },
+  { id = 0x060C, name = "match_anchor_width", group = "Overlay", type = "bool", default = "false", nodes = "overlay", doc = "Minimum width = anchor width (combo boxes)." },
+  { id = 0x060D, name = "hover_delay", group = "Overlay", type = "vec2", default = "500,100", nodes = "overlay", doc = "Open/close delay in ms for tooltips with an anchor." },
+
+  # Menu and tray 0x0680-0x06FF
+  { id = 0x0680, name = "item_label", group = "Menu", type = "string", default = "empty", nodes = "menu_item", doc = "Label; & marks the access key (Windows, Linux)." },
+  { id = 0x0681, name = "item_shortcut", group = "Menu", type = "data:KeyChordList", default = "empty", nodes = "menu_item", doc = "Displayed and active keyboard shortcut." },
+  { id = 0x0682, name = "item_kind", group = "Menu", type = "enum:MenuItemKind", default = "normal", nodes = "menu_item", doc = "Kind of entry." },
+  { id = 0x0683, name = "item_checked", group = "Menu", type = "bool", default = "false", nodes = "menu_item", doc = "Check mark for checkbox and radio." },
+  { id = 0x0684, name = "item_enabled", group = "Menu", type = "bool", default = "true", nodes = "menu_item", doc = "Entry enabled." },
+  { id = 0x0685, name = "item_icon", group = "Menu", type = "resource", default = "0", nodes = "menu_item", doc = "Icon (not shown on every platform)." },
+  { id = 0x0686, name = "submenu", group = "Menu", type = "node", default = "0", nodes = "menu_item", doc = "Submenu with item_kind submenu." },
+  { id = 0x0687, name = "system_role", group = "Menu", type = "enum:MenuSystemRole", default = "none", nodes = "menu_item", doc = "Standard entry that the platform implements itself (macOS)." },
+  { id = 0x06C0, name = "tray_icon", group = "Tray", type = "resource", default = "0", nodes = "tray", doc = "Icon; used as a template image on macOS." },
+  { id = 0x06C1, name = "tray_tooltip", group = "Tray", type = "string", default = "empty", nodes = "tray", doc = "Tooltip." },
+  { id = 0x06C2, name = "tray_menu", group = "Tray", type = "node", default = "0", nodes = "tray", doc = "Menu on click or right-click (platform dependent)." },
+  { id = 0x06C3, name = "tray_visible", group = "Tray", type = "bool", default = "true", nodes = "tray", doc = "Show the icon." },
+
+  # Application 0x06E0-0x06FF (only the app node, ID 0xFFFFFFFF)
+  { id = 0x06E0, name = "app_menu_bar", group = "Application", type = "node", default = "0", nodes = "app", doc = "Global menu bar (macOS, KDE with a global menu)." },
+  { id = 0x06E1, name = "app_badge_count", group = "Application", type = "u32", default = "0", nodes = "app", doc = "Number on the app icon (dock, taskbar overlay, launcher)." },
+  { id = 0x06E2, name = "app_badge_text", group = "Application", type = "string", default = "empty", nodes = "app", doc = "Short text instead of a number where supported." },
+  { id = 0x06E3, name = "app_dock_menu", group = "Application", type = "node", default = "0", nodes = "app", doc = "Dock menu (macOS) or jump list tasks (Windows)." },
+  { id = 0x06E4, name = "app_recent_documents", group = "Application", type = "data:StringList", default = "empty", nodes = "app", doc = "Recently used files for jump list and dock." },
+  { id = 0x06E5, name = "agent_access", group = "Application", type = "enum:Checked", default = "false", nodes = "app", doc = "Agent endpoint: false = off, true = on, mixed = ask the user." },
+  { id = 0x06E6, name = "native_context_menus", group = "Application", type = "bool", default = "true", nodes = "app", doc = "Show context menus natively where the platform offers it." },
+  { id = 0x06E7, name = "follow_system_settings", group = "Application", type = "bool", default = "true", nodes = "app", doc = "The kernel itself reacts to reduced motion and reduced transparency." },
+  { id = 0x06E8, name = "app_style", group = "Application", type = "resource", default = "0", nodes = "app", doc = "Active style (resource style); 0 = the bundled standard style." },
+  { id = 0x06E9, name = "app_style_mode", group = "Application", type = "string", default = "auto", nodes = "app", doc = "Theme mode: auto (follows the system), light, dark, high_contrast_light, high_contrast_dark or a custom mode of the style." },
+]
+
+# ---------------------------------------------------------------------------
+# Events
+# ---------------------------------------------------------------------------
+
+[events]
+entries = [
+  { id = 0x0001, name = "BATCH_APPLIED", group = "Core", a = "batch ID", b = "number of errors", doc = "A command buffer has been applied completely." },
+  { id = 0x0002, name = "DIAGNOSTIC", group = "Core", sub = "Severity", node = "affected node or 0", a = "command index in the buffer", b = "diagnostic code", v = "u32[0] batch ID, u32[1] opcode, u32[2..3] DataRef to message", doc = "Warning or error about a command." },
+  { id = 0x0003, name = "CAPABILITIES", group = "Core", data = "Capabilities", doc = "Capabilities of the platform. Sent as the first event after strata_init." },
+  { id = 0x0004, name = "FRAME", group = "Core", node = "window", a = "timestamp µs (lower 32 bits)", b = "timestamp µs (upper 32 bits)", v = "f32[0] time since the last frame in ms, u32[1] frame number", doc = "Display refresh (only with frame_events)." },
+  { id = 0x0005, name = "MARK_REACHED", group = "Core", a = "marker", b = "batch ID", doc = "Answer to MARK." },
+  { id = 0x0006, name = "QUERY_RESULT", group = "Core", sub = "QueryKind", node = "queried node", a = "QueryStatus", b = "request ID", v = "fixed-size result or DataRef", data = "depends on QueryKind", doc = "Answer to QUERY." },
+  { id = 0x0007, name = "RESOURCE_READY", group = "Core", node = "resource ID", v = "f32[0..1] natural size (images) or 0", doc = "Resource loaded and ready to use." },
+  { id = 0x0008, name = "RESOURCE_FAILED", group = "Core", node = "resource ID", b = "diagnostic code", v = "u32[2..3] DataRef to message", doc = "Resource could not be loaded." },
+  { id = 0x0009, name = "TEMPLATE_REGISTERED", group = "Core", node = "template resource", data = "ParamList", doc = "Template compiled; parameters and their dynamic property IDs." },
+  { id = 0x000A, name = "SYSTEM_SETTINGS", group = "Core", data = "SystemSettings", doc = "System settings (light/dark, accent color, contrast, motion, transparency, text size). After startup and on every change." },
+  { id = 0x000B, name = "APP_LIFECYCLE", group = "Core", sub = "LifecyclePhase", doc = "Application lifecycle (mostly mobile)." },
+  { id = 0x000C, name = "OPEN_URLS", group = "Core", data = "StringList", doc = "The app should open files or URLs (double-click on a file, deep link)." },
+  { id = 0x000D, name = "MONITORS_CHANGED", group = "Core", data = "MonitorList", doc = "Displays added, removed or changed (resolution, scale, arrangement)." },
+  { id = 0x000E, name = "REDRAW_REQUESTED", group = "Core", node = "window", doc = "Embedded mode only: the kernel needs another frame (animation running, changes pending). The host calls strata_frame at the next display refresh." },
+
+  { id = 0x0010, name = "WINDOW_CLOSE_REQUESTED", group = "Window", node = "window", doc = "The user wants to close. Without prevent_close the kernel closes the window afterwards." },
+  { id = 0x0011, name = "WINDOW_CLOSED", group = "Window", node = "window", doc = "The window is closed; the node exists until DESTROY." },
+  { id = 0x0012, name = "WINDOW_RESIZED", group = "Window", node = "window", v = "f32[0..1] size, f32[2] scale factor", doc = "Size or scale changed." },
+  { id = 0x0013, name = "WINDOW_MOVED", group = "Window", node = "window", v = "f32[0..1] position", doc = "Window moved (not on Wayland)." },
+  { id = 0x0014, name = "WINDOW_STATE_CHANGED", group = "Window", node = "window", a = "WindowState", doc = "State changed." },
+  { id = 0x0015, name = "WINDOW_FOCUS_CHANGED", group = "Window", node = "window", a = "1 = active, 0 = inactive", doc = "Window activated or deactivated." },
+  { id = 0x0016, name = "WINDOW_INSETS_CHANGED", group = "Window", node = "window", data = "Insets", doc = "Title bar insets and safe areas changed." },
+  { id = 0x0017, name = "WINDOW_OCCLUSION_CHANGED", group = "Window", node = "window", a = "1 = visible, 0 = occluded or minimized", doc = "Visibility, for saving energy." },
+
+  { id = 0x0020, name = "POINTER_DOWN", group = "Pointer", sub = "(PointerType << 8) | MouseButton", node = "target node", a = "pointer ID", b = "Modifiers", v = "f32[0..1] local, f32[2..3] window", doc = "Button or touch pressed (mask pointer_buttons)." },
+  { id = 0x0021, name = "POINTER_UP", group = "Pointer", sub = "(PointerType << 8) | MouseButton", node = "target node", a = "pointer ID", b = "Modifiers", v = "f32[0..1] local, f32[2..3] window", doc = "Button or touch released." },
+  { id = 0x0022, name = "POINTER_MOVE", group = "Pointer", sub = "(PointerType << 8)", node = "target node", a = "pointer ID", b = "Modifiers", v = "f32[0..1] local, f32[2..3] window", doc = "Pointer movement (mask pointer_move); coalesced per frame and node." },
+  { id = 0x0023, name = "POINTER_ENTER", group = "Pointer", node = "node", a = "pointer ID", doc = "The pointer enters the node (mask hover)." },
+  { id = 0x0024, name = "POINTER_LEAVE", group = "Pointer", node = "node", a = "pointer ID", doc = "The pointer leaves the node." },
+  { id = 0x0025, name = "POINTER_CANCEL", group = "Pointer", node = "node", a = "pointer ID", doc = "The system cancelled the pointer sequence (e.g. a gesture took over)." },
+  { id = 0x0026, name = "WHEEL", group = "Pointer", sub = "WheelDeltaMode", node = "target node", b = "Modifiers", v = "f32[0..1] delta, f32[2..3] local", doc = "Mouse wheel or touchpad (mask wheel), unless a scroll node consumes it." },
+  { id = 0x0027, name = "CLICK", group = "Pointer", sub = "MouseButton", node = "target node", a = "click count", b = "Modifiers", v = "f32[0..1] local, f32[2..3] window", doc = "Complete click or tap (mask click)." },
+  { id = 0x0028, name = "CONTEXT_MENU", group = "Pointer", node = "target node", a = "0 = pointer, 1 = keyboard, 2 = long press", v = "f32[0..1] local, f32[2..3] window", doc = "Context menu requested (mask context_menu)." },
+  { id = 0x0029, name = "PINCH", group = "Pointer", sub = "GesturePhase", node = "target node", v = "f32[0] scale since the last event, f32[1..2] center local", doc = "Two-finger zoom (mask gestures)." },
+  { id = 0x002A, name = "ROTATE", group = "Pointer", sub = "GesturePhase", node = "target node", v = "f32[0] angle in degrees since the last event, f32[1..2] center local", doc = "Two-finger rotation (mask gestures)." },
+  { id = 0x002B, name = "PEN", group = "Pointer", node = "target node", a = "pointer ID", v = "f32[0] pressure 0..1, f32[1..2] tilt in degrees, f32[3] twist", doc = "Pen data, directly after the matching pointer event." },
+  { id = 0x002C, name = "CURSOR_CHANGED", group = "Pointer", node = "embedded window", a = "Cursor", b = "cursor_image resource or 0", doc = "Embedded mode with forwarded input: the host should show this mouse cursor." },
+
+  { id = 0x0030, name = "KEY_DOWN", group = "Keyboard", sub = "1 = repeat", node = "focused node", a = "logical key", b = "Modifiers", v = "u32[0] physical code, u32[1] location", doc = "Key pressed (mask keys), unless consumed by input, a shortcut or focus navigation." },
+  { id = 0x0031, name = "KEY_UP", group = "Keyboard", node = "focused node", a = "logical key", b = "Modifiers", v = "u32[0] physical code, u32[1] location", doc = "Key released." },
+  { id = 0x0032, name = "TEXT_INPUT", group = "Keyboard", node = "focused node", data = "UTF-8 text", doc = "Committed text for custom editors (mask text_input), not for input nodes." },
+
+  { id = 0x0038, name = "FOCUS", group = "Focus", sub = "1 = focus ring visible", node = "node", a = "FocusReason", doc = "The node receives focus (mask focus)." },
+  { id = 0x0039, name = "BLUR", group = "Focus", node = "node", doc = "The node loses focus." },
+  { id = 0x003A, name = "FOCUS_EXIT", group = "Focus", node = "embedded window", a = "FocusExitDirection", doc = "Tab leaves the embedded surface; the host should move focus on." },
+  { id = 0x003B, name = "KEY_UNHANDLED", group = "Focus", node = "embedded window", a = "logical key", b = "Modifiers", v = "u32[0] physical code, u32[1] location", doc = "Embedded mode: Strata did not consume a forwarded key press; the host should handle it itself (e.g. its shortcuts)." },
+
+  { id = 0x0040, name = "ACTIVATE", group = "Semantics", node = "node", a = "ActivateSource", b = "detail (span index for links, otherwise 0)", doc = "The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons." },
+  { id = 0x0041, name = "VALUE_CHANGED", group = "Semantics", node = "node or template instance", a = "property ID", v = "new value", doc = "A behavior (template) or assistive technology changed a value." },
+  { id = 0x0042, name = "A11Y_ACTION", group = "Semantics", node = "node", a = "bit index from A11yActions", v = "value for set_value", doc = "Assistive technology or an agent requests an action that the kernel does not perform itself." },
+  { id = 0x0043, name = "BACK", group = "Semantics", sub = "BackPhase", node = "window", v = "f32[0] progress 0..1, f32[1] edge (0 left, 1 right), f32[2..3] touch point", doc = "Back gesture or back key (Android predictive back, browser back on the web)." },
+  { id = 0x0044, name = "DISMISS", group = "Semantics", node = "overlay", a = "DismissReason", doc = "The overlay was closed; open is false afterwards." },
+  { id = 0x0045, name = "MENU_ACTIVATED", group = "Semantics", node = "menu_item", doc = "Menu entry chosen (native or as an overlay)." },
+  { id = 0x0046, name = "TRAY_EVENT", group = "Semantics", node = "tray", a = "TrayEventKind", v = "f32[0..1] screen position", doc = "Interaction with the tray icon." },
+  { id = 0x0047, name = "NOTIFICATION_ACTIVATED", group = "Semantics", node = "notification ID", a = "action index, or 0xFFFFFFFF for the notification itself", doc = "The user reacted to a notification." },
+  { id = 0x0048, name = "DIALOG_RESULT", group = "Semantics", a = "QueryStatus", b = "request ID", v = "u32[0] chosen button (MESSAGE_BOX)", data = "StringList (paths for FILE_DIALOG)", doc = "Result of FILE_DIALOG or MESSAGE_BOX." },
+
+  { id = 0x0050, name = "TEXT_CHANGED", group = "Input", node = "input", data = "UTF-8 text (new content)", doc = "Content changed by the user." },
+  { id = 0x0051, name = "SELECTION_CHANGED", group = "Input", node = "input or selectable text", a = "start", b = "end", doc = "Selection or caret changed (code points)." },
+  { id = 0x0052, name = "SUBMIT", group = "Input", node = "input", doc = "Enter in an input (see submit_on_enter)." },
+  { id = 0x0053, name = "COMPOSITION", group = "Input", sub = "CompositionPhase", node = "input", data = "UTF-8 preedit text", doc = "IME composition (informational; the kernel renders it itself)." },
+  { id = 0x0054, name = "IME_CARET_RECT", group = "Input", node = "embedded window", v = "rect in surface coordinates", doc = "Embedded mode with forwarded input: caret position, so the host can place the IME candidate window." },
+
+  { id = 0x0058, name = "SCROLL", group = "Scroll and layout", node = "scroll", v = "f32[0..1] position, f32[2..3] maximum", doc = "Scroll position changed (mask scroll), at most once per frame." },
+  { id = 0x0059, name = "VISIBLE_RANGE", group = "Scroll and layout", node = "scroll (virtual)", a = "first index", b = "last index (inclusive)", doc = "The needed row range including overscan changed." },
+  { id = 0x005A, name = "LAYOUT", group = "Scroll and layout", node = "node", v = "rect in window coordinates", doc = "Layout rectangle changed (mask layout), at most once per frame." },
+
+  { id = 0x0060, name = "DRAG_START", group = "Drag and drop", node = "source", doc = "Dragging started (threshold exceeded)." },
+  { id = 0x0061, name = "DRAG_ENTER", group = "Drag and drop", node = "target", data = "FormatList", doc = "Dragged data enters a matching target." },
+  { id = 0x0062, name = "DRAG_OVER", group = "Drag and drop", node = "target", v = "f32[0..1] local", doc = "Movement over the target, at most once per frame." },
+  { id = 0x0063, name = "DRAG_LEAVE", group = "Drag and drop", node = "target", doc = "Target left." },
+  { id = 0x0064, name = "DROP", group = "Drag and drop", node = "target", a = "DropEffect", v = "f32[0..1] local", data = "ClipboardData", doc = "Data dropped." },
+  { id = 0x0065, name = "DRAG_END", group = "Drag and drop", node = "source", a = "DragResult", doc = "Dragging ended." },
+
+  { id = 0x0068, name = "ANIMATION_END", group = "Animation", node = "node", a = "property ID", b = "0 = finished, 1 = cancelled", doc = "The animation of a property has ended." },
+]
+
+# ---------------------------------------------------------------------------
+# Queries (QueryKind) with arguments and result
+# ---------------------------------------------------------------------------
+
+[queries]
+entries = [
+  { id = 1, name = "node_rect", node = "node", args = "none", result = "v: rect in window coordinates (after layout, without transform)", layout = true },
+  { id = 2, name = "node_content_size", node = "node", args = "f32[0] available width (inf allowed)", result = "v: f32[0] min-content width, f32[1] max-content width, f32[2] height at the available width", layout = true },
+  { id = 3, name = "text_measure", node = "node with text style", args = "f32[0] maximum width, u32[2..3] DataRef to UTF-8 text in the request buffer", result = "v: f32[0] width, f32[1] height, f32[2] first baseline, u32[3] line count", layout = false },
+  { id = 4, name = "text_hit_test", node = "text or input", args = "f32[0..1] local position", result = "v: u32[0] code point index, u32[1] 0 = before, 1 = after the character", layout = true },
+  { id = 5, name = "text_caret_rect", node = "text or input", args = "u32[0] code point index", result = "v: rect, local", layout = true },
+  { id = 6, name = "scroll_state", node = "scroll", args = "none", result = "v: f32[0..1] position, f32[2..3] maximum", layout = true },
+  { id = 7, name = "hit_test", node = "window", args = "f32[0..1] window position", result = "v: u32[0] topmost interactive node or 0", layout = true },
+  { id = 8, name = "node_state", node = "node", args = "none", result = "v: u32[0] StateMask", layout = false },
+  { id = 9, name = "clipboard_read", node = "0", args = "u32[0] ClipboardFormat, u32[2..3] DataRef to MIME type for custom", result = "data: content", layout = false },
+  { id = 10, name = "clipboard_formats", node = "0", args = "none", result = "data: FormatList", layout = false },
+  { id = 11, name = "window_geometry", node = "window", args = "none", result = "data: opaque geometry blob for saving", layout = false },
+  { id = 12, name = "monitors", node = "0", args = "none", result = "data: MonitorList", layout = false },
+  { id = 13, name = "system_settings", node = "0", args = "none", result = "data: SystemSettings", layout = false },
+  { id = 14, name = "capabilities", node = "0", args = "none", result = "data: Capabilities", layout = false },
+  { id = 15, name = "font_families", node = "0", args = "none", result = "data: StringList", layout = false },
+  { id = 16, name = "template_info", node = "template resource", args = "none", result = "data: ParamList", layout = false },
+  { id = 17, name = "a11y_snapshot", node = "node (subtree)", args = "none", result = "data: UTF-8 JSON of the semantics tree", layout = true },
+  { id = 18, name = "property_value", node = "node", args = "u32[0] property ID", result = "v: effective fixed-size value; data for variable length", layout = false },
+]
+
+# ---------------------------------------------------------------------------
+# Diagnostic codes
+# ---------------------------------------------------------------------------
+
+[diagnostics]
+entries = [
+  { id = 1, name = "UNKNOWN_OPCODE", severity = "warning", doc = "Unknown opcode; command skipped." },
+  { id = 2, name = "UNKNOWN_NODE", severity = "error", doc = "The node does not exist." },
+  { id = 3, name = "NODE_EXISTS", severity = "error", doc = "CREATE with an ID already in use." },
+  { id = 4, name = "WRONG_NODE_TYPE", severity = "error", doc = "The command does not fit the node type." },
+  { id = 5, name = "UNKNOWN_PROPERTY", severity = "warning", doc = "Unknown property ID." },
+  { id = 6, name = "PROPERTY_NOT_APPLICABLE", severity = "warning", doc = "The property does not apply to this node type." },
+  { id = 7, name = "INVALID_VALUE", severity = "error", doc = "Invalid value (enum out of range, NaN where not allowed, wrong unit)." },
+  { id = 8, name = "DATA_OUT_OF_RANGE", severity = "error", doc = "DataRef points outside the data area." },
+  { id = 9, name = "INVALID_UTF8", severity = "error", doc = "Text is not valid UTF-8." },
+  { id = 10, name = "CYCLE", severity = "error", doc = "Attaching would create a cycle." },
+  { id = 11, name = "INVALID_PARENT", severity = "error", doc = "This node type may not have this parent or this child." },
+  { id = 12, name = "UNKNOWN_RESOURCE", severity = "error", doc = "The resource does not exist." },
+  { id = 13, name = "RESOURCE_DECODE_FAILED", severity = "error", doc = "The resource could not be decoded or compiled." },
+  { id = 14, name = "TEMPLATE_ERROR", severity = "error", doc = "Error while compiling or instantiating a template." },
+  { id = 15, name = "UNSUPPORTED_ON_PLATFORM", severity = "info", doc = "Not available on this platform; fallback active." },
+  { id = 16, name = "PERMISSION_DENIED", severity = "error", doc = "Action denied by the system or the user." },
+  { id = 17, name = "LIMIT_EXCEEDED", severity = "error", doc = "A limit was exceeded (see spec/05)." },
+  { id = 18, name = "MALFORMED_DATA", severity = "error", doc = "A sub-format in the data area is malformed." },
+  { id = 19, name = "WRONG_THREAD", severity = "error", doc = "Call from the wrong thread." },
+  { id = 20, name = "BATCH_REJECTED", severity = "error", doc = "Buffer with flag STRICT discarded completely because of an error." },
+  { id = 100, name = "LINT_MISSING_ROLE", severity = "warning", doc = "Activatable node without a role." },
+  { id = 101, name = "LINT_MISSING_LABEL", severity = "warning", doc = "Interactive node without an accessible name." },
+  { id = 102, name = "LINT_LOW_CONTRAST", severity = "warning", doc = "Text contrast below 4.5:1 (or 3:1 from 18.66 px bold or 24 px)." },
+  { id = 103, name = "LINT_ORPHAN_NODE", severity = "info", doc = "Node neither attached nor a root at the end of the frame." },
+  { id = 104, name = "LINT_SMALL_TARGET", severity = "info", doc = "Interactive area smaller than 24 x 24 px." },
+  { id = 105, name = "LINT_FOCUS_UNREACHABLE", severity = "warning", doc = "Focusable node is not visible or is disabled." },
+]

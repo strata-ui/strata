@@ -1,0 +1,30 @@
+# Merge request rules: Conventional Commit title, DCO sign-off, breaking-change footer, labels and
+# conformance tests (docs/rules/git-and-prs.md, docs/rules/testing.md). Runs only in merge request
+# pipelines. Included by .gitlab-ci.yml here; satellites include it from strata/strata at their
+# pinned commit together with rules.yml, which defines `.strata-canonical`.
+#
+# GitLab does not start a new pipeline when only the title or the labels change. After editing
+# them, run a new pipeline for the merge request ("Run pipeline" on its Pipelines tab); with
+# "Pipelines must succeed" the latest pipeline decides whether the merge request can be merged.
+# NOTE: images are referenced by tag until their digests are pinned (dependencies.md).
+
+mr:metadata:
+  extends: .strata-canonical
+  # Debian's python3 (3.11) and git are part of this image.
+  image: node:22-bookworm
+  tags: [linux]
+  variables:
+    GIT_DEPTH: 0 # the whole merge request history, for sign-off and diff checks
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+      elif [ -f package.json ]; then npm install --no-audit --no-fund
+      else npm install --no-save --no-audit --no-fund @commitlint/cli @commitlint/config-conventional
+      fi
+    # Title follows Conventional Commits. Untrusted values only through the environment.
+    - printf '%s\n' "$CI_MERGE_REQUEST_TITLE" | npx --no-install commitlint --verbose
+    # Sign-off, breaking-change footer, labels, conformance. Reads the merge request from the
+    # predefined CI_MERGE_REQUEST_* variables.
+    - python3 "$STRATA_SOURCE/.gitlab/scripts/strata_rules.py" mr

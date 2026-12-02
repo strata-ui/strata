@@ -1,0 +1,29 @@
+{
+  "id": "kernel/create-rules",
+  "spec": "06-commands.md#61-tree",
+  "batches": [
+    {
+      "batch_id": 3,
+      "ops": [
+        { "op": "CREATE", "node": 5, "type": "box" },
+        { "op": "CREATE", "node": 5, "type": "text" },
+        { "op": "CREATE", "node": 6, "type": "app" },
+        { "op": "CREATE", "node": 7, "type": "template_instance" },
+        { "op": "CREATE", "node": 2147483648, "type": "box" },
+        { "op": "RAW", "opcode": 1, "node": 8, "a": 99 },
+        { "op": "DESTROY", "node": 4294967295 },
+        { "op": "DESTROY", "node": 12 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "NODE_EXISTS", "a": 1, "node": 5 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 3 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 4 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 5 },
+    { "type": "DIAGNOSTIC", "code": "WRONG_NODE_TYPE", "a": 6 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_NODE", "a": 7, "node": 12 },
+    { "type": "BATCH_APPLIED", "a": 3, "b": 7 }
+  ]
+}

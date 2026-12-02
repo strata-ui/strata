@@ -1,0 +1,665 @@
+//! The UI-thread state of a context and the command apply loop (spec 03.6, 06, 10.2 stage 2).
+//!
+//! This is the one place where typed errors of the modules become diagnostic codes
+//! (docs/rules/error-handling.md).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::events::{Event, EventQueue, Payload};
+use super::platform_info;
+use crate::nodes::{NodeTable, Slot, TreeError};
+use crate::parser::formats;
+use crate::parser::{Batch, DataError, Record, flags, utf8};
+use crate::schema::{
+    DiagnosticCode as D, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, enums,
+    event_type, opcode, prop, query_kind,
+};
+use crate::style::{Resolved, Store, Value, ValueError, validate_fixed};
+
+/// How many diagnostics of one code a batch reports in full before merging (spec 24.2).
+const DIAGNOSTICS_PER_CODE: u32 = 16;
+
+/// A problem with one command, turned into a `DIAGNOSTIC` event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Diagnostic code.
+    pub code: D,
+    /// Affected node or 0.
+    pub node: u32,
+    /// English developer message.
+    pub message: String,
+}
+
+fn diag(code: D, node: u32, message: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        code,
+        node,
+        message: message.into(),
+    }
+}
+
+fn tree_diag(e: TreeError, node: u32) -> Diagnostic {
+    match e {
+        TreeError::UnknownNode(id) => {
+            diag(D::UnknownNode, id.0, format!("node {}: unknown node", id.0))
+        }
+        TreeError::NodeExists => diag(
+            D::NodeExists,
+            node,
+            format!("node {node}: id already in use"),
+        ),
+        TreeError::InvalidParent => diag(
+            D::InvalidParent,
+            node,
+            format!("node {node}: parent does not accept this child"),
+        ),
+        TreeError::Cycle => diag(
+            D::Cycle,
+            node,
+            format!("node {node}: the move would create a cycle"),
+        ),
+        TreeError::Limit => diag(
+            D::LimitExceeded,
+            node,
+            format!("node {node}: tree limit exceeded (spec 05.7)"),
+        ),
+        TreeError::WrongNodeType => diag(
+            D::WrongNodeType,
+            node,
+            format!("node {node}: command does not fit the node type"),
+        ),
+        TreeError::InvalidValue => diag(
+            D::InvalidValue,
+            node,
+            format!("node {node}: invalid argument"),
+        ),
+    }
+}
+
+fn data_diag(e: DataError, node: u32, what: &str) -> Diagnostic {
+    match e {
+        DataError::OutOfRange => diag(
+            D::DataOutOfRange,
+            node,
+            format!("node {node}: {what} reaches past the data area"),
+        ),
+        DataError::Malformed => diag(
+            D::MalformedData,
+            node,
+            format!("node {node}: {what} is malformed"),
+        ),
+        DataError::InvalidUtf8 => diag(
+            D::MalformedData,
+            node,
+            format!("node {node}: {what} is not valid UTF-8"),
+        ),
+        DataError::Limit => diag(
+            D::LimitExceeded,
+            node,
+            format!("node {node}: {what} exceeds a limit of spec 05.7"),
+        ),
+    }
+}
+
+fn value_diag(e: ValueError, node: u32, info: &PropertyInfo) -> Diagnostic {
+    let why = match e {
+        ValueError::WrongCommand => {
+            "needs SET for fixed-size and SET_DATA for string or data properties"
+        }
+        ValueError::NotFinite => "does not accept NaN or infinity",
+        ValueError::NotBool => "expects 0 or 1",
+        ValueError::UnknownEnumValue => "got an unknown enum value",
+        ValueError::UnitNotAllowed => "does not accept this unit",
+    };
+    diag(
+        D::InvalidValue,
+        node,
+        format!("node {node}: property {} {why}", info.name),
+    )
+}
+
+/// State shared by all commands of one batch.
+struct BatchState {
+    batch_id: u32,
+    errors: u32,
+    per_code: HashMap<D, (u32, usize, u16)>,
+}
+
+/// UI-thread state of a context.
+#[derive(Debug)]
+pub struct Kernel {
+    nodes: NodeTable,
+    store: Store,
+    states: Vec<StateMask>,
+    events: EventQueue,
+    debug_flags: u32,
+    clock_ms: f64,
+    headless: bool,
+    renderer: u32,
+}
+
+impl Kernel {
+    /// A fresh kernel with the implicit app node (spec 05.5).
+    pub fn new(headless: bool, renderer: u32) -> Self {
+        let mut nodes = NodeTable::default();
+        // the table is empty, so creating the app node cannot fail
+        let _ = nodes.create(NodeId::APP, NodeType::App);
+        Self {
+            nodes,
+            store: Store::default(),
+            states: Vec::new(),
+            events: EventQueue::default(),
+            debug_flags: 0,
+            clock_ms: 0.0,
+            headless,
+            renderer,
+        }
+    }
+
+    /// Queues `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 02.2, 08.1).
+    pub fn startup_events(&mut self) {
+        let mut caps = Event::new(event_type::CAPABILITIES);
+        caps.data = Some(platform_info::capabilities(self.headless, self.renderer));
+        self.events.push(caps);
+        let mut settings = Event::new(event_type::SYSTEM_SETTINGS);
+        settings.data = Some(platform_info::system_settings());
+        self.events.push(settings);
+    }
+
+    /// Whether events are waiting.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
+    pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
+        let nodes = &self.nodes;
+        self.events
+            .write(out, |id| nodes.slot(NodeId(id)).is_some())
+    }
+
+    /// The node table.
+    pub fn nodes(&self) -> &NodeTable {
+        &self.nodes
+    }
+
+    fn state(&self, slot: Slot) -> StateMask {
+        let own = self.states.get(slot.index()).copied().unwrap_or_default();
+        // spec 07.2: `disabled` is active when set on the node or an ancestor
+        let mut disabled = false;
+        let mut cur = Some(slot);
+        let info = PropertyInfo::get(prop::DISABLED);
+        while let (Some(s), Some(info)) = (cur, info) {
+            if let Some(Value::Fixed([1, ..])) =
+                self.store.own(s, PropertyId(info.id), StateMask::BASE)
+            {
+                disabled = true;
+                break;
+            }
+            cur = self.nodes.parent(s);
+        }
+        if disabled {
+            StateMask(own.0 | enums::state_mask::DISABLED)
+        } else {
+            own
+        }
+    }
+
+    /// Effective value of a property (spec 07.1).
+    pub fn effective(&self, slot: Slot, info: &PropertyInfo) -> Resolved<'_> {
+        self.store
+            .resolve(slot, info, |s| self.state(s), |s| self.nodes.parent(s))
+    }
+
+    /// Applies one batch in record order (spec 03.6).
+    pub fn apply(&mut self, batch: &Batch) {
+        let header = batch.header();
+        let strict = header.flags & flags::STRICT != 0;
+        let snapshot =
+            strict.then(|| (self.nodes.clone(), self.store.clone(), self.states.clone()));
+        let mark = self.events.len();
+        let mut st = BatchState {
+            batch_id: header.batch_id,
+            errors: 0,
+            per_code: HashMap::new(),
+        };
+        for (index, record) in batch.records().enumerate() {
+            let index = u32::try_from(index).unwrap_or(u32::MAX);
+            if let Err(d) = self.command(batch, record, &mut st, index) {
+                self.report(&mut st, index, record.opcode, &d);
+            }
+        }
+        self.flush_merged(&mut st);
+        if let (true, Some((nodes, store, states))) = (st.errors > 0, snapshot) {
+            // spec 03.2 STRICT: roll back the batch, keep only its diagnostics
+            self.nodes = nodes;
+            self.store = store;
+            self.states = states;
+            self.events
+                .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
+            let d = diag(
+                D::BatchRejected,
+                0,
+                format!(
+                    "batch {}: rejected because of {} errors",
+                    st.batch_id, st.errors
+                ),
+            );
+            self.push_diag(&st, 0, 0, &d);
+        }
+        if header.flags & flags::QUIET == 0 || st.errors > 0 {
+            let mut e = Event::new(event_type::BATCH_APPLIED);
+            e.a = st.batch_id;
+            e.b = st.errors;
+            self.events.push(e);
+        }
+    }
+
+    fn report(&mut self, st: &mut BatchState, index: u32, op: u16, d: &Diagnostic) {
+        if d.code.severity() == enums::severity::ERROR {
+            st.errors += 1;
+        }
+        let entry = st.per_code.entry(d.code).or_insert((0, 0, op));
+        entry.0 += 1;
+        if entry.0 <= DIAGNOSTICS_PER_CODE {
+            self.push_diag(st, index, op, d);
+        }
+    }
+
+    fn flush_merged(&mut self, st: &mut BatchState) {
+        let merged: Vec<(D, u32, u16)> = st
+            .per_code
+            .iter()
+            .filter(|(_, (n, _, _))| *n > DIAGNOSTICS_PER_CODE)
+            .map(|(code, (n, _, op))| (*code, n - DIAGNOSTICS_PER_CODE, *op))
+            .collect();
+        for (code, more, op) in merged {
+            let d = diag(
+                code,
+                0,
+                format!("and {more} more {} diagnostics in this batch", code.name()),
+            );
+            self.push_diag(st, 0, op, &d);
+        }
+    }
+
+    fn push_diag(&mut self, st: &BatchState, index: u32, op: u16, d: &Diagnostic) {
+        // spec 24.2: sub severity, a command index, b code, v batch, opcode, DataRef message
+        let mut e = Event::new(event_type::DIAGNOSTIC);
+        e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
+        e.node = d.node;
+        e.a = index;
+        e.b = d.code as u32;
+        e.v = [st.batch_id, u32::from(op), 0, 0];
+        e.data = Some(Payload::plain(d.message.as_bytes()));
+        self.events.push(e);
+    }
+
+    fn command(
+        &mut self,
+        batch: &Batch,
+        r: Record,
+        st: &mut BatchState,
+        index: u32,
+    ) -> Result<(), Diagnostic> {
+        match r.opcode {
+            opcode::NOP => Ok(()),
+            opcode::CREATE => self.create(r),
+            opcode::DESTROY => self.destroy(r),
+            opcode::APPEND => self.append(r),
+            opcode::INSERT_BEFORE => self.insert_before(r),
+            opcode::DETACH => self.detach(r),
+            opcode::DESTROY_CHILDREN => self.destroy_children(r),
+            opcode::SET => self.set(r),
+            opcode::SET_DATA => self.set_data(batch, r),
+            opcode::RESET => self.reset(r),
+            opcode::SET_BULK => self.set_bulk(batch, r, st, index),
+            opcode::MARK => {
+                let mut e = Event::new(event_type::MARK_REACHED);
+                e.a = r.a;
+                e.b = st.batch_id;
+                self.events.push(e);
+                Ok(())
+            }
+            opcode::DEBUG_SET => {
+                self.debug_flags = r.a;
+                Ok(())
+            }
+            opcode::DEBUG_ADVANCE_TIME => self.advance_time(r),
+            opcode::QUERY => {
+                self.query(r);
+                Ok(())
+            }
+            op => match opcode::name(op) {
+                Some(name) => {
+                    let d = diag(
+                        D::UnsupportedOnPlatform,
+                        r.node,
+                        format!("{name}: not implemented by this core yet"),
+                    );
+                    self.report(st, index, op, &d);
+                    Ok(())
+                }
+                None => Err(diag(
+                    D::UnknownOpcode,
+                    r.node,
+                    format!("unknown opcode 0x{op:04x}"),
+                )),
+            },
+        }
+    }
+
+    // --- Tree (spec 06.1) -------------------------------------------------------------------
+
+    fn slot(&self, node: u32) -> Result<Slot, Diagnostic> {
+        self.nodes
+            .require(NodeId(node))
+            .map_err(|e| tree_diag(e, node))
+    }
+
+    fn create(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let id = NodeId(r.node);
+        let node_type = NodeType::from_u32(r.a).ok_or_else(|| {
+            diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: unknown node type {}", r.node, r.a),
+            )
+        })?;
+        if !node_type.creatable() || node_type == NodeType::TemplateInstance {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!(
+                    "node {}: type {} cannot be created with CREATE",
+                    r.node,
+                    node_type.name()
+                ),
+            ));
+        }
+        if !id.is_app_assignable() {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: id outside the app range (spec 05.2)", r.node),
+            ));
+        }
+        let slot = self
+            .nodes
+            .create(id, node_type)
+            .map_err(|e| tree_diag(e, r.node))?;
+        self.store.clear(slot);
+        if let Some(s) = self.states.get_mut(slot.index()) {
+            *s = StateMask::BASE;
+        }
+        Ok(())
+    }
+
+    fn not_app(&self, node: u32) -> Result<Slot, Diagnostic> {
+        if node == NodeId::APP.0 {
+            return Err(diag(
+                D::WrongNodeType,
+                node,
+                "the app node only accepts SET, SET_DATA and RESET (spec 05.5)",
+            ));
+        }
+        self.slot(node)
+    }
+
+    fn destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.not_app(r.node)?;
+        let gone = self.nodes.destroy(slot);
+        self.forget(&gone);
+        Ok(())
+    }
+
+    fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
+        for d in gone {
+            self.store.clear(d.slot);
+            if let Some(s) = self.states.get_mut(d.slot.index()) {
+                *s = StateMask::BASE;
+            }
+        }
+    }
+
+    fn append(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let parent = self.slot(r.node)?;
+        let child = self.slot(r.a)?;
+        self.nodes
+            .append(parent, child, r.b)
+            .map_err(|e| tree_diag(e, r.a))
+    }
+
+    fn insert_before(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let parent = self.slot(r.node)?;
+        let child = self.slot(r.a)?;
+        let before = if r.b == 0 {
+            None
+        } else {
+            Some(self.slot(r.b)?)
+        };
+        self.nodes
+            .insert_before(parent, child, before)
+            .map_err(|e| tree_diag(e, r.a))
+    }
+
+    fn detach(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.not_app(r.node)?;
+        self.nodes.detach(slot);
+        Ok(())
+    }
+
+    fn destroy_children(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.slot(r.node)?;
+        let gone = self.nodes.destroy_children(slot, r.b);
+        self.forget(&gone);
+        Ok(())
+    }
+
+    // --- Properties (spec 06.2) -------------------------------------------------------------
+
+    fn property(
+        &self,
+        node: u32,
+        slot: Slot,
+        id: u16,
+    ) -> Result<&'static PropertyInfo, Diagnostic> {
+        let info = PropertyInfo::get(id).ok_or_else(|| {
+            diag(
+                D::UnknownProperty,
+                node,
+                format!("node {node}: unknown property 0x{id:04x}"),
+            )
+        })?;
+        let node_type = self.nodes.node_type(slot).unwrap_or(NodeType::App);
+        let applies = if node_type == NodeType::App {
+            info.group == "Application"
+        } else {
+            info.applies_to(node_type)
+        };
+        if applies {
+            Ok(info)
+        } else {
+            Err(diag(
+                D::PropertyNotApplicable,
+                node,
+                format!(
+                    "node {node}: property {} does not apply to {}",
+                    info.name,
+                    node_type.name()
+                ),
+            ))
+        }
+    }
+
+    fn mask(node: u32, b: u32) -> Result<StateMask, Diagnostic> {
+        let known = crate::schema::ENUMS
+            .iter()
+            .find(|e| e.name == "StateMask")
+            .map_or(0, |e| e.mask);
+        if b & !known == 0 {
+            Ok(StateMask(b))
+        } else {
+            Err(diag(
+                D::InvalidValue,
+                node,
+                format!("node {node}: unknown state bits 0x{:x}", b & !known),
+            ))
+        }
+    }
+
+    fn set_fixed(
+        &mut self,
+        node: u32,
+        prop_id: u16,
+        b: u32,
+        words: [u32; 4],
+    ) -> Result<bool, Diagnostic> {
+        let slot = self.slot(node)?;
+        let info = self.property(node, slot, prop_id)?;
+        let mask = Self::mask(node, b)?;
+        let (value, dropped) =
+            validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
+        self.store
+            .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
+        Ok(dropped)
+    }
+
+    fn set(&mut self, r: Record) -> Result<(), Diagnostic> {
+        // spec 04.1: unknown flag bits are dropped; the schema has no warning code for the
+        // VALIDATE report yet (docs/implementation-status.md)
+        self.set_fixed(r.node, r.prop, r.b, r.v_words()).map(|_| ())
+    }
+
+    fn set_data(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.slot(r.node)?;
+        let info = self.property(r.node, slot, r.prop)?;
+        let mask = Self::mask(r.node, r.b)?;
+        let bytes = batch
+            .data(r.data_ref())
+            .map_err(|e| data_diag(e, r.node, info.name))?;
+        match info.ty {
+            ValueType::String => drop(utf8(bytes).map_err(|e| data_diag(e, r.node, info.name))?),
+            ValueType::Data(format) => {
+                if !bytes.is_empty() {
+                    formats::validate(format, bytes, batch.data_area())
+                        .map_err(|e| data_diag(e, r.node, info.name))?;
+                }
+            }
+            _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
+        }
+        self.store.set(
+            slot,
+            PropertyId(r.prop),
+            mask,
+            Value::Data(Arc::from(bytes)),
+        );
+        Ok(())
+    }
+
+    fn reset(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.slot(r.node)?;
+        let prop = if r.prop == 0 {
+            None
+        } else {
+            Some(PropertyId(self.property(r.node, slot, r.prop)?.id))
+        };
+        let mask = if r.b == u32::MAX {
+            None
+        } else {
+            Some(Self::mask(r.node, r.b)?)
+        };
+        self.store.reset(slot, prop, mask);
+        Ok(())
+    }
+
+    fn set_bulk(
+        &mut self,
+        batch: &Batch,
+        r: Record,
+        st: &mut BatchState,
+        index: u32,
+    ) -> Result<(), Diagnostic> {
+        let info = PropertyInfo::get(r.prop).ok_or_else(|| {
+            diag(
+                D::UnknownProperty,
+                0,
+                format!("SET_BULK: unknown property 0x{:04x}", r.prop),
+            )
+        })?;
+        if info.ty.is_data() {
+            return Err(value_diag(ValueError::WrongCommand, 0, info));
+        }
+        let bytes = batch
+            .data(r.data_ref())
+            .map_err(|e| data_diag(e, 0, "SET_BULK entries"))?;
+        let count = usize::try_from(r.a).unwrap_or(usize::MAX);
+        let entries = bytes
+            .get(..count.saturating_mul(20))
+            .filter(|_| count.checked_mul(20).is_some())
+            .ok_or_else(|| {
+                diag(
+                    D::DataOutOfRange,
+                    0,
+                    format!(
+                        "SET_BULK: {} entries need {} bytes",
+                        r.a,
+                        count.saturating_mul(20)
+                    ),
+                )
+            })?;
+        // spec 06.2: like `a` single SETs in entry order; errors are reported per entry
+        for (i, entry) in entries.chunks_exact(20).enumerate() {
+            let mut c = formats::Cursor::new(entry);
+            let words = (c.u32(), c.u32(), c.u32(), c.u32(), c.u32());
+            let (Ok(node), Ok(w0), Ok(w1), Ok(w2), Ok(w3)) = words else {
+                continue;
+            };
+            if let Err(mut d) = self.set_fixed(node, r.prop, r.b, [w0, w1, w2, w3]) {
+                d.message = format!("SET_BULK entry {i}: {}", d.message);
+                self.report(st, index, r.opcode, &d);
+            }
+        }
+        Ok(())
+    }
+
+    // --- Diagnostics and queries ------------------------------------------------------------
+
+    fn advance_time(&mut self, r: Record) -> Result<(), Diagnostic> {
+        const MANUAL_CLOCK: u32 = 1 << 5;
+        let ms = r.v_f32(0);
+        if !self.headless || self.debug_flags & MANUAL_CLOCK == 0 || !ms.is_finite() || ms < 0.0 {
+            return Err(diag(
+                D::InvalidValue,
+                0,
+                "DEBUG_ADVANCE_TIME needs the manual clock (DEBUG_SET bit 5, headless)",
+            ));
+        }
+        self.clock_ms += f64::from(ms);
+        Ok(())
+    }
+
+    fn query(&mut self, r: Record) {
+        let mut e = Event::new(event_type::QUERY_RESULT);
+        e.sub = u16::try_from(r.a).unwrap_or(u16::MAX);
+        e.node = r.node;
+        e.b = r.b;
+        e.a = enums::query_status::OK;
+        match r.a {
+            query_kind::NODE_STATE => match self.nodes.slot(NodeId(r.node)) {
+                Some(slot) => e.v = [self.state(slot).0, 0, 0, 0],
+                None => e.a = enums::query_status::NOT_FOUND,
+            },
+            query_kind::CAPABILITIES => {
+                e.data = Some(platform_info::capabilities(self.headless, self.renderer));
+            }
+            query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
+            _ => e.a = enums::query_status::UNSUPPORTED,
+        }
+        self.events.push(e);
+    }
+}
+
+#[cfg(test)]
+mod tests;

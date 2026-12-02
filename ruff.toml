@@ -1,0 +1,81 @@
+# Ruff (formatter and linter). Canonical for all Strata repositories.
+# Rules: docs/rules/codestyle-python.md. Satellites sync this file (docs/rules/repositories.md).
+# Changing this file changes a rule: open the MR with the `rules` label.
+
+required-version = "==0.16.9"
+target-version = "py310" # minimum CPython of the bindings (spec 23.6)
+line-length = 100
+# strata repo only (no effect in satellites): the spec is Markdown, not Python code.
+extend-exclude = ["spec"]
+# Repository tooling may use Python 3.11 (tomllib); shipped binding code stays on 3.10.
+per-file-target-version = { "**/scripts/**" = "py311", "**/tools/**" = "py311" }
+
+[format]
+line-ending = "lf"
+docstring-code-format = true
+
+[lint]
+select = [
+  "A",    # no shadowing of builtins
+  "ANN",  # annotations on every function (pyright strict checks them)
+  "ARG",  # no unused arguments
+  "B",    # likely bugs
+  "BLE",  # no blind `except Exception`
+  "C4",   # simpler comprehensions
+  "D",    # docstrings for public items (Google style)
+  "DTZ",  # timezone-aware datetimes only
+  "E",    # pycodestyle errors
+  "EM",   # exception messages are not built inline
+  "ERA",  # no commented-out code
+  "F",    # pyflakes
+  "FBT",  # no boolean positional parameters
+  "FURB", # modern idioms
+  "G",    # lazy logging format
+  "I",    # sorted imports
+  "LOG",  # logging misuse
+  "N",    # PEP 8 naming
+  "PERF", # avoidable slowness
+  "PGH",  # no blanket `type: ignore` or `noqa`
+  "PIE",  # unnecessary code
+  "PL",   # pylint (size limits are soft, see ignore list)
+  "PT",   # pytest style
+  "PTH",  # pathlib instead of os.path
+  "RET",  # consistent returns
+  "RSE",  # raise style
+  "RUF",  # ruff-specific checks
+  "S",    # security (bandit)
+  "SIM",  # simplifications
+  "SLF",  # no access to private members of other objects
+  "T10",  # no debugger calls
+  "T20",  # no print, use logging
+  "TC",   # imports used only for typing
+  "TID",  # tidy imports
+  "TRY",  # exception handling
+  "UP",   # pyupgrade for the target version
+  "W",    # pycodestyle warnings
+]
+ignore = [
+  "D107",    # __init__ is documented in the class docstring (Google style)
+  "E501",    # line length is owned by the formatter
+  "FBT003",  # boolean literals in calls to third-party APIs
+  "PLR0904", # soft size limits are reported, not enforced (codestyle-general.md)
+  "PLR0911",
+  "PLR0912",
+  "PLR0913",
+  "PLR0914",
+  "PLR0915",
+  "PLR0917",
+  "TRY003",  # long messages are fine when the exception type is specific
+]
+
+[lint.per-file-ignores]
+"**/scripts/**" = ["T20"] # command-line tools print their results
+"**/tools/**" = ["T20"]
+"**/tests/**" = ["ANN", "D", "FBT", "PLR2004", "S101", "SLF001"]
+"**/test_*.py" = ["ANN", "D", "FBT", "PLR2004", "S101", "SLF001"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"

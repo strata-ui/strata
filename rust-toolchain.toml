@@ -1,0 +1,8 @@
+# Pinned development toolchain: every contributor and CI get identical rustfmt and clippy
+# results. Bumped deliberately, see docs/rules/codestyle-rust.md "Toolchain and MSRV".
+# Miri and cargo-fuzz need nightly; CI installs the nightly named in .gitlab/ci/rust.yml.
+
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

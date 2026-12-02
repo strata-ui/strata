@@ -1,0 +1,42 @@
+# Canonical [workspace.package] and [workspace.lints] for every Strata Cargo workspace.
+#
+# Copy these tables into the root Cargo.toml when the workspace is created. Every member
+# crate then declares `[lints] workspace = true` (checked by .gitlab/scripts/strata_rules.py).
+# Once the root Cargo.toml exists it becomes the canonical source and this file is deleted.
+# Rules: docs/rules/codestyle-rust.md. Changing a lint changes a rule: label the MR `rules`.
+# CI runs clippy with `-D warnings`, so every "warn" below fails CI but not local builds.
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.93" # MSRV proposal, see codestyle-rust.md "Toolchain and MSRV"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"                          # N5: allowed only in FFI and platform modules
+unsafe_op_in_unsafe_fn = "deny"               # every unsafe operation in its own block
+missing_docs = "warn"                         # public items are documented
+missing_debug_implementations = "warn"
+non_ascii_idents = "deny"                     # identifiers are English ASCII
+unreachable_pub = "warn"                      # public surface is intentional
+unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that cost more than they help:
+must_use_candidate = "allow"
+similar_names = "allow"
+too_many_lines = "allow"                      # soft limit, reported by the soft-limit CI job
+# Restriction lints we opt into:
+allow_attributes_without_reason = "warn"      # every suppression says why
+dbg_macro = "warn"
+exit = "warn"                                 # the core never ends the process (spec 24.5)
+expect_used = "warn"                          # error-handling.md
+unwrap_used = "warn"                          # error-handling.md
+panic = "warn"                                # error-handling.md
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"                         # use the logging facade
+print_stderr = "warn"
+undocumented_unsafe_blocks = "warn"           # N5: `// SAFETY:` on every unsafe block
+multiple_unsafe_ops_per_block = "warn"

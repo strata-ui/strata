@@ -1,0 +1,41 @@
+# Prettier for every text format it knows; ESLint and tsc for TypeScript
+# (docs/rules/codestyle-typescript.md). Included by .gitlab-ci.yml here; satellites include it from
+# strata/strata at their pinned commit. ESLint and tsc skip themselves while there is no TypeScript.
+# NOTE: images are referenced by tag until their digests are pinned (dependencies.md).
+
+.strata-node:
+  image: node:22-bookworm
+  tags: [linux]
+  before_script:
+    # Install the pinned tools.
+    - |
+      if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+      elif [ -f package.json ]; then npm install --no-audit --no-fund
+      else npm install --no-save --no-audit --no-fund prettier
+      fi
+
+typescript:prettier:
+  extends: .strata-node
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - when: on_success
+  script:
+    - npx --no-install prettier --check .
+
+typescript:lint:
+  extends: .strata-node
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mts"
+        - "**/*.cts"
+  script:
+    - npx --no-install eslint --max-warnings 0 .
+    - |
+      for project in $(git ls-files '*tsconfig.json'); do
+        npx --no-install tsc -p "$project" --noEmit
+      done

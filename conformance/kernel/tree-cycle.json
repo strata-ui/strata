@@ -1,0 +1,24 @@
+{
+  "id": "kernel/tree-cycle",
+  "spec": "05-data-model.md#53-tree-rules",
+  "batches": [
+    {
+      "batch_id": 2,
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "box" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2, "slot": 0 },
+        { "op": "APPEND", "node": 2, "child": 3, "slot": 0 },
+        { "op": "APPEND", "node": 3, "child": 1, "slot": 0 },
+        { "op": "APPEND", "node": 1, "child": 1, "slot": 0 },
+        { "op": "APPEND", "node": 1, "child": 3, "slot": 0 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "CYCLE", "a": 5, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "CYCLE", "a": 6, "node": 1 },
+    { "type": "BATCH_APPLIED", "a": 2, "b": 2 }
+  ]
+}

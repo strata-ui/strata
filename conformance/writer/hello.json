@@ -1,0 +1,47 @@
+{
+  "id": "writer/hello",
+  "spec": "03-buffer-format.md#37-example",
+  "batch_id": 1,
+  "flags": 0,
+  "ops": [
+    {
+      "op": "CREATE",
+      "node": 1,
+      "type": "window"
+    },
+    {
+      "op": "SET_DATA",
+      "node": 1,
+      "prop": "title",
+      "value": "Hello, Strata"
+    },
+    {
+      "op": "CREATE",
+      "node": 2,
+      "type": "text"
+    },
+    {
+      "op": "SET_DATA",
+      "node": 2,
+      "prop": "text",
+      "value": "Hello"
+    },
+    {
+      "op": "SET",
+      "node": 2,
+      "prop": "font_size",
+      "value": 24.0
+    },
+    {
+      "op": "APPEND",
+      "node": 1,
+      "child": 2,
+      "slot": 0
+    },
+    {
+      "op": "WINDOW_ACTION",
+      "node": 1,
+      "action": "show"
+    }
+  ]
+}

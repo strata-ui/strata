@@ -1,0 +1,125 @@
+# Rust: rustfmt, clippy, tests, docs, MSRV, cargo-deny, coverage and soft-limit reports, Miri and
+# fuzzing (docs/rules/codestyle-rust.md, security.md, testing.md). Included by .gitlab-ci.yml
+# here; satellites include it from strata/strata at their pinned commit. Every job skips itself
+# without a Cargo.toml. Requires GitLab 17.0 or newer (spec:inputs).
+# NOTE: images are referenced by tag until their digests are pinned, and cargo tools are installed
+# at their latest release until versions are pinned (dependencies.md).
+spec:
+  inputs:
+    runners:
+      description: >-
+        Runner tags for build and test, one job per tag. The tags must match the runners registered
+        on the GitLab instance: `linux` runs the Docker image below, `windows` and `macos` are
+        expected to be shell runners with rustup installed.
+      type: array
+      default: [linux]
+    image:
+      description: Docker image for the Linux jobs (rustup reads rust-toolchain.toml in it).
+      default: rust:1-bookworm
+    miri:
+      description: Run Miri (required where the repository has unsafe code or a parser).
+      type: boolean
+      default: false
+    miri-args:
+      description: Package selection for Miri.
+      default: --workspace
+    fuzz:
+      description: Run every cargo-fuzz target briefly.
+      type: boolean
+      default: false
+    nightly:
+      description: Pinned nightly for Miri and cargo-fuzz (the only place this pin is set).
+      default: nightly-2026-11-26
+---
+.strata-rust:
+  image: $[[ inputs.image ]]
+  tags: [linux]
+  variables:
+    CARGO_TERM_COLOR: always
+    RUSTDOCFLAGS: -D warnings
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - Cargo.toml
+
+rust:build:
+  extends: .strata-rust
+  parallel:
+    matrix:
+      - RUNNER: $[[ inputs.runners ]]
+  # One job per runner tag (spec 29.5 step 1). Shell runners on Windows and macOS ignore `image`.
+  tags:
+    - $RUNNER
+  script:
+    - rustup toolchain install # the version pinned in rust-toolchain.toml
+    - cargo fmt --all --check
+    - cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    - cargo test --workspace --all-features --locked
+    - cargo doc --workspace --all-features --no-deps --locked
+
+rust:msrv:
+  extends: .strata-rust
+  script:
+    # Check with the rust-version of the workspace.
+    - msrv=$(sed -n 's/^rust-version = "\(.*\)".*/\1/p' Cargo.toml | head -n 1)
+    - rustup toolchain install "$msrv" --profile minimal
+    - cargo +"$msrv" check --workspace --all-targets --all-features --locked
+
+rust:deny:
+  extends: .strata-rust
+  script:
+    # Licenses, advisories, bans and sources (deny.toml).
+    - cargo install --locked cargo-deny
+    - cargo deny check
+
+rust:coverage:
+  extends: .strata-rust
+  script:
+    # Report only; the 80 % line coverage target is soft (testing.md).
+    - rustup toolchain install && rustup component add llvm-tools-preview
+    - cargo install --locked cargo-llvm-cov
+    - cargo llvm-cov --workspace --all-features --locked --summary-only
+
+rust:soft-limits:
+  extends: .strata-rust
+  allow_failure: true # function length report, never blocks
+  script:
+    - rustup toolchain install
+    - cargo clippy --workspace --all-targets --locked -- -W clippy::too_many_lines
+
+rust:miri:
+  extends: .strata-rust
+  variables:
+    NIGHTLY: $[[ inputs.nightly ]]
+    MIRI_ARGS: $[[ inputs.miri-args ]]
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - if: '"$[[ inputs.miri ]]" == "true"'
+      exists:
+        - Cargo.toml
+  script:
+    - rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+    - cargo +"$NIGHTLY" miri test --locked $MIRI_ARGS
+
+rust:fuzz:
+  extends: .strata-rust
+  variables:
+    NIGHTLY: $[[ inputs.nightly ]]
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - if: '"$[[ inputs.fuzz ]]" == "true"'
+      exists:
+        - Cargo.toml
+  script:
+    # Run every fuzz target for 60 seconds.
+    - rustup toolchain install "$NIGHTLY" --profile minimal
+    - cargo install --locked cargo-fuzz
+    - |
+      for dir in $(git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname); do
+        for target in $(cargo +"$NIGHTLY" fuzz list --fuzz-dir "$dir"); do
+          cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target" -- -max_total_time=60
+        done
+      done

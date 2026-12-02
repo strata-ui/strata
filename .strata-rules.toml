@@ -1,0 +1,62 @@
+# Rule sync and repository checks, read by .gitlab/scripts/strata_rules.py.
+# Format and purpose: docs/rules/repositories.md "Sync mechanism".
+
+# Commit of strata/strata whose canonical rule files this repository mirrors.
+# "local": this repository is the canonical source itself.
+canonical_ref = "local"
+
+[checks]
+unsafe_allowed = ["core/src/ffi", "core/src/platform"] # N5
+english_docs = [".gitlab", "AGENTS.md", "CLAUDE.md", "docs", "templates"]
+
+[mr]
+# Changes to these paths are rule changes and need the `rules` label (docs/rules/README.md).
+rules_paths = [
+  ".editorconfig",
+  ".gitlab/ci",
+  ".gitlab/merge_request_templates",
+  ".gitlab/scripts",
+  ".prettierrc.json",
+  ".strata-rules.toml",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "clippy.toml",
+  "commitlint.config.js",
+  "deny.toml",
+  "docs/rules",
+  "eslint.config.js",
+  "pyrightconfig.json",
+  "ruff.toml",
+  "rust-toolchain.toml",
+  "rustfmt.toml",
+  "templates",
+  "tsconfig.base.json",
+]
+# `feat` and `fix` merge requests touching these paths need a conformance change (N8).
+conformance_required_for = ["bindings", "core", "host"]
+conformance_dir = "conformance"
+
+# Copies inside this repository. Satellites list their own copies (templates/satellite-repo/).
+[[sync]]
+mode = "block"
+name = "non-negotiables"
+source = "docs/rules/non-negotiables.md"
+target = "AGENTS.md"
+
+[[sync]]
+mode = "block"
+name = "non-negotiables"
+source = "docs/rules/non-negotiables.md"
+target = "templates/satellite-repo/AGENTS.md"
+
+[[sync]]
+mode = "block"
+name = "claude-notes"
+source = "CLAUDE.md"
+target = "templates/satellite-repo/CLAUDE.md"
+
+[[sync]]
+mode = "block"
+name = "org-checklist"
+source = ".gitlab/merge_request_templates/Default.md"
+target = "templates/org-gitlab/.gitlab/merge_request_templates/Default.md"

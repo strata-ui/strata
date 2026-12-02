@@ -1,0 +1,25 @@
+{
+  "name": "strata-dev-tools",
+  "private": true,
+  "description": "Pinned formatters, linters and type checkers for the Strata repository.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint --max-warnings 0 ."
+  },
+  "devDependencies": {
+    "@commitlint/cli": ">=19.8.1",
+    "@commitlint/config-conventional": ">=19.8.1",
+    "@eslint/js": ">=9.0.0",
+    "eslint": "^10.1.0",
+    "eslint-plugin-jsdoc": ">=50.0.0",
+    "prettier": "3.8.1",
+    "typescript": "^6.0.2",
+    "typescript-eslint": ">=8.0.0"
+  }
+}

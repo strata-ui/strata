@@ -1,0 +1,112 @@
+# Rule sync and repository checks, read by strata_rules.py from strata/strata.
+# Format and purpose: https://code.moddingforge.com/strata/strata/-/blob/master/docs/rules/repositories.md
+# Delete the [[sync]] entries for toolchains this repository does not use.
+
+# Commit of strata/strata whose canonical files this repository mirrors. The weekly rules bump
+# moves it forward in a merge request; use the same commit in the `ref:` lines of .gitlab-ci.yml.
+canonical_ref = "0000000000000000000000000000000000000000"
+
+[checks]
+unsafe_allowed = [] # paths of FFI and platform modules, if any (N5)
+english_docs = [".gitlab", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "SECURITY.md", "docs"]
+
+[mr]
+rules_paths = [
+  ".gitlab/merge_request_templates",
+  ".strata",
+  ".strata-rules.toml",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+]
+conformance_required_for = ["src"]
+conformance_dir = "conformance"
+
+# Agent files: blocks inside local files.
+[[sync]]
+mode = "block"
+name = "non-negotiables"
+source = "docs/rules/non-negotiables.md"
+target = "AGENTS.md"
+
+[[sync]]
+mode = "block"
+name = "claude-notes"
+source = "CLAUDE.md"
+target = "CLAUDE.md"
+
+# Organisation files that GitLab does not inherit from the group: verbatim copies.
+[[sync]]
+mode = "file"
+source = "templates/org-gitlab/CONTRIBUTING.md"
+target = "CONTRIBUTING.md"
+
+[[sync]]
+mode = "file"
+source = "templates/org-gitlab/SECURITY.md"
+target = "SECURITY.md"
+
+[[sync]]
+mode = "file"
+source = "templates/org-gitlab/.gitlab/merge_request_templates/Default.md"
+target = ".gitlab/merge_request_templates/Default.md"
+
+# Configs without an extension mechanism: verbatim copies at their usual path.
+[[sync]]
+mode = "file"
+source = ".editorconfig"
+target = ".editorconfig"
+
+[[sync]]
+mode = "file"
+source = ".prettierrc.json"
+target = ".prettierrc.json"
+
+[[sync]]
+mode = "file"
+source = "rustfmt.toml"
+target = "rustfmt.toml"
+
+[[sync]]
+mode = "file"
+source = "clippy.toml"
+target = "clippy.toml"
+
+[[sync]]
+mode = "file"
+source = "rust-toolchain.toml"
+target = "rust-toolchain.toml"
+
+# Cargo tables cannot be extended: compared inside the local Cargo.toml.
+[[sync]]
+mode = "table"
+name = "workspace.lints"
+source = "docs/rules/snippets/workspace-lints.toml"
+target = "Cargo.toml"
+
+# Configs that support extension: copies in .strata/, extended by local files.
+[[sync]]
+mode = "file"
+source = "ruff.toml"
+target = ".strata/ruff.toml"
+
+[[sync]]
+mode = "file"
+source = "pyrightconfig.json"
+target = ".strata/pyrightconfig.json"
+
+[[sync]]
+mode = "file"
+source = "eslint.config.js"
+target = ".strata/eslint.config.js"
+
+[[sync]]
+mode = "file"
+source = "tsconfig.base.json"
+target = ".strata/tsconfig.base.json"
+
+[[sync]]
+mode = "file"
+source = "commitlint.config.js"
+target = ".strata/commitlint.config.js"

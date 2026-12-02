@@ -1,0 +1,24 @@
+[package]
+name = "strata-core"
+description = "The Strata UI core: buffer parser, node table, style, layout, rendering and the C ABI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "build.rs"
+publish = false
+
+[lib]
+# spec 02.4: shipped as strata.dll / libstrata.so / libstrata.dylib and as a static library.
+# Rust users depend on the crate directly (spec 23.6); rename it with `package = "strata-core"`.
+name = "strata"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[build-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

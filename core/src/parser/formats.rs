@@ -1,0 +1,385 @@
+//! Validation of the sub-formats in the data area (spec 04.4).
+//!
+//! `SET_DATA` stores a sub-format only after it passed the check here, so later stages can read
+//! it without re-validating its structure. Loops are bounded by the entry length (N6).
+
+use super::{DataError, DataRef, resolve, utf8};
+use crate::schema::{DataFormat, PropertyInfo, ValueType};
+
+/// Most entries in a `PaintList` or `ShadowList` (spec 05.7).
+pub const MAX_PAINT_ENTRIES: u32 = 64;
+/// Most spans in a `RichText` (spec 05.7).
+pub const MAX_SPANS: u32 = 65_536;
+
+/// Bounds-checked little-endian reader over one data-area entry.
+#[derive(Clone, Debug)]
+pub struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    /// Starts reading at the beginning of `bytes`.
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    /// Reads the next u32.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] at the end of the entry.
+    pub fn u32(&mut self) -> Result<u32, DataError> {
+        let raw = self.take(4)?;
+        Ok(u32::from_le_bytes(
+            raw.try_into().map_err(|_| DataError::Malformed)?,
+        ))
+    }
+
+    /// Reads the next f32.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] at the end of the entry.
+    pub fn f32(&mut self) -> Result<f32, DataError> {
+        self.u32().map(f32::from_bits)
+    }
+
+    /// Reads a nested `DataRef`.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] at the end of the entry.
+    pub fn data_ref(&mut self) -> Result<DataRef, DataError> {
+        Ok(DataRef {
+            offset: self.u32()?,
+            length: self.u32()?,
+        })
+    }
+
+    /// Takes `len` raw bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] when fewer bytes are left.
+    pub fn take(&mut self, len: usize) -> Result<&'a [u8], DataError> {
+        let end = self.at.checked_add(len).ok_or(DataError::Malformed)?;
+        let slice = self.bytes.get(self.at..end).ok_or(DataError::Malformed)?;
+        self.at = end;
+        Ok(slice)
+    }
+
+    /// Skips padding up to the next 4-byte boundary.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] when the padding is missing.
+    pub fn align(&mut self) -> Result<(), DataError> {
+        let pad = (4 - self.at % 4) % 4;
+        self.take(pad).map(|_| ())
+    }
+
+    /// Bytes not read yet.
+    pub fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.at)
+    }
+
+    /// Fails unless the entry is fully consumed.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] for trailing bytes.
+    pub fn finish(&self) -> Result<(), DataError> {
+        if self.remaining() == 0 {
+            Ok(())
+        } else {
+            Err(DataError::Malformed)
+        }
+    }
+
+    /// Reads a count and checks that `count × min_entry` bytes can still follow, which bounds
+    /// every loop over the entries by the input length.
+    ///
+    /// # Errors
+    ///
+    /// [`DataError::Malformed`] when the count cannot fit.
+    pub fn count(&mut self, min_entry: usize) -> Result<u32, DataError> {
+        let count = self.u32()?;
+        let need = usize::try_from(count)
+            .ok()
+            .and_then(|c| c.checked_mul(min_entry));
+        match need {
+            Some(n) if n <= self.remaining() => Ok(count),
+            _ => Err(DataError::Malformed),
+        }
+    }
+}
+
+/// Checks `entry` against `format`; `area` is the whole data area for nested `DataRef`s.
+///
+/// # Errors
+///
+/// The first structural problem found.
+pub fn validate(format: DataFormat, entry: &[u8], area: &[u8]) -> Result<(), DataError> {
+    let mut c = Cursor::new(entry);
+    match format {
+        DataFormat::StringList => string_list(&mut c).map(|_| ()),
+        DataFormat::PaintList => paint_list(&mut c),
+        DataFormat::ShadowList => fixed_list(&mut c, 40, MAX_PAINT_ENTRIES),
+        DataFormat::TrackList => track_list(&mut c),
+        DataFormat::KeyChordList | DataFormat::FontFeatures => fixed_list(&mut c, 8, u32::MAX),
+        DataFormat::DashArray => dash_array(&mut c),
+        DataFormat::RichText => rich_text(&mut c, area),
+        DataFormat::ClipboardData => ref_list(&mut c, area, 20),
+        DataFormat::FormatList => ref_list(&mut c, area, 12),
+        DataFormat::SurfaceHandle => c.take(24).and_then(|_| c.finish()),
+        // spec 14: the draw list is decoded by the renderer, which reads it with the same
+        // bounds-checked cursor; only the 4-byte framing is checked here.
+        DataFormat::DrawList => Ok(()),
+    }
+}
+
+/// Decodes a `StringList` (spec 04.4).
+///
+/// # Errors
+///
+/// [`DataError`] for a malformed list or invalid UTF-8.
+pub fn string_list<'a>(c: &mut Cursor<'a>) -> Result<Vec<&'a str>, DataError> {
+    let count = c.count(4)?;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let len = usize::try_from(c.u32()?).map_err(|_| DataError::Malformed)?;
+        out.push(utf8(c.take(len)?)?);
+        c.align()?;
+    }
+    c.finish()?;
+    Ok(out)
+}
+
+fn fixed_list(c: &mut Cursor<'_>, size: usize, max: u32) -> Result<(), DataError> {
+    let count = c.count(size)?;
+    if count > max {
+        return Err(DataError::Limit);
+    }
+    c.take(size * usize::try_from(count).map_err(|_| DataError::Malformed)?)?;
+    c.finish()
+}
+
+fn stops(c: &mut Cursor<'_>) -> Result<(), DataError> {
+    let count = c.count(20)?;
+    let mut last = f32::NEG_INFINITY;
+    for _ in 0..count {
+        let pos = c.f32()?;
+        // spec 04.4: stops MUST be sorted by position
+        if pos.partial_cmp(&last).is_none_or(std::cmp::Ordering::is_lt) {
+            return Err(DataError::Malformed);
+        }
+        last = pos;
+        c.take(16)?;
+    }
+    Ok(())
+}
+
+fn paint_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
+    let count = c.count(12)?;
+    if count > MAX_PAINT_ENTRIES {
+        return Err(DataError::Limit);
+    }
+    for _ in 0..count {
+        let kind = c.u32()?;
+        let size = usize::try_from(c.u32()?).map_err(|_| DataError::Malformed)?;
+        let _opacity = c.f32()?;
+        if size < 12 || !size.is_multiple_of(4) {
+            return Err(DataError::Malformed);
+        }
+        let mut body = Cursor::new(c.take(size - 12)?);
+        match kind {
+            0 => drop(body.take(16)?),
+            1 => {
+                body.f32()?;
+                stops(&mut body)?;
+            }
+            2 => {
+                body.take(16)?;
+                stops(&mut body)?;
+            }
+            3 => {
+                body.take(12)?;
+                stops(&mut body)?;
+            }
+            4 => drop(body.take(20)?),
+            _ => return Err(DataError::Malformed),
+        }
+        body.finish()?;
+    }
+    c.finish()
+}
+
+fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
+    let count = c.count(20)?;
+    let mut repeats = 0;
+    for _ in 0..count {
+        let kind = c.u32()?;
+        if kind > 4 {
+            return Err(DataError::Malformed);
+        }
+        // spec 04.4: at most one repeat entry per list
+        if kind >= 3 {
+            repeats += 1;
+        }
+        c.take(16)?;
+    }
+    if repeats > 1 {
+        return Err(DataError::Malformed);
+    }
+    c.finish()
+}
+
+fn dash_array(c: &mut Cursor<'_>) -> Result<(), DataError> {
+    let count = c.u32()?;
+    c.f32()?;
+    let need = usize::try_from(count)
+        .ok()
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(DataError::Malformed)?;
+    c.take(need)?;
+    c.finish()
+}
+
+fn ref_list(c: &mut Cursor<'_>, area: &[u8], size: usize) -> Result<(), DataError> {
+    let count = c.count(size)?;
+    for _ in 0..count {
+        let mut entry = Cursor::new(c.take(size)?);
+        entry.u32()?;
+        while entry.remaining() >= 8 {
+            resolve(area, entry.data_ref()?)?;
+        }
+    }
+    c.finish()
+}
+
+fn rich_text(c: &mut Cursor<'_>, area: &[u8]) -> Result<(), DataError> {
+    let text = utf8(resolve(area, c.data_ref()?)?)?;
+    let chars = u32::try_from(text.chars().count()).map_err(|_| DataError::Limit)?;
+    let spans = c.count(16)?;
+    if spans > MAX_SPANS {
+        return Err(DataError::Limit);
+    }
+    for _ in 0..spans {
+        let (start, end, props) = (c.u32()?, c.u32()?, c.u32()?);
+        c.u32()?;
+        if start > end || end > chars {
+            return Err(DataError::Malformed);
+        }
+        let props = usize::try_from(props).map_err(|_| DataError::Malformed)?;
+        if props.checked_mul(20).is_none_or(|n| n > c.remaining()) {
+            return Err(DataError::Malformed);
+        }
+        for _ in 0..props {
+            let mut p = Cursor::new(c.take(20)?);
+            let head = p.u32()?;
+            let (prop_id, kind) = ((head & 0xFFFF) as u16, head >> 16);
+            if !span_property_allowed(prop_id) {
+                return Err(DataError::Malformed);
+            }
+            match kind {
+                0 => {}
+                1 => drop(resolve(area, p.data_ref()?)?),
+                _ => return Err(DataError::Malformed),
+            }
+        }
+    }
+    c.finish()
+}
+
+/// spec 04.4 `RichText`: inheritable properties of the Text group plus `span_link` and
+/// `span_background`.
+fn span_property_allowed(id: u16) -> bool {
+    use crate::schema::prop;
+    PropertyInfo::get(id).is_some_and(|p| {
+        (p.group == "Text" && p.inherit && !matches!(p.ty, ValueType::Data(DataFormat::RichText)))
+            || id == prop::SPAN_LINK
+            || id == prop::SPAN_BACKGROUND
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(ws: &[u32]) -> Vec<u8> {
+        ws.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn string_list_round_trip() {
+        let mut bytes = words(&[2, 5]);
+        bytes.extend_from_slice(b"Inter\0\0\0");
+        bytes.extend(words(&[0]));
+        let list = string_list(&mut Cursor::new(&bytes)).unwrap();
+        assert_eq!(list, ["Inter", ""]);
+    }
+
+    #[test]
+    fn string_list_rejects_huge_count() {
+        let bytes = words(&[u32::MAX]);
+        assert_eq!(
+            string_list(&mut Cursor::new(&bytes)),
+            Err(DataError::Malformed)
+        );
+    }
+
+    #[test]
+    fn shadow_list_limit() {
+        let mut bytes = words(&[65]);
+        bytes.resize(4 + 65 * 40, 0);
+        assert_eq!(
+            validate(DataFormat::ShadowList, &bytes, &[]),
+            Err(DataError::Limit)
+        );
+    }
+
+    #[test]
+    fn paint_list_unsorted_stops() {
+        // one linear gradient with two stops in the wrong order
+        let mut body = words(&[1, 12 + 4 + 4 + 40, 1.0f32.to_bits(), 90.0f32.to_bits(), 2]);
+        body.extend(words(&[
+            0.8f32.to_bits(),
+            0,
+            0,
+            0,
+            0,
+            0.2f32.to_bits(),
+            0,
+            0,
+            0,
+            0,
+        ]));
+        let mut list = words(&[1]);
+        list.extend(body);
+        assert_eq!(
+            validate(DataFormat::PaintList, &list, &[]),
+            Err(DataError::Malformed)
+        );
+    }
+
+    #[test]
+    fn track_list_two_repeats() {
+        let mut bytes = words(&[2]);
+        bytes.extend(words(&[3, 0, 0, 0, 0, 4, 0, 0, 0, 0]));
+        assert_eq!(
+            validate(DataFormat::TrackList, &bytes, &[]),
+            Err(DataError::Malformed)
+        );
+    }
+
+    #[test]
+    fn rich_text_span_past_end() {
+        let area = b"Hi\0\0".to_vec();
+        let entry = words(&[0, 2, 1, 0, 3, 0, 0]);
+        assert_eq!(
+            validate(DataFormat::RichText, &entry, &area),
+            Err(DataError::Malformed)
+        );
+    }
+}

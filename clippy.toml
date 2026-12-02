@@ -1,0 +1,20 @@
+# Clippy settings. Lint levels live in [workspace.lints] (docs/rules/snippets/workspace-lints.toml).
+# Rules: docs/rules/codestyle-rust.md. Canonical for all Strata repositories (synced verbatim).
+
+# Tests may unwrap, expect, panic and print (error-handling.md).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+
+# Only used by the soft-limit report, which runs clippy with `-W clippy::too_many_lines`.
+too-many-lines-threshold = 60
+
+doc-valid-idents = ["..", "AccessKit", "DataGrid", "PyQt6", "PySide6", "WebAssembly", "WebGPU", "WGSL"]
+
+# N7: no network in the core. `strata-host` opts out at crate level with `#![expect(...)]`.
+disallowed-types = [
+  { path = "std::net::TcpListener", reason = "no network access outside strata-host (N7)" },
+  { path = "std::net::TcpStream", reason = "no network access outside strata-host (N7)" },
+  { path = "std::net::UdpSocket", reason = "no network access outside strata-host (N7)" },
+]

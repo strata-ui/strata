@@ -1,0 +1,22 @@
+//! Strata core: applies command buffers, keeps the node tree and reports events (spec 01.3).
+//!
+//! Rust apps use [`Context`] directly; every other language goes through the C ABI in `ffi`
+//! (spec 02). Both see exactly the same buffer format (spec 03).
+//!
+//! Modules depend only on modules listed before them (docs/rules/architecture.md).
+
+pub mod schema;
+
+pub mod parser;
+
+pub mod nodes;
+pub mod style;
+
+pub mod context;
+
+pub mod ffi;
+
+#[cfg(test)]
+mod testing;
+
+pub use context::{Config, Context, Error, FrameOutput, Submitter};
