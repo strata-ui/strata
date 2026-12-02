@@ -3,7 +3,7 @@
 //! This is the one place where typed errors of the modules become diagnostic codes
 //! (docs/rules/error-handling.md).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::events::{Event, EventQueue, Payload};
@@ -11,6 +11,7 @@ use super::platform_info;
 use crate::nodes::{NodeTable, Slot, TreeError};
 use crate::parser::formats;
 use crate::parser::{Batch, DataError, Record, flags, utf8};
+use crate::platform::{PlatformInfo, WindowOp};
 use crate::schema::{
     DiagnosticCode as D, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, enums,
     event_type, opcode, prop, query_kind,
@@ -135,13 +136,15 @@ pub struct Kernel {
     events: EventQueue,
     debug_flags: u32,
     clock_ms: f64,
-    headless: bool,
+    info: PlatformInfo,
     renderer: u32,
+    windows: BTreeMap<u32, windows::WindowModel>,
+    ops: Vec<WindowOp>,
 }
 
 impl Kernel {
     /// A fresh kernel with the implicit app node (spec 05.5).
-    pub fn new(headless: bool, renderer: u32) -> Self {
+    pub fn new(info: PlatformInfo, renderer: u32) -> Self {
         let mut nodes = NodeTable::default();
         // the table is empty, so creating the app node cannot fail
         let _ = nodes.create(NodeId::APP, NodeType::App);
@@ -152,15 +155,17 @@ impl Kernel {
             events: EventQueue::default(),
             debug_flags: 0,
             clock_ms: 0.0,
-            headless,
+            info,
             renderer,
+            windows: BTreeMap::new(),
+            ops: Vec::new(),
         }
     }
 
     /// Queues `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 02.2, 08.1).
     pub fn startup_events(&mut self) {
         let mut caps = Event::new(event_type::CAPABILITIES);
-        caps.data = Some(platform_info::capabilities(self.headless, self.renderer));
+        caps.data = Some(platform_info::capabilities(self.info, self.renderer));
         self.events.push(caps);
         let mut settings = Event::new(event_type::SYSTEM_SETTINGS);
         settings.data = Some(platform_info::system_settings());
@@ -216,8 +221,10 @@ impl Kernel {
     pub fn apply(&mut self, batch: &Batch) {
         let header = batch.header();
         let strict = header.flags & flags::STRICT != 0;
-        let snapshot =
-            strict.then(|| (self.nodes.clone(), self.store.clone(), self.states.clone()));
+        let snapshot = strict.then(|| {
+            let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
+            (tree, self.windows.clone(), self.ops.len())
+        });
         let mark = self.events.len();
         let mut st = BatchState {
             batch_id: header.batch_id,
@@ -231,11 +238,13 @@ impl Kernel {
             }
         }
         self.flush_merged(&mut st);
-        if let (true, Some((nodes, store, states))) = (st.errors > 0, snapshot) {
+        if let (true, Some(((nodes, store, states), windows, ops))) = (st.errors > 0, snapshot) {
             // spec 03.2 STRICT: roll back the batch, keep only its diagnostics
             self.nodes = nodes;
             self.store = store;
             self.states = states;
+            self.windows = windows;
+            self.ops.truncate(ops);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -248,6 +257,7 @@ impl Kernel {
             );
             self.push_diag(&st, 0, 0, &d);
         }
+        self.sync_windows();
         if header.flags & flags::QUIET == 0 || st.errors > 0 {
             let mut e = Event::new(event_type::BATCH_APPLIED);
             e.a = st.batch_id;
@@ -327,6 +337,7 @@ impl Kernel {
                 Ok(())
             }
             opcode::DEBUG_ADVANCE_TIME => self.advance_time(r),
+            opcode::WINDOW_ACTION => self.window_action(r),
             opcode::QUERY => {
                 self.query(r);
                 Ok(())
@@ -393,6 +404,9 @@ impl Kernel {
         if let Some(s) = self.states.get_mut(slot.index()) {
             *s = StateMask::BASE;
         }
+        if node_type == NodeType::Window {
+            self.windows.insert(id.0, windows::WindowModel::default());
+        }
         Ok(())
     }
 
@@ -416,6 +430,7 @@ impl Kernel {
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
+            self.forget_window(d);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;
@@ -521,6 +536,7 @@ impl Kernel {
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
+        self.touch(slot);
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         Ok(dropped)
@@ -549,6 +565,7 @@ impl Kernel {
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
+        self.touch(slot);
         self.store.set(
             slot,
             PropertyId(r.prop),
@@ -570,6 +587,7 @@ impl Kernel {
         } else {
             Some(Self::mask(r.node, r.b)?)
         };
+        self.touch(slot);
         self.store.reset(slot, prop, mask);
         Ok(())
     }
@@ -629,7 +647,11 @@ impl Kernel {
     fn advance_time(&mut self, r: Record) -> Result<(), Diagnostic> {
         const MANUAL_CLOCK: u32 = 1 << 5;
         let ms = r.v_f32(0);
-        if !self.headless || self.debug_flags & MANUAL_CLOCK == 0 || !ms.is_finite() || ms < 0.0 {
+        if self.info.platform != enums::platform::HEADLESS
+            || self.debug_flags & MANUAL_CLOCK == 0
+            || !ms.is_finite()
+            || ms < 0.0
+        {
             return Err(diag(
                 D::InvalidValue,
                 0,
@@ -652,7 +674,7 @@ impl Kernel {
                 None => e.a = enums::query_status::NOT_FOUND,
             },
             query_kind::CAPABILITIES => {
-                e.data = Some(platform_info::capabilities(self.headless, self.renderer));
+                e.data = Some(platform_info::capabilities(self.info, self.renderer));
             }
             query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
             _ => e.a = enums::query_status::UNSUPPORTED,
@@ -660,6 +682,8 @@ impl Kernel {
         self.events.push(e);
     }
 }
+
+mod windows;
 
 #[cfg(test)]
 mod tests;

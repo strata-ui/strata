@@ -15,6 +15,9 @@ pub mod flags {
 /// Queue capacity; spec 08.1 requires at least 65,536 events.
 pub const QUEUE_CAPACITY: usize = 262_144;
 
+/// How far back `push` looks for an event to coalesce with.
+const COALESCE_WINDOW: usize = 256;
+
 /// One queued event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -82,6 +85,14 @@ pub struct Written {
 impl EventQueue {
     /// Appends an event; on overflow drops the oldest one and remembers to set `DROPPED`.
     pub fn push(&mut self, event: Event) {
+        // spec 08.3: per node only the last coalescable event of a type is delivered
+        if is_coalescable(event.ty) {
+            let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
+            let same = |e: &Event| e.ty == event.ty && e.node == event.node;
+            if let Some(i) = self.events.range(recent..).rposition(same) {
+                self.events.remove(recent + i);
+            }
+        }
         if self.events.len() >= QUEUE_CAPACITY {
             // spec 08.1: coalescable events go first, then the oldest
             let coalescable = self.events.iter().position(|e| is_coalescable(e.ty));

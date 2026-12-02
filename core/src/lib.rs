@@ -12,6 +12,8 @@ pub mod parser;
 pub mod nodes;
 pub mod style;
 
+pub mod platform;
+
 pub mod context;
 
 pub mod ffi;

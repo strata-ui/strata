@@ -401,6 +401,8 @@ fn kernel() {
         let mut out = vec![0u8; 1 << 20];
         let startup = ctx.frame(0, &mut out).unwrap();
         assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
+        // every batch is applied in its own frame, so platform reports follow their batch
+        let mut events = Vec::new();
         for batch in case["batches"].as_array().unwrap() {
             let bytes = match batch.get("hex") {
                 Some(h) => hex(h.as_str().unwrap()),
@@ -413,14 +415,13 @@ fn kernel() {
                 want,
                 "{id}: return code of strata_submit"
             );
-        }
-        let mut events = Vec::new();
-        loop {
-            let r = ctx.frame(0, &mut out).unwrap();
-            if r.events == 0 {
-                break;
+            loop {
+                let r = ctx.frame(0, &mut out).unwrap();
+                if r.events == 0 {
+                    break;
+                }
+                events.extend(decode(&out[..r.written]));
             }
-            events.extend(decode(&out[..r.written]));
         }
         let want = case["expect"].as_array().unwrap();
         assert_eq!(events.len(), want.len(), "{id}: number of events");

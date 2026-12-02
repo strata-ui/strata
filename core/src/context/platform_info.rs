@@ -1,44 +1,26 @@
-//! Payloads of `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 04.4) for the headless platform.
+//! Payloads of `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 04.4).
 //!
-//! Real platforms will report through `platform` (spec 17); headless mode reports fixed values
-//! so tests are reproducible on every machine (spec 14, 27.1).
+//! Platform and feature bits come from the platform backend. System settings are fixed values
+//! for now (reading them from the OS is spec 17 work), which keeps headless tests reproducible.
 
 use super::events::{Payload, PayloadWriter};
+use crate::platform::PlatformInfo;
 use crate::schema::enums;
 
-/// Capabilities structure (spec 04.4). Headless supports multiple windows and nothing else.
-pub(super) fn capabilities(headless: bool, renderer: u32) -> Payload {
+/// Capabilities structure (spec 04.4). Feature bits come from the platform backend.
+pub(super) fn capabilities(info: PlatformInfo, renderer: u32) -> Payload {
     let mut w = PayloadWriter::default();
-    let platform = if headless {
-        enums::platform::HEADLESS
-    } else {
-        current_platform()
-    };
-    w.u32(platform).u32(0).u32(0).u32(0);
+    w.u32(info.platform).u32(0).u32(0).u32(0);
     w.u32(renderer);
-    w.u32(1 << 0).u32(0); // feature bit 0: multiple windows
+    let [lo, hi] =
+        [info.features & 0xFFFF_FFFF, info.features >> 32].map(|x| u32::try_from(x).unwrap_or(0));
+    w.u32(lo).u32(hi);
     w.u32(1 << enums::backdrop::NONE);
     w.u32(16_384);
     w.data_ref(b"");
     w.data_ref(env!("CARGO_PKG_VERSION").as_bytes());
     w.u32(0).u32(0).u32(0).u32(0);
     w.finish()
-}
-
-fn current_platform() -> u32 {
-    if cfg!(target_os = "windows") {
-        enums::platform::WINDOWS
-    } else if cfg!(target_os = "macos") {
-        enums::platform::MACOS
-    } else if cfg!(target_os = "android") {
-        enums::platform::ANDROID
-    } else if cfg!(target_os = "ios") {
-        enums::platform::IOS
-    } else if cfg!(target_family = "wasm") {
-        enums::platform::WEB_CANVAS
-    } else {
-        enums::platform::LINUX_WAYLAND
-    }
 }
 
 /// System settings structure (spec 04.4) with the fixed headless defaults.
