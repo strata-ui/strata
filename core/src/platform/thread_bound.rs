@@ -12,15 +12,14 @@ use std::mem::ManuallyDrop;
 use std::thread::{self, ThreadId};
 
 /// Holds `T` for one thread.
-#[derive(Debug)]
-pub struct ThreadBound<T> {
+pub(crate) struct ThreadBound<T> {
     owner: ThreadId,
     value: ManuallyDrop<T>,
 }
 
 impl<T> ThreadBound<T> {
     /// Binds `value` to the current thread.
-    pub fn new(value: T) -> Self {
+    pub(crate) fn new(value: T) -> Self {
         Self {
             owner: thread::current().id(),
             value: ManuallyDrop::new(value),
@@ -28,7 +27,7 @@ impl<T> ThreadBound<T> {
     }
 
     /// The value, if called on the owning thread.
-    pub fn get_mut(&mut self) -> Option<&mut T> {
+    pub(crate) fn get_mut(&mut self) -> Option<&mut T> {
         (thread::current().id() == self.owner).then_some(&mut *self.value)
     }
 
@@ -37,7 +36,7 @@ impl<T> ThreadBound<T> {
     /// # Errors
     ///
     /// Returns the wrapper unchanged on any other thread.
-    pub fn into_inner(mut self) -> Result<T, Self> {
+    pub(crate) fn into_inner(mut self) -> Result<T, Self> {
         if thread::current().id() == self.owner {
             // SAFETY: `self` is forgotten right after, so the value is taken exactly once and
             // never dropped through `self`.
@@ -47,6 +46,15 @@ impl<T> ThreadBound<T> {
         } else {
             Err(self)
         }
+    }
+}
+
+// No derive: a derived `Debug` would format `T` through `&self` on any thread.
+impl<T> std::fmt::Debug for ThreadBound<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThreadBound")
+            .field("owner", &self.owner)
+            .finish_non_exhaustive()
     }
 }
 
@@ -62,10 +70,11 @@ impl<T> Drop for ThreadBound<T> {
 }
 
 // SAFETY: the value is only reachable through `get_mut` and `into_inner`, which check that the
-// caller is the owning thread, and `Drop` never drops it elsewhere. Moving the wrapper between
-// threads therefore never lets another thread touch `T`.
+// caller is the owning thread, `Drop` never drops it elsewhere and `Debug` does not touch it.
+// The field is private, so moving the wrapper between threads never lets another thread touch
+// `T`.
 unsafe impl<T> Send for ThreadBound<T> {}
-// SAFETY: there is no `&self` access to the value at all.
+// SAFETY: no method that takes `&self` reads the value (`Debug` prints only the owner).
 unsafe impl<T> Sync for ThreadBound<T> {}
 
 #[cfg(test)]
@@ -86,5 +95,20 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(bound.into_inner().map(|v| *v).ok(), Some(5));
+    }
+
+    #[test]
+    fn debug_does_not_show_the_value() {
+        let bound = ThreadBound::new(Rc::new("secret"));
+        assert!(!format!("{bound:?}").contains("secret"));
+    }
+
+    #[test]
+    fn a_foreign_drop_leaks_instead_of_dropping() {
+        let witness = std::sync::Arc::new(());
+        let bound = ThreadBound::new(std::sync::Arc::clone(&witness));
+        thread::spawn(move || drop(bound)).join().unwrap();
+        // the clone inside was leaked, not dropped on the foreign thread
+        assert_eq!(std::sync::Arc::strong_count(&witness), 2);
     }
 }

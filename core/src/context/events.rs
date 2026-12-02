@@ -116,6 +116,20 @@ impl EventQueue {
         self.events.is_empty()
     }
 
+    /// Drops node-bound events whose node no longer exists (spec 08.1).
+    pub fn prune(&mut self, alive: impl Fn(u32) -> bool) {
+        self.events.retain(|e| !e.node_bound || alive(e.node));
+    }
+
+    /// Makes queued events of type `ty` for `node` survive the node's destruction.
+    pub fn unbind(&mut self, node: u32, ty: u16) {
+        for e in &mut self.events {
+            if e.node == node && e.ty == ty {
+                e.node_bound = false;
+            }
+        }
+    }
+
     /// Keeps the first `mark` events and, after them, only those `keep` accepts.
     pub fn retain_after(&mut self, mark: usize, keep: impl Fn(&Event) -> bool) {
         let mut i = 0;
@@ -129,7 +143,7 @@ impl EventQueue {
     /// still exists. Returns `None` when even the first pending event cannot fit, which only
     /// happens for buffers too small for that event.
     pub fn write(&mut self, out: &mut [u8], alive: impl Fn(u32) -> bool) -> Option<Written> {
-        self.events.retain(|e| !e.node_bound || alive(e.node));
+        self.prune(alive);
         let mut records = Vec::new();
         let mut used = HEADER_SIZE;
         while let Some(e) = self.events.front() {

@@ -1,0 +1,31 @@
+{
+  "id": "kernel/windows-state-property",
+  "spec": "16-windows-overlays.md#161-window-lifecycle",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_state", "value": "maximized" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "WINDOW_ACTION", "node": 1, "action": "restore" }]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 1, "prop": "window_state", "value": "minimized" }]
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 2 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 1 }
+  ]
+}

@@ -172,8 +172,10 @@ impl Kernel {
         self.events.push(settings);
     }
 
-    /// Whether events are waiting.
-    pub fn has_events(&self) -> bool {
+    /// Whether events are waiting; events of destroyed nodes do not count (spec 08.1).
+    pub fn has_events(&mut self) -> bool {
+        let nodes = &self.nodes;
+        self.events.prune(|id| nodes.slot(NodeId(id)).is_some());
         !self.events.is_empty()
     }
 

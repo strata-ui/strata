@@ -78,6 +78,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
     match enum_name {
         "StateMask" => enums::state_mask::from_name(value),
         "WindowAction" => enums::window_action::from_name(value),
+        "WindowState" => enums::window_state::from_name(value),
         "Display" => enums::display::from_name(value),
         "FlexDirection" => enums::flex_direction::from_name(value),
         "Unit" => enums::unit::from_name(value),

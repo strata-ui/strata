@@ -251,6 +251,50 @@ fn events_of_destroyed_nodes_are_dropped() {
 }
 
 #[test]
+fn events_of_destroyed_nodes_do_not_count_as_waiting() {
+    let mut k = kernel();
+    let mut e = Event::new(event_type::LAYOUT);
+    e.node = 1;
+    e.node_bound = true;
+    k.events.push(e);
+    // strata_frame(-1) must keep blocking instead of returning zero events
+    assert!(!k.has_events());
+}
+
+#[test]
+fn strict_rollback_drops_window_operations() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert_eq!(k.take_platform_ops().len(), 1);
+    let mut b = Buf::new(2);
+    b.flags = flags::STRICT;
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::MAXIMIZE,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::DESTROY, 0, 999, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(
+        k.take_platform_ops().is_empty(),
+        "the rejected batch had no effect"
+    );
+}
+
+#[test]
 fn close_requested_respects_prevent_close() {
     use crate::platform::{PlatformEvent, WindowOp};
     let mut k = kernel();

@@ -7,7 +7,7 @@ mod platform_info;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -203,7 +203,10 @@ impl Context {
             1 => return Err(Error::GpuUnavailable),
             _ => return Err(Error::InvalidArgument),
         };
-        let backend = if config.flags & init_flags::HEADLESS != 0 {
+        // spec 19.1: in embedded mode the core opens no event loop of its own. Pumping winit
+        // would also take the host's window messages, so until host surfaces exist (spec 29,
+        // milestone 2) embedded windows are data only, like headless ones.
+        let backend = if config.flags & (init_flags::HEADLESS | init_flags::EMBEDDED) != 0 {
             platform::headless()
         } else {
             platform::native().map_err(|_| Error::Platform)?
@@ -268,7 +271,8 @@ impl Context {
         if self.shared.broken.load(Ordering::Acquire) {
             return Err(Error::Internal);
         }
-        if events.len() < MIN_EVENT_BUFFER {
+        // spec 02.2 defines 0, -1 and positive timeouts only
+        if events.len() < MIN_EVENT_BUFFER || timeout_ms < -1 {
             return Err(Error::InvalidArgument);
         }
         let timeout_ms = if self.shared.embedded { 0 } else { timeout_ms };
@@ -295,15 +299,8 @@ impl Context {
             for batch in &batches {
                 kernel.apply(batch);
             }
-            let ops = kernel.take_platform_ops();
             drop(kernel);
-            if !ops.is_empty() {
-                for op in ops {
-                    backend.apply(op);
-                }
-                backend.pump(Some(Duration::ZERO), &mut reports);
-                self.report(&mut reports)?;
-            }
+            self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
             if kernel.has_events() || timeout_ms == 0 || timed_out {
@@ -323,6 +320,26 @@ impl Context {
                 &mut reports,
             );
             self.report(&mut reports)?;
+        }
+    }
+
+    /// Hands window operations to the platform until none are left; a report can cause new
+    /// ones (a close request without `prevent_close` closes the window, spec 16.1).
+    fn flush_ops(
+        &self,
+        backend: &mut dyn Backend,
+        reports: &mut Vec<PlatformEvent>,
+    ) -> Result<(), Error> {
+        loop {
+            let ops = self.kernel()?.take_platform_ops();
+            if ops.is_empty() {
+                return Ok(());
+            }
+            for op in ops {
+                backend.apply(op);
+            }
+            backend.pump(Some(Duration::ZERO), reports);
+            self.report(reports)?;
         }
     }
 
@@ -363,14 +380,24 @@ impl Context {
     /// [`Error::NotUiThread`].
     pub fn shutdown(&self) -> Result<(), Error> {
         self.check_ui_thread()?;
-        if let Ok(mut pending) = self.shared.pending.lock() {
-            pending.shut_down = true;
-            pending.batches.clear();
-        }
+        // both locks guard plain data, so a panic elsewhere must not stop the shutdown: a
+        // backend left behind would keep native windows open and the event loop taken
+        let mut pending = self
+            .shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pending.shut_down = true;
+        pending.batches.clear();
+        drop(pending);
         // dropping the backend on the UI thread closes its native windows
-        if let Ok(mut backend) = self.shared.backend.lock() {
-            backend.take();
-        }
+        let backend = self
+            .shared
+            .backend
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(backend);
         (self.shared.waker)();
         Ok(())
     }

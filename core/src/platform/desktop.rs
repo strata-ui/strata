@@ -2,14 +2,14 @@
 //! `pump_app_events`, so `strata_frame` keeps control of the loop (spec 02.2).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::platform::pump_events::EventLoopExtPumpEvents;
+use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
     Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId, WindowLevel,
 };
@@ -24,8 +24,14 @@ use crate::schema::enums::{platform, window_kind, window_state, window_theme};
 /// `strata_init` after `strata_shutdown` works (spec 02.2).
 static EVENT_LOOP: Mutex<Option<ThreadBound<EventLoop<()>>>> = Mutex::new(None);
 
+/// The slot holds no invariant a panic could break, so a poisoned lock is still usable; giving
+/// up on it would lose the only event loop of the process.
+fn event_loop_slot() -> std::sync::MutexGuard<'static, Option<ThreadBound<EventLoop<()>>>> {
+    EVENT_LOOP.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn take_event_loop() -> Result<EventLoop<()>, PlatformUnavailable> {
-    let mut slot = EVENT_LOOP.lock().map_err(|_| PlatformUnavailable)?;
+    let mut slot = event_loop_slot();
     if let Some(bound) = slot.take() {
         // an event loop created on another thread cannot be used here
         return bound.into_inner().map_err(|bound| {
@@ -93,8 +99,13 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         // windows close before the event loop goes back for the next context
         self.state.windows.clear();
-        if let (Some(event_loop), Ok(mut slot)) = (self.event_loop.take(), EVENT_LOOP.lock()) {
-            *slot = Some(ThreadBound::new(event_loop));
+        self.state.ids.clear();
+        self.state.queued.clear();
+        if let Some(mut event_loop) = self.event_loop.take() {
+            // some platforms (Windows) only remove a destroyed window once the loop runs again;
+            // without this pump it would stay on screen as "not responding"
+            let _ = event_loop.pump_app_events(Some(Duration::ZERO), &mut self.state);
+            *event_loop_slot() = Some(ThreadBound::new(event_loop));
         }
     }
 }
@@ -135,8 +146,13 @@ impl Backend for Desktop {
     }
 
     fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>) {
-        if let Some(event_loop) = self.event_loop.as_mut() {
-            let _ = event_loop.pump_app_events(timeout, &mut self.state);
+        if let Some(event_loop) = self.event_loop.as_mut()
+            && let PumpStatus::Exit(_) = event_loop.pump_app_events(timeout, &mut self.state)
+        {
+            // the OS ended the loop (for example at logout); report every window as closing
+            for &id in self.state.windows.keys() {
+                self.state.events.push(PlatformEvent::CloseRequested(id));
+            }
         }
         out.append(&mut self.state.events);
     }
@@ -264,6 +280,9 @@ impl State {
             self.events.push(PlatformEvent::Resized(id, size, scale));
             self.ids.insert(window.id(), id);
             let state = current_state(&window);
+            if state != window_state::NORMAL {
+                self.events.push(PlatformEvent::StateChanged(id, state));
+            }
             self.windows.insert(
                 id,
                 Native {
@@ -303,13 +322,17 @@ impl State {
         if old.theme != spec.theme {
             w.set_theme(theme(spec.theme));
         }
-        if old.state != spec.state {
+        let state_changed = old.state != spec.state;
+        if state_changed {
             apply_state(w, spec.state);
         }
         if old.visible != spec.visible {
             w.set_visible(spec.visible);
         }
         native.applied = spec;
+        if state_changed {
+            self.track_state(id);
+        }
     }
 
     fn request(&mut self, el: &ActiveEventLoop, id: u32, request: WindowRequest) {
@@ -350,6 +373,7 @@ impl State {
             let state = current_state(&native.window);
             if state != native.state {
                 native.state = state;
+                native.applied.state = state;
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
         }
@@ -385,13 +409,15 @@ impl ApplicationHandler for State {
         let Some(&id) = self.ids.get(&window_id) else {
             return;
         };
-        let Some(native) = self.windows.get(&id) else {
+        let Some(native) = self.windows.get_mut(&id) else {
             return;
         };
+        // what the user changed counts as applied, so that the app can set the old value again
         match event {
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let (size, scale) = logical_size(&native.window);
+                native.applied.size = size;
                 self.events.push(PlatformEvent::Resized(id, size, scale));
                 self.track_state(id);
             }
@@ -401,8 +427,9 @@ impl ApplicationHandler for State {
                     clippy::cast_possible_truncation,
                     reason = "desktop coordinates fit f32"
                 )]
-                self.events
-                    .push(PlatformEvent::Moved(id, [l.x as f32, l.y as f32]));
+                let pos = [l.x as f32, l.y as f32];
+                native.applied.position = pos;
+                self.events.push(PlatformEvent::Moved(id, pos));
             }
             WindowEvent::Focused(active) => {
                 self.events.push(PlatformEvent::FocusChanged(id, active));
