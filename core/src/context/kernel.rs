@@ -538,7 +538,7 @@ impl Kernel {
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
-        self.touch(slot);
+        self.touch(slot, Some(prop_id));
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         Ok(dropped)
@@ -567,7 +567,7 @@ impl Kernel {
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
-        self.touch(slot);
+        self.touch(slot, Some(r.prop));
         self.store.set(
             slot,
             PropertyId(r.prop),
@@ -589,7 +589,7 @@ impl Kernel {
         } else {
             Some(Self::mask(r.node, r.b)?)
         };
-        self.touch(slot);
+        self.touch(slot, prop.map(|p| p.0));
         self.store.reset(slot, prop, mask);
         Ok(())
     }

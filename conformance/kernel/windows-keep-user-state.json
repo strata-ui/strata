@@ -1,0 +1,34 @@
+{
+  "id": "kernel/windows-keep-user-state",
+  "spec": "16-windows-overlays.md#161-window-lifecycle",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "WINDOW_ACTION", "node": 1, "action": "maximize" }]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET_DATA", "node": 1, "prop": "title", "value": "Changed" }]
+    },
+    {
+      "batch_id": 4,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 1, "prop": "window_state", "value": "normal" }]
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 2 },
+    { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 }
+  ]
+}
