@@ -333,3 +333,72 @@ fn extreme_grid_lines_are_bounded() {
     l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
     assert!(l.rect(2).is_some());
 }
+
+#[test]
+fn percent_padding_follows_the_parent_width() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[2])
+        .node(2, NodeType::Box, &[3])
+        .node(3, NodeType::Box, &[4])
+        .node(4, NodeType::Box, &[]);
+    t.px(2, prop::WIDTH, 400.0).px(3, prop::WIDTH, 100.0).set(
+        3,
+        prop::PADDING_LEFT,
+        [10.0f32.to_bits(), enums::unit::PERCENT, 0, 0],
+    );
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [800.0, 100.0], 1.0)]);
+    assert_eq!(l.rect(4).map(|r| r.x), Some(40.0));
+    // node 3 keeps its box, but its padding and so its child move
+    t.px(2, prop::WIDTH, 600.0);
+    l.restyle(&t, 2);
+    let changed = l.pass(&t, &[(1, [800.0, 100.0], 1.0)]);
+    assert_eq!(l.rect(4).map(|r| r.x), Some(60.0));
+    assert!(changed.iter().any(|(id, _)| *id == 4));
+}
+
+#[test]
+fn moving_between_windows_snaps_with_the_new_scale() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[3])
+        .node(2, NodeType::Window, &[])
+        .node(3, NodeType::Box, &[4])
+        .node(4, NodeType::Box, &[]);
+    t.px(3, prop::WIDTH, 10.0)
+        .px(3, prop::PADDING_LEFT, 0.3)
+        .px(4, prop::WIDTH, 5.0);
+    let roots = [(1, [100.0, 100.0], 1.0), (2, [100.0, 100.0], 2.0)];
+    let mut l = Layout::default();
+    l.pass(&t, &roots);
+    assert_eq!(l.rect(4).map(|r| r.x), Some(0.0));
+    t.nodes.get_mut(&1).unwrap().1.clear();
+    t.nodes.get_mut(&2).unwrap().1.push(3);
+    l.rechild(&t, &[1, 2]);
+    l.pass(&t, &roots);
+    // 0.3 logical px at scale 2 is 0.6 physical px, which rounds to 1 physical px
+    assert_eq!(l.rect(4).map(|r| r.x), Some(0.5));
+}
+
+#[test]
+fn a_deep_subtree_added_later_fits_the_stack() {
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let mut t = Tree::default();
+            t.node(1, NodeType::Window, &[]);
+            let mut l = Layout::default();
+            l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+            // the window is shallow now; a chain at the depth limit arrives later
+            t.nodes.get_mut(&1).unwrap().1.push(2);
+            for id in 2..513 {
+                t.node(id, NodeType::Box, &[id + 1]);
+            }
+            t.node(513, NodeType::Box, &[]);
+            t.px(513, prop::HEIGHT, 5.0);
+            l.rechild(&t, &[1]);
+            l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+            l.rect(513)
+        })
+        .unwrap();
+    assert!(worker.join().unwrap().is_some());
+}
