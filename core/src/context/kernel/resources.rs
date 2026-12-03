@@ -1,0 +1,345 @@
+//! Resources in the kernel (spec 05.6, 06.4): `RESOURCE_CREATE`, `RESOURCE_DESTROY`,
+//! `RESOURCE_WRITE`, load jobs for the context and their results as `RESOURCE_READY` or
+//! `RESOURCE_FAILED`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::{D, Diagnostic, Kernel, diag};
+use crate::context::events::{Event, Payload};
+use crate::nodes::Slot;
+use crate::parser::{Batch, Record, utf8};
+use crate::resource::{self, Image, LoadError, Loaded};
+use crate::schema::enums::{resource_flags, resource_kind};
+use crate::schema::{ENUMS, NodeId, event_type, prop};
+
+/// Resources at the same time (spec 05.7).
+const MAX_RESOURCES: usize = 1 << 20;
+
+/// Where the data of a resource comes from.
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// Bytes copied from the command buffer.
+    Bytes(Arc<[u8]>),
+    /// A path, relative to `resource_root` unless absolute (`data_is_path`).
+    Path(String),
+    /// A URL (`data_is_url`); natively only `file:`.
+    Url(String),
+}
+
+/// Work for the context's loader: read and decode one resource off the frame.
+#[derive(Clone, Debug)]
+pub struct LoadJob {
+    /// Resource ID.
+    pub id: u32,
+    /// Distinguishes a resource from an earlier one with the same ID.
+    pub generation: u64,
+    /// Enum `ResourceKind`.
+    pub kind: u32,
+    /// The data.
+    pub source: Source,
+}
+
+/// What the loader reports back.
+#[derive(Clone, Debug)]
+pub struct LoadResult {
+    /// Resource ID.
+    pub id: u32,
+    /// Generation of the job.
+    pub generation: u64,
+    /// The outcome.
+    pub result: Result<Loaded, LoadError>,
+}
+
+#[derive(Clone, Debug)]
+enum State {
+    Loading,
+    Ready(Loaded),
+    Failed,
+}
+
+/// One registered resource.
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    generation: u64,
+    state: State,
+    /// Pixel format of `RESOURCE_WRITE`; `None` until the first write.
+    write_format: Option<u32>,
+    /// Created without data or from pixel data, so writes are allowed (spec 06.4).
+    writable: bool,
+}
+
+/// Resource bookkeeping of a kernel.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Resources {
+    entries: HashMap<u32, Entry>,
+    next_generation: u64,
+    jobs: Vec<LoadJob>,
+    /// Nodes that set the resource in `image`; stale entries are skipped when used.
+    users: HashMap<u32, Vec<u32>>,
+}
+
+impl Kernel {
+    /// `RESOURCE_CREATE` (spec 06.4).
+    pub(super) fn resource_create(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
+        if !NodeId(r.node).is_app_assignable() {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("resource {}: id outside the app range (spec 05.2)", r.node),
+            ));
+        }
+        if self.resources.entries.contains_key(&r.node) {
+            return Err(diag(
+                D::NodeExists,
+                r.node,
+                format!("resource {}: id already in use", r.node),
+            ));
+        }
+        if self.resources.entries.len() >= MAX_RESOURCES {
+            return Err(diag(
+                D::LimitExceeded,
+                r.node,
+                "too many resources (spec 05.7)",
+            ));
+        }
+        let known = ENUMS
+            .iter()
+            .find(|e| e.name == "ResourceKind")
+            .is_some_and(|e| (e.start..e.start + e.count).contains(&r.a));
+        if !known {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("resource {}: unknown kind {}", r.node, r.a),
+            ));
+        }
+        let bytes = batch.data(r.data_ref()).map_err(|_| {
+            diag(
+                D::DataOutOfRange,
+                r.node,
+                format!("resource {}: data reaches past the data area", r.node),
+            )
+        })?;
+        let text = |bytes: &[u8]| {
+            utf8(bytes).map(str::to_owned).map_err(|_| {
+                diag(
+                    D::MalformedData,
+                    r.node,
+                    format!("resource {}: path is not UTF-8", r.node),
+                )
+            })
+        };
+        let writable = r.a == resource_kind::IMAGE && bytes.is_empty();
+        let source = if r.b & resource_flags::DATA_IS_PATH != 0 {
+            Source::Path(text(bytes)?)
+        } else if r.b & resource_flags::DATA_IS_URL != 0 {
+            Source::Url(text(bytes)?)
+        } else {
+            Source::Bytes(Arc::from(bytes))
+        };
+        self.resources.next_generation += 1;
+        let generation = self.resources.next_generation;
+        self.resources.entries.insert(
+            r.node,
+            Entry {
+                generation,
+                state: State::Loading,
+                write_format: None,
+                writable,
+            },
+        );
+        // an image without data waits for RESOURCE_WRITE
+        if !writable {
+            self.resources.jobs.push(LoadJob {
+                id: r.node,
+                generation,
+                kind: r.a,
+                source,
+            });
+        }
+        Ok(())
+    }
+
+    /// `RESOURCE_DESTROY` (spec 05.6 step 5).
+    pub(super) fn resource_destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
+        if self.resources.entries.remove(&r.node).is_none() {
+            return Err(diag(
+                D::UnknownResource,
+                r.node,
+                format!("resource {}: unknown resource", r.node),
+            ));
+        }
+        // nodes that still use it behave as with resource 0
+        self.resource_changed(r.node);
+        Ok(())
+    }
+
+    /// `RESOURCE_WRITE` (spec 06.4).
+    pub(super) fn resource_write(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
+        let Some(entry) = self.resources.entries.get_mut(&r.node) else {
+            return Err(diag(
+                D::UnknownResource,
+                r.node,
+                format!("resource {}: unknown resource", r.node),
+            ));
+        };
+        if !entry.writable {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!(
+                    "resource {}: RESOURCE_WRITE needs an image created without data",
+                    r.node
+                ),
+            ));
+        }
+        if entry.write_format.is_some_and(|f| f != r.a) {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!(
+                    "resource {}: every write must use the same pixel format",
+                    r.node
+                ),
+            ));
+        }
+        let data = batch.data(r.data_ref()).map_err(|_| {
+            diag(
+                D::DataOutOfRange,
+                r.node,
+                format!("resource {}: PixelWrite reaches past the data area", r.node),
+            )
+        })?;
+        let current = match &entry.state {
+            State::Ready(Loaded::Image(img, _)) => Some(img),
+            _ => None,
+        };
+        let image = resource::write(current, r.a, data).map_err(|e| match e {
+            LoadError::Limit => diag(
+                D::LimitExceeded,
+                r.node,
+                format!("resource {}: image larger than spec 05.7 allows", r.node),
+            ),
+            LoadError::Decode(m) | LoadError::Unsupported(m) => diag(
+                D::MalformedData,
+                r.node,
+                format!("resource {}: {m}", r.node),
+            ),
+        })?;
+        entry.write_format = Some(r.a);
+        entry.state = State::Ready(Loaded::Image(image, false));
+        self.resource_changed(r.node);
+        Ok(())
+    }
+
+    /// Records that `node` shows resource `id` in `image`.
+    pub(super) fn resource_used(&mut self, node: u32, id: u32) {
+        if id != 0 {
+            let users = self.resources.users.entry(id).or_default();
+            if !users.contains(&node) {
+                users.push(node);
+            }
+        }
+    }
+
+    /// The nodes showing resource `id` are laid out and drawn again.
+    fn resource_changed(&mut self, id: u32) {
+        let users = self.resources.users.remove(&id).unwrap_or_default();
+        let mut still = Vec::new();
+        for node in users {
+            if let Some(slot) = self.nodes.slot(NodeId(node))
+                && self.words(slot, prop::IMAGE)[0] == id
+            {
+                self.layout_touch(slot, Some(prop::IMAGE));
+                still.push(node);
+            }
+        }
+        if !still.is_empty() {
+            self.resources.users.insert(id, still);
+        }
+    }
+
+    /// Load jobs since the last call, for the context's loader.
+    pub fn take_load_jobs(&mut self) -> Vec<LoadJob> {
+        std::mem::take(&mut self.resources.jobs)
+    }
+
+    /// A load finished (spec 05.6 step 4); results of destroyed or replaced resources are
+    /// dropped.
+    pub fn finish_load(&mut self, done: LoadResult) {
+        let Some(entry) = self.resources.entries.get_mut(&done.id) else {
+            return;
+        };
+        if entry.generation != done.generation {
+            return;
+        }
+        match done.result {
+            Ok(loaded) => {
+                let mut e = Event::new(event_type::RESOURCE_READY);
+                e.node = done.id;
+                if let Loaded::Image(img, scaled) = &loaded {
+                    // natural size, 1 image pixel = 1 logical px (spec 11.3)
+                    #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
+                    let size = [img.width as f32, img.height as f32];
+                    e.v = [size[0].to_bits(), size[1].to_bits(), 0, 0];
+                    if *scaled {
+                        let d = diag(
+                            D::UnsupportedOnPlatform,
+                            done.id,
+                            format!(
+                                "resource {}: image scaled down to {} px per edge (spec 05.7)",
+                                done.id,
+                                resource::MAX_IMAGE_EDGE
+                            ),
+                        );
+                        self.push_load_diag(&d);
+                    }
+                }
+                if let Loaded::Font(data) = &loaded {
+                    self.text_font(data);
+                }
+                if let Some(entry) = self.resources.entries.get_mut(&done.id) {
+                    entry.state = State::Ready(loaded);
+                }
+                self.events.push(e);
+                self.resource_changed(done.id);
+            }
+            Err(err) => {
+                entry.state = State::Failed;
+                let (code, message) = match err {
+                    LoadError::Decode(m) => (D::ResourceDecodeFailed, m),
+                    LoadError::Unsupported(m) => (D::UnsupportedOnPlatform, m),
+                    LoadError::Limit => (
+                        D::LimitExceeded,
+                        "resource larger than spec 05.7 allows".to_owned(),
+                    ),
+                };
+                // spec 08: b diagnostic code, v.u32[2..3] DataRef to the message
+                let mut e = Event::new(event_type::RESOURCE_FAILED);
+                e.node = done.id;
+                e.b = code as u32;
+                e.data = Some(Payload::plain(message.as_bytes()));
+                self.events.push(e);
+            }
+        }
+    }
+
+    fn push_load_diag(&mut self, d: &Diagnostic) {
+        let mut e = Event::new(event_type::DIAGNOSTIC);
+        e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
+        e.node = d.node;
+        e.b = d.code as u32;
+        e.data = Some(Payload::plain(d.message.as_bytes()));
+        self.events.push(e);
+    }
+
+    /// The ready image a node shows, if any.
+    pub(super) fn image_of(&self, slot: Slot) -> Option<&Image> {
+        let id = self.words(slot, prop::IMAGE)[0];
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Image(img, _)) => Some(img),
+            _ => None,
+        }
+    }
+}

@@ -3,7 +3,9 @@
 //! nodes or properties.
 
 use crate::layout::Rect;
+use crate::resource::Image;
 use crate::schema::enums::overflow;
+use crate::schema::enums::{image_rendering, object_fit};
 use crate::schema::prop;
 use crate::text::GlyphRun;
 
@@ -20,6 +22,8 @@ pub trait Source {
     /// Glyph runs of a node with text of its own, laid out at `width`, relative to the
     /// content box; empty for other nodes.
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
+    /// The ready image an `image` node shows, if any.
+    fn image(&self, id: u32) -> Option<Image>;
 }
 
 /// A straight-alpha sRGB color (spec 04.3).
@@ -53,6 +57,19 @@ pub enum Item {
     },
     /// End the innermost layer.
     Pop,
+    /// Draw an image scaled into `dest`, cut to `clip` (spec 14.4).
+    Image {
+        /// The image pixels.
+        image: Image,
+        /// Where the whole image lands.
+        dest: Rect,
+        /// The content box; parts of `dest` outside it are not drawn.
+        clip: Rect,
+        /// `image_rendering smooth` (else pixelated).
+        smooth: bool,
+        /// `tint`: color with the image's alpha as coverage; `None` = the image's colors.
+        tint: Option<Color>,
+    },
     /// Draw glyph runs whose positions are relative to `origin` (spec 14.1 step 8).
     Glyphs {
         /// Top left of the content box.
@@ -128,6 +145,34 @@ pub fn inner(shape: Shape, widths: [f32; 4]) -> Shape {
     }
 }
 
+/// Where an image of `size` pixels lands in the content box for `object_fit` and
+/// `object_position` (CSS images 3, 1 image pixel = 1 logical px).
+pub fn fit_image(content: Rect, size: [u32; 2], fit: u32, position: [f32; 2]) -> Rect {
+    #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
+    let (iw, ih) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let contain = (content.width / iw).min(content.height / ih);
+    let (w, h) = match fit {
+        object_fit::FILL => (content.width, content.height),
+        object_fit::COVER => {
+            let s = (content.width / iw).max(content.height / ih);
+            (iw * s, ih * s)
+        }
+        object_fit::NONE => (iw, ih),
+        object_fit::SCALE_DOWN => {
+            let s = contain.min(1.0);
+            (iw * s, ih * s)
+        }
+        _ => (iw * contain, ih * contain),
+    };
+    let frac = |v: f32| if v.is_finite() { v } else { 0.5 };
+    Rect {
+        x: content.x + (content.width - w) * frac(position[0]),
+        y: content.y + (content.height - h) * frac(position[1]),
+        width: w,
+        height: h,
+    }
+}
+
 /// Builds the scene of window `root`. Iterative, so the depth limit cannot exhaust the stack.
 pub fn build(src: &impl Source, root: u32) -> Scene {
     enum Step {
@@ -184,6 +229,18 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             items.push(Item::Border(shape, widths, border));
         }
         // spec 14.1 step 8: own content
+        if let (Some(content), Some(image)) = (src.content(id), src.image(id)) {
+            let fit = src.fixed(id, prop::OBJECT_FIT)[0];
+            let pos = src.fixed(id, prop::OBJECT_POSITION).map(f32::from_bits);
+            let tint = color(src.fixed(id, prop::TINT));
+            items.push(Item::Image {
+                dest: fit_image(content, [image.width, image.height], fit, [pos[0], pos[1]]),
+                image,
+                clip: content,
+                smooth: src.fixed(id, prop::IMAGE_RENDERING)[0] != image_rendering::PIXELATED,
+                tint: (tint[3] > 0.0).then_some(tint),
+            });
+        }
         if let Some(content) = src.content(id) {
             let runs = src.glyphs(id, content.width);
             if !runs.is_empty() {

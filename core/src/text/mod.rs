@@ -170,6 +170,15 @@ impl TextEngine {
         }
     }
 
+    /// Adds a font registered by the app (`RESOURCE_CREATE` kind `font`); all shaped text is
+    /// dropped, because family resolution may change.
+    pub fn register_font(&mut self, data: Arc<[u8]>) {
+        self.fonts
+            .collection
+            .register_fonts(Blob::new(Arc::new(data)), None);
+        self.shaped.clear();
+    }
+
     /// Forgets the shaped text of a node (destroyed, or its text or style changed).
     pub fn forget(&mut self, node: u32) {
         self.shaped.remove(&node);

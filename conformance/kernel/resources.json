@@ -1,0 +1,36 @@
+{
+  "id": "kernel/resources",
+  "spec": "05-data-model.md#56-resources",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "RESOURCE_CREATE", "node": 10, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000e4944415478da63f8cfc00042ff010ff903fd9879d7000000000049454e44ae426082" },
+        { "op": "RESOURCE_CREATE", "node": 11, "kind": "image", "data_hex": "6e6f7420616e20696d616765" },
+        { "op": "RESOURCE_CREATE", "node": 12, "kind": "shader", "data_hex": "00" },
+        { "op": "RESOURCE_CREATE", "node": 13, "kind": "image", "path": "does/not/exist.png" },
+        { "op": "RESOURCE_CREATE", "node": 10, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000e4944415478da63f8cfc00042ff010ff903fd9879d7000000000049454e44ae426082" },
+        { "op": "RESOURCE_DESTROY", "node": 99 }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "RESOURCE_DESTROY", "node": 10 },
+        { "op": "RESOURCE_CREATE", "node": 10, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000124944415478da63f8cfc0f01f0c813418000049c809f703d964f10000000049454e44ae426082" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "NODE_EXISTS", "a": 4, "node": 10 },
+    { "type": "DIAGNOSTIC", "code": "UNKNOWN_RESOURCE", "a": 5, "node": 99 },
+    { "type": "BATCH_APPLIED", "a": 1, "b": 2 },
+    { "type": "RESOURCE_READY", "node": 10, "v": [2, 1, 0, 0] },
+    { "type": "RESOURCE_FAILED", "node": 11, "code_b": "RESOURCE_DECODE_FAILED" },
+    { "type": "RESOURCE_FAILED", "node": 12, "code_b": "UNSUPPORTED_ON_PLATFORM" },
+    { "type": "RESOURCE_FAILED", "node": 13, "code_b": "RESOURCE_DECODE_FAILED" },
+    { "type": "RESOURCE_READY", "node": 10, "v": [2, 2, 0, 0] }
+  ]
+}

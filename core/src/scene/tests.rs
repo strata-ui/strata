@@ -62,6 +62,10 @@ impl Source for Tree {
     fn glyphs(&self, _: u32, _: f32) -> Vec<GlyphRun> {
         Vec::new()
     }
+
+    fn image(&self, _: u32) -> Option<Image> {
+        None
+    }
 }
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -90,6 +94,7 @@ fn background_border_and_paint_order() {
             Item::Push { .. } => "push",
             Item::Pop => "pop",
             Item::Glyphs { .. } => "glyphs",
+            Item::Image { .. } => "image",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);

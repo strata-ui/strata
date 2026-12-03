@@ -81,6 +81,9 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "WindowState" => enums::window_state::from_name(value),
         "Display" => enums::display::from_name(value),
         "Overflow" => enums::overflow::from_name(value),
+        "ResourceKind" => enums::resource_kind::from_name(value),
+        "ObjectFit" => enums::object_fit::from_name(value),
+        "ImageRendering" => enums::image_rendering::from_name(value),
         "Position" => enums::position::from_name(value),
         "JustifyContent" => enums::justify_content::from_name(value),
         "AlignItems" => enums::align_items::from_name(value),
@@ -257,6 +260,28 @@ impl Writer {
                 }
                 self.rec(opcode::QUERY, 0, node, kind, u(op, "request"), v);
             }
+            // spec 06.4: data as hex bytes ("data_hex") or as a path ("path", data_is_path)
+            "RESOURCE_CREATE" => {
+                let kind = lookup_enum("ResourceKind", op["kind"].as_str().unwrap()).unwrap();
+                let (bytes, flags) = match (op.get("data_hex"), op.get("path")) {
+                    (Some(h), _) => (hex(h.as_str().unwrap()), 0),
+                    (None, Some(p)) => (
+                        p.as_str().unwrap().as_bytes().to_vec(),
+                        enums::resource_flags::DATA_IS_PATH,
+                    ),
+                    (None, None) => (Vec::new(), 0),
+                };
+                let [offset, len] = self.data(&bytes);
+                self.rec(
+                    opcode::RESOURCE_CREATE,
+                    0,
+                    node,
+                    kind,
+                    flags,
+                    [offset, len, 0, 0],
+                );
+            }
+            "RESOURCE_DESTROY" => self.rec(opcode::RESOURCE_DESTROY, 0, node, 0, 0, [0; 4]),
             "RAW" => {
                 let v: Vec<u32> = op.get("v").map_or(vec![0; 4], |v| {
                     v.as_array()
@@ -377,6 +402,11 @@ fn decode(buf: &[u8]) -> Vec<Event> {
 fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
     let ty = event_type::from_name(want["type"].as_str().unwrap()).unwrap();
     assert_eq!(got.ty, ty, "{id}: event {i} type");
+    // a diagnostic code in b of a non-diagnostic event (RESOURCE_FAILED)
+    if let Some(code) = want.get("code_b") {
+        let code = DiagnosticCode::from_name(code.as_str().unwrap()).unwrap();
+        assert_eq!(got.b, code as u32, "{id}: event {i} code in b");
+    }
     if let Some(code) = want.get("code") {
         let code = DiagnosticCode::from_name(code.as_str().unwrap()).unwrap();
         assert_eq!(got.b, code as u32, "{id}: event {i} diagnostic code");

@@ -80,7 +80,8 @@ fn affects_layout(id: u16) -> Option<bool> {
         _ if PropertyInfo::get(id).is_some_and(|i| i.group == "Text") => {
             PropertyInfo::get(id).map(|i| i.inherit)
         }
-        prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE => Some(false),
+        // `image` gives an image node its natural size (spec 11.3)
+        prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
             .map(|_| false),
@@ -125,7 +126,7 @@ impl Kernel {
         let bit = match p.map(affects_layout) {
             Some(None)
                 if p.and_then(PropertyInfo::get)
-                    .is_some_and(|i| matches!(i.group, "Appearance" | "Text")) =>
+                    .is_some_and(|i| matches!(i.group, "Appearance" | "Text" | "Image")) =>
             {
                 PAINT
             }
@@ -157,6 +158,11 @@ impl Kernel {
         }
         self.layout_dirty.removed.push(id);
         self.window_metrics.remove(&id);
+    }
+
+    /// Everything is laid out again (a font arrived).
+    pub(super) fn layout_restyle_all(&mut self) {
+        self.layout_dirty.all = true;
     }
 
     /// A `STRICT` batch was rolled back: start over from the restored tree.
