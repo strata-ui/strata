@@ -36,12 +36,42 @@ fn measuring_is_deterministic_and_wraps() {
 }
 
 #[test]
-fn content_widths_follow_css() {
+fn min_content_is_the_longest_word() {
     let mut t = TextEngine::new(false);
-    let [min, max] = t.content_widths(1, "aa bbbbbbbb cc", &style());
+    // Taffy asks for min-content with a width of 0
+    let min = t.measure(1, "aa bbbbbbbb cc", &style(), Some(0.0)).width;
     let longest = t.measure(2, "bbbbbbbb", &style(), None).width;
-    assert!((min - longest).abs() < 0.5, "{min} vs {longest}");
-    assert!((max - t.measure(3, "aa bbbbbbbb cc", &style(), None).width).abs() < 0.01);
+    assert!((min - longest).abs() < 0.01, "{min} vs {longest}");
+}
+
+#[test]
+fn a_width_a_rounding_error_short_does_not_wrap() {
+    let mut t = TextEngine::new(false);
+    let w = t.measure(1, "Hello world", &style(), None).width;
+    let drawn = t.measure(1, "Hello world", &style(), Some(w - 1.0e-5));
+    assert_eq!(drawn.lines, 1);
+}
+
+#[test]
+fn color_changes_do_not_reshape() {
+    let mut t = TextEngine::new(false);
+    let runs = t.glyph_runs(1, "ab", &style(), 100.0);
+    let mut red = style();
+    red.color = [1.0, 0.0, 0.0, 1.0];
+    let red_runs = t.glyph_runs(1, "ab", &red, 100.0);
+    assert_eq!(red_runs[0].color, red.color);
+    assert_eq!(red_runs[0].glyphs, runs[0].glyphs);
+}
+
+#[test]
+fn missing_faces_are_synthesized() {
+    let mut t = TextEngine::new(false);
+    let mut bold_italic = style();
+    bold_italic.weight = 700.0;
+    bold_italic.italic = true;
+    let runs = t.glyph_runs(1, "ab", &bold_italic, 100.0);
+    assert!(runs[0].embolden, "only a regular face is bundled");
+    assert!(runs[0].skew.is_some());
 }
 
 #[test]

@@ -120,11 +120,25 @@ pub fn render(
                         x: origin[0] + g.x,
                         y: baseline(origin[1] + g.y, scale),
                     });
-                    let _ = ctx
+                    let mut builder = ctx
                         .glyph_run(&mut resources, &run.font.0)
                         .font_size(run.size)
-                        .hint(false)
-                        .fill_glyphs(glyphs);
+                        .hint(false);
+                    // faces the family lacks are synthesized (Parley decides, spec 12.1)
+                    if let Some(angle) = run.skew {
+                        builder = builder.glyph_transform(Affine::skew(
+                            f64::from(angle.to_radians().tan()),
+                            0.0,
+                        ));
+                    }
+                    if run.embolden {
+                        // the strength browsers use: 1/48 of the font size per side
+                        let amount = f64::from(run.size) / 48.0;
+                        builder = builder.font_embolden(glifo::FontEmbolden::new(
+                            kurbo::Diagonal2::new(amount, amount),
+                        ));
+                    }
+                    let _ = builder.fill_glyphs(glyphs);
                 }
             }
             Item::Pop => {
