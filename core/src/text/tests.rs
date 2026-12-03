@@ -59,7 +59,10 @@ fn color_changes_do_not_reshape() {
     let mut red = style();
     red.color = [1.0, 0.0, 0.0, 1.0];
     let red_runs = t.glyph_runs(1, "ab", &red, 100.0);
-    assert_eq!(red_runs[0].color, red.color);
+    assert_eq!(
+        red_runs[0].color.map(f32::to_bits),
+        red.color.map(f32::to_bits)
+    );
     assert_eq!(red_runs[0].glyphs, runs[0].glyphs);
 }
 
