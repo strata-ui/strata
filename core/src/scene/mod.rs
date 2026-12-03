@@ -19,13 +19,14 @@ pub trait Source {
 /// A straight-alpha sRGB color (spec 04.3).
 pub type Color = [f32; 4];
 
-/// A rounded rectangle: border box and radii top-left, top-right, bottom-right, bottom-left.
+/// A rounded rectangle: border box and corner radii top-left, top-right, bottom-right,
+/// bottom-left, each horizontal and vertical (corners inside a border are elliptical).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     /// The rectangle.
     pub rect: Rect,
-    /// Corner radii, already limited to what fits (CSS corner overlap rule).
-    pub radii: [f32; 4],
+    /// Corner radii `[x, y]`, already limited to what fits (CSS corner overlap rule).
+    pub radii: [[f32; 2]; 4],
 }
 
 /// One drawing operation.
@@ -90,12 +91,14 @@ fn fit_radii(rect: Rect, radii: [f32; 4]) -> [f32; 4] {
     radii.map(|r| r * f)
 }
 
-/// The shape inside a border: the rectangle shrinks by the widths, each radius by the larger
-/// of its two adjacent widths.
+/// The shape inside a border (CSS backgrounds 5.3): the rectangle shrinks by the widths, the
+/// horizontal radius of a corner by its left or right width, the vertical one by its top or
+/// bottom width.
 pub fn inner(shape: Shape, widths: [f32; 4]) -> Shape {
     let [top, right, bottom, left] = widths;
     let r = shape.rect;
     let [tl, tr, br, bl] = shape.radii;
+    let shrink = |[x, y]: [f32; 2], dx: f32, dy: f32| [(x - dx).max(0.0), (y - dy).max(0.0)];
     Shape {
         rect: Rect {
             x: r.x + left,
@@ -104,10 +107,10 @@ pub fn inner(shape: Shape, widths: [f32; 4]) -> Shape {
             height: (r.height - top - bottom).max(0.0),
         },
         radii: [
-            (tl - top.max(left)).max(0.0),
-            (tr - top.max(right)).max(0.0),
-            (br - bottom.max(right)).max(0.0),
-            (bl - bottom.max(left)).max(0.0),
+            shrink(tl, left, top),
+            shrink(tr, right, top),
+            shrink(br, right, bottom),
+            shrink(bl, left, bottom),
         ],
     }
 }
@@ -147,7 +150,8 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         }
         let shape = Shape {
             rect,
-            radii: fit_radii(rect, non_negative(src.fixed(id, prop::CORNER_RADIUS))),
+            radii: fit_radii(rect, non_negative(src.fixed(id, prop::CORNER_RADIUS)))
+                .map(|r| [r, r]),
         };
         let layered = opacity < 1.0;
         if layered {

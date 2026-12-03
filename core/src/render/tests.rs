@@ -9,7 +9,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape {
             width,
             height,
         },
-        radii: [0.0; 4],
+        radii: [[0.0; 2]; 4],
     }
 }
 
@@ -91,7 +91,7 @@ fn exact_rendering_is_reproducible() {
                     width: 9.1,
                     height: 5.2,
                 },
-                radii: [3.0, 1.0, 2.0, 0.5],
+                radii: [[3.0; 2], [1.0; 2], [2.0, 1.0], [0.5; 2]],
             },
             [0.2, 0.4, 0.6, 0.8],
         )],
@@ -99,4 +99,29 @@ fn exact_rendering_is_reproducible() {
     let a = render(&scene, 12, 8, 1.25, [0.0; 4], true);
     let b = render(&scene, 12, 8, 1.25, [0.0; 4], true);
     assert_eq!(a, b);
+}
+
+#[test]
+fn large_radii_are_not_clamped_to_half_the_short_side() {
+    // 100 x 30 with radius 20 on top: CSS keeps 20 (top 40 <= 100, sides 20 <= 30), while a
+    // clamp to half the short side would draw 15
+    let scene = Scene {
+        items: vec![Item::Fill(
+            Shape {
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 30.0,
+                },
+                radii: [[20.0; 2], [20.0; 2], [0.0; 2], [0.0; 2]],
+            },
+            [0.0, 0.0, 0.0, 1.0],
+        )],
+    };
+    let f = render(&scene, 100, 30, 1.0, [0.0; 4], true);
+    // (4.5, 4.5) lies inside a radius-15 corner and outside a radius-20 corner
+    assert_eq!(px(&f, 4, 4)[3], 0);
+    assert_eq!(px(&f, 99, 29), [0, 0, 0, 255], "square corner");
+    assert_eq!(px(&f, 50, 15), [0, 0, 0, 255]);
 }

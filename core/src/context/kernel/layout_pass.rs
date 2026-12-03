@@ -1,7 +1,7 @@
 //! Frame stage 6 (spec 10.2): lays out changed subtrees, reports `LAYOUT` and answers queries
 //! with layout dependency (spec 09.1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Kernel;
 use crate::context::events::Event;
@@ -27,13 +27,13 @@ pub(super) struct Dirty {
     removed: Vec<u32>,
     /// Re-read every node (rejected `STRICT` batches).
     all: bool,
-    /// A window size or scale changed.
-    windows: bool,
+    /// Windows whose size or scale changed.
+    windows: Vec<u32>,
 }
 
 impl Dirty {
     fn any(&self) -> bool {
-        self.all || self.windows || !self.marked.is_empty() || !self.removed.is_empty()
+        self.all || !self.windows.is_empty() || !self.marked.is_empty() || !self.removed.is_empty()
     }
 
     fn mark(&mut self, slot: usize, id: u32, bit: u8) {
@@ -101,6 +101,12 @@ impl layout::Source for Source<'_> {
 impl Kernel {
     /// A property of node `slot` changed (`None`: all of them).
     pub(super) fn layout_touch(&mut self, slot: Slot, p: Option<u16>) {
+        // `transparent` picks the clear color of the window (render stage)
+        if p == Some(prop::TRANSPARENT) {
+            let id = self.nodes.id(slot).0;
+            self.layout_dirty.mark(slot.index(), id, PAINT);
+            return;
+        }
         let bit = match p.map(affects_layout) {
             Some(None)
                 if p.and_then(PropertyInfo::get)
@@ -152,7 +158,7 @@ impl Kernel {
     /// A window reported its content size and scale.
     pub(super) fn layout_window(&mut self, id: u32, size: [f32; 2], scale: f32) {
         self.window_metrics.insert(id, (size, scale));
-        self.layout_dirty.windows = true;
+        self.layout_dirty.windows.push(id);
     }
 
     /// Defers a query that needs the layout of this frame; false if `kind` does not.
@@ -281,8 +287,9 @@ impl Kernel {
             .collect();
         let changed = tree.pass(&src, &roots);
         // spec 10.3: the windows with anything visible changed are drawn again
-        let repaint_all = dirty.all || dirty.windows;
-        let touched: Vec<u32> = live
+        let repaint_all = dirty.all;
+        let resized = std::mem::take(&mut dirty.windows);
+        let touched: HashSet<u32> = live
             .iter()
             .map(|(id, _)| *id)
             .chain(changed.iter().map(|(id, _)| *id))
@@ -304,8 +311,11 @@ impl Kernel {
         if repaint_all {
             self.repaint.extend(self.windows.keys().copied());
         } else {
+            self.repaint.extend(resized);
+            // nodes of one window share their path upwards; stop at a known one
+            let mut seen: HashMap<u32, Option<u32>> = HashMap::new();
             for id in touched {
-                if let Some(window) = self.window_of(id) {
+                if let Some(window) = self.window_of_cached(id, &mut seen) {
                     self.repaint.insert(window);
                 }
             }

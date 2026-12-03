@@ -1,0 +1,62 @@
+{
+  "id": "render/paint-order",
+  "spec": "11-layout.md#118-paint-order-and-z_index",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [40, 20] },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "CREATE", "node": 4, "type": "box" },
+        { "op": "CREATE", "node": 5, "type": "box" },
+        { "op": "CREATE", "node": 6, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "APPEND", "node": 1, "child": 4 },
+        { "op": "APPEND", "node": 4, "child": 5 },
+        { "op": "APPEND", "node": 1, "child": 6 },
+        { "op": "SET", "node": 2, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 2, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "z_index", "value": 1 },
+        { "op": "SET", "node": 2, "prop": "background_color", "value": [1, 0, 0, 1] },
+        { "op": "SET", "node": 3, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 3, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "inset_left", "value": 5 },
+        { "op": "SET", "node": 3, "prop": "background_color", "value": [0, 0, 1, 1] },
+        { "op": "SET", "node": 4, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 4, "prop": "inset_left", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "overflow", "value": "clip" },
+        { "op": "SET", "node": 4, "prop": "corner_radius", "value": [10, 10, 10, 10] },
+        { "op": "SET", "node": 5, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 5, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 5, "prop": "background_color", "value": [0, 0.5, 0, 1] },
+        { "op": "SET", "node": 6, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 6, "prop": "inset_top", "value": 12 },
+        { "op": "SET", "node": 6, "prop": "width", "value": 8 },
+        { "op": "SET", "node": 6, "prop": "height", "value": 8 },
+        { "op": "SET", "node": 6, "prop": "visible", "value": false },
+        { "op": "SET", "node": 6, "prop": "background_color", "value": [0, 0, 0, 1] },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "paint-order.png",
+    "pixels": [
+      [7, 5, [255, 0, 0, 255]],
+      [12, 5, [0, 0, 255, 255]],
+      [30, 10, [0, 128, 0, 255]],
+      [20, 0, [255, 255, 255, 255]],
+      [39, 19, [255, 255, 255, 255]],
+      [4, 15, [255, 255, 255, 255]]
+    ]
+  }
+}

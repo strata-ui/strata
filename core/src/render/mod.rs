@@ -5,7 +5,7 @@
 //! `vello_cpu` on one thread, so the result does not depend on the CPU's SIMD features.
 
 use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::kurbo::{self, Affine, Shape as _};
+use vello_cpu::kurbo::{self, Affine};
 use vello_cpu::peniko::Fill;
 use vello_cpu::{Level, Pixmap, RenderContext, RenderSettings, Resources};
 
@@ -22,24 +22,34 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
-/// Curve flattening tolerance in physical pixels.
-const TOLERANCE: f64 = 0.1;
-
 fn paint(c: Color) -> AlphaColor<Srgb> {
     AlphaColor::new(c)
 }
 
+/// Cubic approximation of a quarter ellipse: control points at this fraction of the radius.
+const KAPPA: f64 = 0.552_284_749_830_793_4;
+
+/// The outline of a shape with elliptical corners. Built by hand, because kurbo clamps each
+/// radius to half the shorter side, which would undo the CSS overlap rule of the scene; plain
+/// arithmetic also keeps the result the same on every platform (no `sin`, `cos`).
 fn path(shape: Shape) -> kurbo::BezPath {
     let r = shape.rect;
-    let [tl, tr, br, bl] = shape.radii.map(f64::from);
-    let rect = kurbo::Rect::new(
-        f64::from(r.x),
-        f64::from(r.y),
-        f64::from(r.x + r.width),
-        f64::from(r.y + r.height),
-    );
-    kurbo::RoundedRect::from_rect(rect, kurbo::RoundedRectRadii::new(tl, tr, br, bl))
-        .to_path(TOLERANCE)
+    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+    let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
+    let [tl, tr, br, bl] = shape.radii.map(|c| c.map(f64::from));
+    let k = |v: f64| v * (1.0 - KAPPA);
+    let mut p = kurbo::BezPath::new();
+    p.move_to((x0 + tl[0], y0));
+    p.line_to((x1 - tr[0], y0));
+    p.curve_to((x1 - k(tr[0]), y0), (x1, y0 + k(tr[1])), (x1, y0 + tr[1]));
+    p.line_to((x1, y1 - br[1]));
+    p.curve_to((x1, y1 - k(br[1])), (x1 - k(br[0]), y1), (x1 - br[0], y1));
+    p.line_to((x0 + bl[0], y1));
+    p.curve_to((x0 + k(bl[0]), y1), (x0, y1 - k(bl[1])), (x0, y1 - bl[1]));
+    p.line_to((x0, y0 + tl[1]));
+    p.curve_to((x0, y0 + k(tl[1])), (x0 + k(tl[0]), y0), (x0 + tl[0], y0));
+    p.close_path();
+    p
 }
 
 /// Renders `scene` at `scale` physical pixels per logical px into a `width` x `height` frame

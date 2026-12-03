@@ -194,9 +194,9 @@ impl Backend for Desktop {
         self.state.queued.push(op);
     }
 
-    fn present(&mut self, window: u32, frame: &Frame) {
+    fn present(&mut self, window: u32, frame: Frame) {
         if let Some(native) = self.state.windows.get_mut(&window) {
-            native.frame = Some(frame.clone());
+            native.frame = Some(frame);
             native.show();
         }
     }
