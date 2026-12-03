@@ -104,7 +104,7 @@ fn opacity_and_clip_make_balanced_layers() {
             width: 40.0,
             height: 40.0,
         },
-        radii: [0.0; 4],
+        radii: [[0.0; 2]; 4],
     };
     assert_eq!(
         s.items,
@@ -125,7 +125,7 @@ fn opacity_and_clip_make_balanced_layers() {
                         width: 80.0,
                         height: 80.0
                     },
-                    radii: [0.0; 4]
+                    radii: [[0.0; 2]; 4]
                 },
                 RED
             ),
@@ -162,4 +162,25 @@ fn radii_shrink_together_when_they_overlap() {
         bits([5.0, 5.0, 0.0, 0.0])
     );
     assert_eq!(bits(fit_radii(r, [2.0; 4])), bits([2.0; 4]));
+}
+
+#[test]
+fn inner_corners_shrink_per_axis() {
+    let shape = Shape {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 50.0,
+            height: 50.0,
+        },
+        radii: [[10.0; 2]; 4],
+    };
+    let i = inner(shape, [2.0, 0.0, 0.0, 8.0]);
+    let bits = |v: [f32; 2]| v.map(f32::to_bits);
+    assert_eq!(
+        bits(i.radii[0]),
+        bits([2.0, 8.0]),
+        "elliptical top-left corner"
+    );
+    assert_eq!(bits(i.radii[2]), bits([10.0, 10.0]));
 }

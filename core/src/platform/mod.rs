@@ -159,7 +159,7 @@ pub trait Backend: std::fmt::Debug {
     /// an event arrives), and appends what happened to `out`.
     fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>);
     /// Shows a rendered frame in a window. Backends without a screen ignore it.
-    fn present(&mut self, window: u32, frame: &Frame) {
+    fn present(&mut self, window: u32, frame: Frame) {
         let _ = (window, frame);
     }
 }

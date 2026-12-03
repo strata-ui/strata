@@ -327,3 +327,27 @@ fn frames_are_drawn_only_after_visible_changes() {
     let black = ctx.window_frame(1).expect("drawn again");
     assert_eq!(&black.rgba[..4], &[0, 0, 0, 255]);
 }
+
+#[test]
+fn a_destroyed_window_keeps_no_frame() {
+    use crate::schema::{enums::window_action as act, opcode, prop};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    b.create(1, nt::WINDOW);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [4.0f32.to_bits(), 4.0f32.to_bits(), 0, 0],
+    );
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    run(&ctx, &b);
+    assert!(ctx.window_frame(1).is_some());
+    let mut b = Buf::new(2);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+    b.create(1, nt::WINDOW);
+    run(&ctx, &b);
+    assert!(ctx.window_frame(1).is_none());
+}

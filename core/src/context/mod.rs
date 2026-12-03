@@ -306,11 +306,14 @@ impl Context {
             let mut kernel = self.kernel()?;
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
             kernel.layout();
-            let frames = kernel.render();
-            if !frames.is_empty() {
+            let drawings = kernel.scenes();
+            if !drawings.is_empty() {
                 drop(kernel);
-                for (window, frame) in &frames {
-                    backend.present(*window, frame);
+                for drawing in &drawings {
+                    let frame = drawing.draw();
+                    if let Some(frame) = self.kernel()?.keep_frame(drawing, frame) {
+                        backend.present(drawing.window, frame);
+                    }
                 }
                 kernel = self.kernel()?;
             }

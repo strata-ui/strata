@@ -8,8 +8,37 @@ use crate::scene;
 use crate::schema::enums::platform;
 use crate::schema::{NodeId, prop};
 
-/// Largest frame edge in physical pixels; larger windows are drawn cut off (rule N6).
-const MAX_EDGE: f32 = 16384.0;
+/// Largest frame edge in physical pixels; larger windows are drawn cut off (rule N6). 8192²
+/// RGBA is 256 MiB, the most one frame may take.
+const MAX_EDGE: f32 = 8192.0;
+
+/// A window to draw: its scene and how. Built under the kernel lock, drawn outside it, so
+/// that submits from other threads do not wait for the rasterizer.
+#[derive(Debug)]
+pub struct Drawing {
+    /// The window node.
+    pub window: u32,
+    scene: scene::Scene,
+    width: u16,
+    height: u16,
+    scale: f32,
+    clear: [f32; 4],
+    exact: bool,
+}
+
+impl Drawing {
+    /// Rasterizes the scene (stage 9).
+    pub fn draw(&self) -> Frame {
+        render::render(
+            &self.scene,
+            self.width,
+            self.height,
+            self.scale,
+            self.clear,
+            self.exact,
+        )
+    }
+}
 
 /// The kernel and the layout result as seen by the scene module.
 struct Source<'a> {
@@ -43,7 +72,7 @@ fn physical(logical: f32, scale: f32) -> u16 {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "clamped to 1..=16384 first"
+            reason = "clamped to 1..=8192 first"
         )]
         let px = v.clamp(1.0, MAX_EDGE) as u16;
         px
@@ -53,9 +82,8 @@ fn physical(logical: f32, scale: f32) -> u16 {
 }
 
 impl Kernel {
-    /// Stages 8 and 9: draws the windows that changed and returns their frames for the
-    /// platform to present.
-    pub fn render(&mut self) -> Vec<(u32, Frame)> {
+    /// Stage 8: the scenes of the windows with visible changes (spec 10.3).
+    pub fn scenes(&mut self) -> Vec<Drawing> {
         if self.repaint.is_empty() {
             return Vec::new();
         }
@@ -89,23 +117,32 @@ impl Kernel {
             } else {
                 [0.0; 4]
             };
-            let frame = render::render(
-                &scene,
-                physical(size[0], scale),
-                physical(size[1], scale),
+            out.push(Drawing {
+                window: id,
+                scene,
+                width: physical(size[0], scale),
+                height: physical(size[1], scale),
                 scale,
                 clear,
                 exact,
-            );
-            if exact {
-                self.frames.insert(id, frame.clone());
-            }
-            out.push((id, frame));
+            });
         }
         if let Some(slot) = self.layout.get_mut() {
             *slot = Some(layout);
         }
         out
+    }
+
+    /// Keeps a drawn frame for tests when the renderer is the exact headless one; returns it
+    /// otherwise, for the platform to present.
+    pub fn keep_frame(&mut self, drawing: &Drawing, frame: Frame) -> Option<Frame> {
+        // a window closed while it was drawn keeps no frame
+        if drawing.exact && self.windows.contains_key(&drawing.window) {
+            self.frames.insert(drawing.window, frame);
+            None
+        } else {
+            Some(frame)
+        }
     }
 
     /// The last frame of a window, kept only by the headless renderer (spec 27.1).
