@@ -187,3 +187,149 @@ fn em_uses_the_font_size() {
     l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
     assert_eq!(l.rect(2).map(|r| r.width), Some(40.0));
 }
+
+/// A window with `n` boxes of 10 x 10 in a row, ids 2 to n + 1.
+fn row(n: u32) -> Tree {
+    let mut t = Tree::default();
+    let ids: Vec<u32> = (2..n + 2).collect();
+    t.node(1, NodeType::Window, &ids);
+    for id in ids {
+        t.node(id, NodeType::Box, &[]);
+        t.px(id, prop::WIDTH, 10.0).px(id, prop::HEIGHT, 10.0);
+    }
+    t
+}
+
+#[test]
+fn an_idle_pass_visits_nothing() {
+    let t = row(50);
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [1000.0, 100.0], 1.0)]);
+    assert_eq!(l.visits, 51);
+    assert!(l.pass(&t, &[(1, [1000.0, 100.0], 1.0)]).is_empty());
+    assert_eq!(l.visits, 0, "spec 10.2: no work without changes");
+}
+
+#[test]
+fn a_change_visits_only_what_it_moves() {
+    let mut t = row(50);
+    // a deep subtree under the last box must not be walked when the first box changes height
+    t.nodes.get_mut(&51).unwrap().1.push(100);
+    t.node(100, NodeType::Box, &[101])
+        .node(101, NodeType::Box, &[]);
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [1000.0, 100.0], 1.0)]);
+    t.px(2, prop::HEIGHT, 20.0);
+    l.restyle(&t, 2);
+    let changed = l.pass(&t, &[(1, [1000.0, 100.0], 1.0)]);
+    assert_eq!(changed, [(2, rect(0.0, 0.0, 10.0, 20.0))]);
+    // the window and its 50 children are compared; nothing below the unchanged boxes
+    assert_eq!(l.visits, 51);
+    // a change of width moves every later sibling, and their subtrees with them
+    t.px(2, prop::WIDTH, 15.0);
+    l.restyle(&t, 2);
+    let changed = l.pass(&t, &[(1, [1000.0, 100.0], 1.0)]);
+    assert!(
+        changed.contains(&(101, rect(495.0, 0.0, 0.0, 10.0))),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn unchanged_windows_are_skipped() {
+    let mut t = row(3);
+    t.node(10, NodeType::Window, &[11])
+        .node(11, NodeType::Box, &[]);
+    let mut l = Layout::default();
+    let roots = [(1, [100.0, 100.0], 1.0), (10, [100.0, 100.0], 1.0)];
+    l.pass(&t, &roots);
+    t.px(11, prop::WIDTH, 30.0);
+    l.restyle(&t, 11);
+    l.pass(&t, &roots);
+    assert_eq!(l.visits, 2, "only window 10 and its child");
+    // a new scale factor places every edge again
+    let changed = l.pass(&t, &[(1, [100.0, 100.0], 2.0), (10, [100.0, 100.0], 1.0)]);
+    assert_eq!(l.visits, 4);
+    assert!(changed.is_empty(), "edges on whole px stay where they are");
+}
+
+#[test]
+fn a_detached_subtree_loses_its_rects() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[2])
+        .node(2, NodeType::Box, &[3])
+        .node(3, NodeType::Box, &[]);
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+    assert!(l.rect(3).is_some());
+    t.nodes.get_mut(&1).unwrap().1.clear();
+    l.rechild(&t, &[1]);
+    l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+    assert_eq!((l.rect(2), l.rect(3)), (None, None));
+    // attached again, it is placed again
+    t.nodes.get_mut(&1).unwrap().1.push(2);
+    l.rechild(&t, &[1]);
+    l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+    assert!(l.rect(3).is_some());
+}
+
+#[test]
+fn an_inherited_font_size_reaches_em_in_the_subtree() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[2])
+        .node(2, NodeType::Box, &[3])
+        .node(3, NodeType::Box, &[]);
+    // the test source has no inheritance; node 3 stands for a node that inherits the size
+    t.set(3, prop::WIDTH, [2.0f32.to_bits(), enums::unit::EM, 0, 0])
+        .px(3, prop::HEIGHT, 1.0);
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [200.0, 100.0], 1.0)]);
+    assert_eq!(l.rect(3).map(|r| r.width), Some(28.0));
+    t.set(3, prop::FONT_SIZE, [20.0f32.to_bits(), 0, 0, 0]);
+    l.restyle_subtree(&t, 2);
+    l.pass(&t, &[(1, [200.0, 100.0], 1.0)]);
+    assert_eq!(l.rect(3).map(|r| r.width), Some(40.0));
+}
+
+#[test]
+fn deep_trees_fit_the_stack_of_a_ui_thread() {
+    // spec 05.7: depth limit 512; a 1 MiB stack is the smallest default of a main thread
+    let worker = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let mut t = Tree::default();
+            t.node(1, NodeType::Window, &[2]);
+            for id in 2..513 {
+                t.node(id, NodeType::Box, &[id + 1]);
+            }
+            t.node(513, NodeType::Box, &[]);
+            t.px(513, prop::HEIGHT, 5.0);
+            let mut l = Layout::default();
+            l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+            l.rect(513)
+        })
+        .unwrap();
+    assert!(worker.join().unwrap().is_some());
+}
+
+#[test]
+fn extreme_grid_lines_are_bounded() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[2])
+        .node(2, NodeType::Box, &[]);
+    t.set(1, prop::DISPLAY, [enums::display::GRID, 0, 0, 0])
+        .set(
+            2,
+            prop::GRID_COLUMN,
+            [
+                i32::MAX.cast_unsigned(),
+                i32::MIN.cast_unsigned(),
+                u32::MAX,
+                0,
+            ],
+        )
+        .set(2, prop::GRID_ROW, [(-70_000i32).cast_unsigned(), 5, 0, 0]);
+    let mut l = Layout::default();
+    l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+    assert!(l.rect(2).is_some());
+}
