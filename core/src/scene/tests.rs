@@ -95,6 +95,8 @@ fn background_border_and_paint_order() {
             Item::Pop => "pop",
             Item::Glyphs { .. } => "glyphs",
             Item::Image { .. } => "image",
+            Item::PushTransform(_) => "push-transform",
+            Item::PopTransform => "pop-transform",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);
@@ -197,4 +199,63 @@ fn inner_corners_shrink_per_axis() {
         "elliptical top-left corner"
     );
     assert_eq!(bits(i.radii[2]), bits([10.0, 10.0]));
+}
+
+#[test]
+fn sine_and_cosine_are_exact_at_right_angles_and_close_elsewhere() {
+    for (deg, want) in [
+        (0.0, (0.0, 1.0)),
+        (90.0, (1.0, 0.0)),
+        (180.0, (0.0, -1.0)),
+        (270.0, (-1.0, 0.0)),
+        (-90.0, (-1.0, 0.0)),
+        (450.0, (1.0, 0.0)),
+    ] {
+        let (s, c) = sin_cos_deg(deg);
+        // exactly, up to the sign of zero
+        let exact = |a: f64, b: f64| (a - b).abs().to_bits() == 0;
+        assert!(exact(s, want.0) && exact(c, want.1), "{deg}: {s} {c}");
+    }
+    let mut deg = -720.0;
+    while deg < 720.0 {
+        let (s, c) = sin_cos_deg(deg);
+        let rad = f64::to_radians(deg);
+        assert!((s - rad.sin()).abs() < 1e-12, "sin {deg}");
+        assert!((c - rad.cos()).abs() < 1e-12, "cos {deg}");
+        deg += 7.3;
+    }
+}
+
+fn bits(p: [f32; 2]) -> [u32; 2] {
+    p.map(f32::to_bits)
+}
+
+#[test]
+fn transforms_compose_around_the_origin_and_invert() {
+    let rect = Rect {
+        x: 10.0,
+        y: 20.0,
+        width: 20.0,
+        height: 40.0,
+    };
+    let words = |translate: [f32; 2], rotate: f32, scale: [f32; 2]| {
+        move |p: u16| match p {
+            prop::TRANSLATE => [translate[0].to_bits(), translate[1].to_bits(), 0, 0],
+            prop::ROTATE => [rotate.to_bits(), 0, 0, 0],
+            prop::SCALE => [scale[0].to_bits(), scale[1].to_bits(), 0, 0],
+            prop::TRANSFORM_ORIGIN => [0.5f32.to_bits(), 0.5f32.to_bits(), 0, 0],
+            _ => [0; 4],
+        }
+    };
+    assert_eq!(transform(rect, words([0.0, 0.0], 0.0, [1.0, 1.0])), None);
+    // the center (20, 40) stays put under rotation and scale, then moves by the translation
+    let m = transform(rect, words([5.0, -5.0], 90.0, [2.0, 3.0])).unwrap();
+    assert_eq!(bits(apply(m, [20.0, 40.0])), bits([25.0, 35.0]));
+    // a point 1 px right of the center: scaled to 2 px, turned clockwise to 2 px below
+    assert_eq!(bits(apply(m, [21.0, 40.0])), bits([25.0, 37.0]));
+    let inverse = invert(m).unwrap();
+    assert_eq!(bits(apply(inverse, [25.0, 37.0])), bits([21.0, 40.0]));
+    // scale 0 collapses the plane: nothing to invert
+    let flat = transform(rect, words([0.0, 0.0], 0.0, [0.0, 0.0])).unwrap();
+    assert_eq!(invert(flat), None);
 }
