@@ -19,4 +19,4 @@ pub mod generated;
 
 pub use generated::ids;
 pub use generated::reader::{Event, ReadError, read_events};
-pub use generated::writer::{Batch, Value, WrongType, string_list};
+pub use generated::writer::{Batch, BulkError, Value, WrongType, string_list};

@@ -17,6 +17,23 @@ pub fn string_list<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
     out
 }
 
+/// Why a typed `SET_BULK` helper refused its input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BulkError {
+    /// The property is unknown or has another type than the helper writes.
+    WrongType(u16),
+    /// `nodes` and `values` differ in length.
+    Lengths,
+}
+
+fn bulk_check(prop: u16, types: &[&str], nodes: usize, values: usize) -> Result<(), BulkError> {
+    let known = ids::PROPERTIES.iter().find(|(id, _, _)| *id == prop);
+    if !known.is_some_and(|(_, _, ty)| types.contains(ty)) {
+        return Err(BulkError::WrongType(prop));
+    }
+    if nodes == values { Ok(()) } else { Err(BulkError::Lengths) }
+}
+
 /// A command buffer. Reusable: [`Batch::finish`] returns the bytes, [`Batch::clear`] starts
 /// over.
 #[derive(Clone, Debug, Default)]
@@ -81,23 +98,48 @@ impl Batch {
     }
 
     /// `SET_BULK` for an `f32` property: one value per node.
-    pub fn set_bulk_f32(&mut self, prop: u16, nodes: &[u32], values: &[f32], state: u32) -> &mut Self {
+    ///
+    /// # Errors
+    ///
+    /// [`BulkError`] when the property is not `f32` or the slices differ in length.
+    pub fn set_bulk_f32(&mut self, prop: u16, nodes: &[u32], values: &[f32], state: u32) -> Result<&mut Self, BulkError> {
+        bulk_check(prop, &["f32"], nodes.len(), values.len())?;
         let entries: Vec<(u32, [u32; 4])> = nodes
             .iter()
             .zip(values)
             .map(|(n, v)| (*n, [v.to_bits(), 0, 0, 0]))
             .collect();
-        self.set_bulk_entries(prop, &entries, state)
+        Ok(self.set_bulk_entries(prop, &entries, state))
+    }
+
+    /// `SET_BULK` for a `length` property: one value per node, all in `unit`.
+    ///
+    /// # Errors
+    ///
+    /// [`BulkError`] when the property is not `length` or the slices differ in length.
+    pub fn set_bulk_length(&mut self, prop: u16, nodes: &[u32], values: &[f32], unit: u32, state: u32) -> Result<&mut Self, BulkError> {
+        bulk_check(prop, &["length"], nodes.len(), values.len())?;
+        let entries: Vec<(u32, [u32; 4])> = nodes
+            .iter()
+            .zip(values)
+            .map(|(n, v)| (*n, [v.to_bits(), unit, 0, 0]))
+            .collect();
+        Ok(self.set_bulk_entries(prop, &entries, state))
     }
 
     /// `SET_BULK` for a `color`, `vec4` or `rect` property: one value per node.
-    pub fn set_bulk_f32x4(&mut self, prop: u16, nodes: &[u32], values: &[[f32; 4]], state: u32) -> &mut Self {
+    ///
+    /// # Errors
+    ///
+    /// [`BulkError`] when the property has another type or the slices differ in length.
+    pub fn set_bulk_f32x4(&mut self, prop: u16, nodes: &[u32], values: &[[f32; 4]], state: u32) -> Result<&mut Self, BulkError> {
+        bulk_check(prop, &["color", "vec4", "rect"], nodes.len(), values.len())?;
         let entries: Vec<(u32, [u32; 4])> = nodes
             .iter()
             .zip(values)
             .map(|(n, v)| (*n, v.map(f32::to_bits)))
             .collect();
-        self.set_bulk_entries(prop, &entries, state)
+        Ok(self.set_bulk_entries(prop, &entries, state))
     }
 
     /// The complete buffer (spec 03.1).
