@@ -325,7 +325,7 @@ fn frames_are_drawn_only_after_visible_changes() {
     b.set(1, prop::BACKGROUND_COLOR, 0, [0, 0, 0, 1.0f32.to_bits()]);
     run(&ctx, &b);
     let black = ctx.window_frame(1).expect("drawn again");
-    assert_eq!(&black.rgba[..4], &[0, 0, 0, 255]);
+    assert_eq!(&black.rgba()[..4], &[0, 0, 0, 255]);
 }
 
 #[test]

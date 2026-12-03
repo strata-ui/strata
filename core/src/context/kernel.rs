@@ -593,10 +593,7 @@ impl Kernel {
     }
 
     fn mask(node: u32, b: u32) -> Result<StateMask, Diagnostic> {
-        let known = crate::schema::ENUMS
-            .iter()
-            .find(|e| e.name == "StateMask")
-            .map_or(0, |e| e.mask);
+        let known = enums::state_mask::KNOWN_BITS;
         if b & !known == 0 {
             Ok(StateMask(b))
         } else {
