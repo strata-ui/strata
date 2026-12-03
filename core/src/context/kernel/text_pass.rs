@@ -1,6 +1,8 @@
 //! Text in the kernel (spec 12): resolves the text properties of a node into a
 //! [`text::Style`] and serves the layout and scene stages.
 
+use std::borrow::Cow;
+
 use super::Kernel;
 use crate::nodes::Slot;
 use crate::parser::formats::{Cursor, string_list};
@@ -8,6 +10,12 @@ use crate::schema::enums::{font_style, layout_direction, text_wrap, unit};
 use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, prop};
 use crate::style::{Resolved, Value};
 use crate::text::{GlyphRun, Metrics, Style};
+
+/// Largest `line_height` in px; larger values are clamped (rule N6).
+const MAX_LINE_HEIGHT: f32 = 1.0e5;
+
+/// Largest `letter_spacing` in px, either way.
+const MAX_LETTER_SPACING: f32 = 1.0e4;
 
 /// Generic family names of spec 12.1; everything else is quoted as a family name.
 const GENERIC: [&str; 5] = ["system-ui", "sans-serif", "serif", "monospace", "emoji"];
@@ -18,6 +26,9 @@ fn css_families<'a>(names: impl Iterator<Item = &'a str>) -> String {
     for name in names {
         if !out.is_empty() {
             out.push_str(", ");
+        }
+        if name.is_empty() {
+            continue;
         }
         if GENERIC.contains(&name) {
             out.push_str(name);
@@ -43,10 +54,11 @@ fn finite_or(v: f32, fallback: f32) -> f32 {
 }
 
 impl Kernel {
-    fn data(&self, slot: Slot, id: u16) -> Option<Vec<u8>> {
+    /// The bytes of a data or string property, borrowed from the store.
+    fn data(&self, slot: Slot, id: u16) -> Option<&[u8]> {
         match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
-            Some(Resolved::Set(Value::Data(d))) => Some(d.to_vec()),
-            Some(Resolved::Default(DefaultValue::Text(t))) => Some(t.as_bytes().to_vec()),
+            Some(Resolved::Set(Value::Data(d))) => Some(d),
+            Some(Resolved::Default(DefaultValue::Text(t))) => Some(t.as_bytes()),
             _ => None,
         }
     }
@@ -55,11 +67,11 @@ impl Kernel {
     pub(super) fn text_style(&self, slot: Slot) -> Style {
         let families = match self.data(slot, prop::FONT_FAMILY) {
             Some(bytes) => {
-                let mut cursor = Cursor::new(&bytes);
+                let mut cursor = Cursor::new(bytes);
                 match string_list(&mut cursor) {
                     Ok(names) => css_families(names.into_iter()),
                     // the schema default is plain text, not a StringList
-                    Err(_) => css_families(std::str::from_utf8(&bytes).ok().into_iter()),
+                    Err(_) => css_families(std::str::from_utf8(bytes).ok().into_iter()),
                 }
             }
             None => css_families(std::iter::empty()),
@@ -72,7 +84,8 @@ impl Kernel {
             unit::PERCENT => Some(f32::from_bits(line_height[0]) / 100.0 * size),
             _ => None,
         }
-        .filter(|v| v.is_finite() && *v >= 0.0);
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.min(MAX_LINE_HEIGHT));
         let color = self.words(slot, prop::COLOR).map(|w| {
             let v = f32::from_bits(w);
             if v.is_finite() {
@@ -88,7 +101,8 @@ impl Kernel {
                 .clamp(1.0, 1000.0),
             italic: self.words(slot, prop::FONT_STYLE)[0] != font_style::NORMAL,
             line_height,
-            letter_spacing: finite_or(f32_of(self.words(slot, prop::LETTER_SPACING)), 0.0),
+            letter_spacing: finite_or(f32_of(self.words(slot, prop::LETTER_SPACING)), 0.0)
+                .clamp(-MAX_LETTER_SPACING, MAX_LETTER_SPACING),
             color,
             align: self.words(slot, prop::TEXT_ALIGN)[0],
             wrap: self.words(slot, prop::TEXT_WRAP)[0] != text_wrap::NOWRAP,
@@ -96,13 +110,15 @@ impl Kernel {
         }
     }
 
-    /// The plain text of a `text` node; `rich_text` comes later (spec 12.4).
-    pub(super) fn text_of(&self, slot: Slot) -> Option<String> {
+    /// The plain text of a `text` node, borrowed; `rich_text` comes later (spec 12.4).
+    pub(super) fn text_of(&self, slot: Slot) -> Option<Cow<'_, str>> {
         if self.nodes.node_type(slot) != Some(NodeType::Text) {
             return None;
         }
-        let bytes = self.data(slot, prop::TEXT).unwrap_or_default();
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        // SET_DATA checked the UTF-8; the lossy view never copies valid text
+        Some(String::from_utf8_lossy(
+            self.data(slot, prop::TEXT).unwrap_or_default(),
+        ))
     }
 
     /// Content size of a text node for layout (spec 11.3).
@@ -133,7 +149,8 @@ impl Kernel {
     pub(super) fn measure_query(&self, node: u32, content: &str, width: f32) -> Option<Metrics> {
         let slot = self.nodes.slot(NodeId(node))?;
         let style = self.text_style(slot);
-        let width = (width.is_finite() && width >= 0.0).then_some(width);
+        // a negative width is no room at all; infinity is no limit
+        let width = width.is_finite().then_some(width.max(0.0));
         let engine = self.text.get()?;
         let m = engine.borrow_mut().measure_free(content, &style, width);
         Some(m)

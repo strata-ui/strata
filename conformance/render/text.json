@@ -1,5 +1,6 @@
 {
   "id": "render/text",
+  "note": "Pixel 6,18 lies in the left stem of H: padding 4 + left side bearing 97/1000 * 20 = 5.94 px, the stem is about 1.8 px wide, the baseline is at 21.38 px.",
   "spec": "12-text.md#121-fonts",
   "batches": [
     {
@@ -25,6 +26,7 @@
     "pixels": [
       [0, 0, [255, 255, 255, 255]],
       [2, 16, [255, 255, 255, 255]],
+      [6, 18, [0, 0, 153, 255]],
       [63, 31, [255, 255, 255, 255]]
     ]
   }

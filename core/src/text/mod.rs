@@ -21,6 +21,11 @@ static EMERGENCY_FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf"
 /// Family name of the emergency font, appended to every family list.
 const EMERGENCY_FAMILY: &str = "Noto Sans";
 
+/// Slack added to a width before lines are broken. The width a node is drawn at is computed
+/// again from its box and can lie a rounding error below the width it was measured at; the
+/// last word must not wrap because of that.
+const BREAK_SLACK: f32 = 1.0e-3;
+
 /// Longest text a node shapes (rule N6: bounded work); longer text is cut at a character
 /// boundary.
 const MAX_TEXT: usize = 1 << 20;
@@ -82,6 +87,10 @@ pub struct GlyphRun {
     pub font: Font,
     /// Size in px.
     pub size: f32,
+    /// Synthetic italic: skew angle in degrees, when the family has no italic face.
+    pub skew: Option<f32>,
+    /// Synthetic bold, when the family has no face that heavy.
+    pub embolden: bool,
     /// Fill color.
     pub color: Color,
     /// The glyphs.
@@ -189,7 +198,6 @@ impl TextEngine {
             FontStyle::Normal
         }));
         builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
-        builder.push_default(StyleProperty::Brush(style.color));
         builder.push_default(StyleProperty::LineHeight(match style.line_height {
             Some(px) => LineHeight::Absolute(px),
             // spec 12.3: auto uses ascent, descent and line gap of the font
@@ -215,7 +223,7 @@ impl TextEngine {
         let fresh = self
             .shaped
             .get(&node)
-            .is_none_or(|s| s.text != text || s.style != *style);
+            .is_none_or(|s| s.text != text || !same_shape(&s.style, style));
         if fresh {
             let layout = self.shape(text, style);
             self.shaped.insert(
@@ -228,7 +236,9 @@ impl TextEngine {
                 },
             );
         }
-        let width = width.filter(|w| w.is_finite()).map(|w| w.max(0.0));
+        let width = width
+            .filter(|w| w.is_finite())
+            .map(|w| w.max(0.0) + BREAK_SLACK);
         let key = width.map_or(u32::MAX, f32::to_bits);
         let shaped = self.shaped.entry(node).or_insert_with(|| Shaped {
             text: String::new(),
@@ -251,13 +261,6 @@ impl TextEngine {
     pub fn measure(&mut self, node: u32, text: &str, style: &Style, width: Option<f32>) -> Metrics {
         let layout = self.layout(node, text, style, width);
         metrics(layout)
-    }
-
-    /// Minimum and maximum content width (spec 11.3: longest unbreakable piece, unwrapped).
-    pub fn content_widths(&mut self, node: u32, text: &str, style: &Style) -> [f32; 2] {
-        let layout = self.layout(node, text, style, None);
-        let widths = layout.calculate_content_widths();
-        [widths.min, widths.max]
     }
 
     /// The glyph runs of `node` laid out at `width`, relative to its content box.
@@ -283,10 +286,14 @@ impl TextEngine {
                         y: g.y,
                     })
                     .collect();
+                let synthesis = run.run().synthesis();
                 runs.push(GlyphRun {
                     font: Font(run.run().font().clone()),
                     size: run.run().font_size(),
-                    color: run.style().brush,
+                    skew: synthesis.skew(),
+                    embolden: synthesis.embolden(),
+                    // the color is not part of the shaped text, so changing it reshapes nothing
+                    color: style.color,
                     glyphs,
                 });
             }
@@ -297,9 +304,21 @@ impl TextEngine {
     /// Measures a text that belongs to no node (query `text_measure`, spec 09.3).
     pub fn measure_free(&mut self, text: &str, style: &Style, width: Option<f32>) -> Metrics {
         let mut layout = self.shape(text, style);
-        layout.break_all_lines(width.filter(|w| w.is_finite()));
+        layout.break_all_lines(
+            width
+                .filter(|w| w.is_finite())
+                .map(|w| w.max(0.0) + BREAK_SLACK),
+        );
         metrics(&layout)
     }
+}
+
+/// Whether two styles shape the same: everything but the color counts.
+fn same_shape(a: &Style, b: &Style) -> bool {
+    Style {
+        color: b.color,
+        ..a.clone()
+    } == *b
 }
 
 fn metrics(layout: &Layout<Color>) -> Metrics {
