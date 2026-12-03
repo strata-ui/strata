@@ -1,0 +1,64 @@
+{
+  "id": "render/image-fit",
+  "spec": "14-rendering.md#144-images",
+  "note": "A 2 x 2 image (red, green / blue, white) in 20 x 10 boxes: cover crops to the middle rows, none shows it at 2 x 2 in the middle, scale_down keeps 2 x 2, object_position 0 0 moves contain to the left.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "RESOURCE_CREATE", "node": 10, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000124944415478da63f8cfc0f01f0c813418000049c809f703d964f10000000049454e44ae426082" },
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [80, 10] },
+        { "op": "SET", "node": 1, "prop": "background_color", "value": [0, 0, 0, 1] },
+        { "op": "CREATE", "node": 2, "type": "image" },
+        { "op": "CREATE", "node": 3, "type": "image" },
+        { "op": "CREATE", "node": 4, "type": "image" },
+        { "op": "CREATE", "node": 5, "type": "image" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "APPEND", "node": 1, "child": 4 },
+        { "op": "APPEND", "node": 1, "child": 5 },
+        { "op": "SET", "node": 2, "prop": "image", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "object_fit", "value": "cover" },
+        { "op": "SET", "node": 3, "prop": "image", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "object_fit", "value": "none" },
+        { "op": "SET", "node": 4, "prop": "image", "value": 10 },
+        { "op": "SET", "node": 4, "prop": "object_fit", "value": "scale_down" },
+        { "op": "SET", "node": 5, "prop": "image", "value": 10 },
+        { "op": "SET", "node": 5, "prop": "object_position", "value": [0, 0] },
+        { "op": "SET", "node": 2, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 5, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 4, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 5, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "image_rendering", "value": "pixelated" },
+        { "op": "SET", "node": 3, "prop": "image_rendering", "value": "pixelated" },
+        { "op": "SET", "node": 4, "prop": "image_rendering", "value": "pixelated" },
+        { "op": "SET", "node": 5, "prop": "image_rendering", "value": "pixelated" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "image-fit.png",
+    "pixels": [
+      [2, 2, [255, 0, 0, 255]],
+      [17, 2, [0, 255, 0, 255]],
+      [2, 7, [0, 0, 255, 255]],
+      [17, 7, [255, 255, 255, 255]],
+      [29, 4, [255, 0, 0, 255]],
+      [30, 5, [255, 255, 255, 255]],
+      [27, 4, [0, 0, 0, 255]],
+      [49, 4, [255, 0, 0, 255]],
+      [47, 4, [0, 0, 0, 255]],
+      [62, 2, [255, 0, 0, 255]],
+      [67, 7, [255, 255, 255, 255]],
+      [72, 5, [0, 0, 0, 255]]
+    ]
+  }
+}

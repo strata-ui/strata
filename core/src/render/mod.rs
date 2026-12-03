@@ -4,7 +4,7 @@
 //! The headless renderer is bit-exact (spec 14.8, 27.1): it uses the scalar code path of
 //! `vello_cpu` on one thread, so the result does not depend on the CPU's SIMD features.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{self, Affine};
@@ -64,20 +64,28 @@ fn path(shape: Shape) -> kurbo::BezPath {
 /// Images converted for the renderer, kept between frames while they are drawn.
 #[derive(Debug, Default)]
 pub struct ImageCache {
-    pixmaps: HashMap<u64, Arc<Pixmap>>,
-    used: HashSet<u64>,
+    /// Pixmap and the sweep it was last used in.
+    pixmaps: HashMap<u64, (Arc<Pixmap>, u64)>,
+    sweeps: u64,
 }
 
+/// Sweeps an image may go unused before it leaves the cache: windows that did not change are
+/// not drawn, but their images are likely needed again.
+const KEEP_SWEEPS: u64 = 120;
+
 impl ImageCache {
-    /// Drops the images no frame used since the last sweep.
+    /// Ends a frame: images unused for a while leave the cache.
     pub fn sweep(&mut self) {
-        let used = std::mem::take(&mut self.used);
-        self.pixmaps.retain(|id, _| used.contains(id));
+        self.sweeps += 1;
+        let now = self.sweeps;
+        self.pixmaps
+            .retain(|_, (_, last)| now.saturating_sub(*last) <= KEEP_SWEEPS);
     }
 
     fn pixmap(&mut self, image: &Image) -> Option<Arc<Pixmap>> {
-        self.used.insert(image.id);
-        if let Some(p) = self.pixmaps.get(&image.id) {
+        let now = self.sweeps;
+        if let Some((p, last)) = self.pixmaps.get_mut(&image.id) {
+            *last = now;
             return Some(Arc::clone(p));
         }
         let (w, h) = (
@@ -93,7 +101,7 @@ impl ImageCache {
                 alpha_type: ImageAlphaType::AlphaPremultiplied,
             },
         ));
-        self.pixmaps.insert(image.id, Arc::clone(&pixmap));
+        self.pixmaps.insert(image.id, (Arc::clone(&pixmap), now));
         Some(pixmap)
     }
 }

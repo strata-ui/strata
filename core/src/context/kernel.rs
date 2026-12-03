@@ -482,6 +482,7 @@ impl Kernel {
             self.forget_window(d);
             self.layout_removed(d.slot, d.id.0);
             self.text_removed(d.id.0);
+            self.resource_unused(d.id.0);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;

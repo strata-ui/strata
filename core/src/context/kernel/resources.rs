@@ -2,7 +2,7 @@
 //! `RESOURCE_WRITE`, load jobs for the context and their results as `RESOURCE_READY` or
 //! `RESOURCE_FAILED`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{D, Diagnostic, Kernel, diag};
@@ -75,8 +75,9 @@ pub(super) struct Resources {
     entries: HashMap<u32, Entry>,
     next_generation: u64,
     jobs: Vec<LoadJob>,
-    /// Nodes that set the resource in `image`; stale entries are skipped when used.
-    users: HashMap<u32, Vec<u32>>,
+    /// Nodes that show a resource in `image`, and the resource each node shows.
+    users: HashMap<u32, HashSet<u32>>,
+    user_of: HashMap<u32, u32>,
 }
 
 impl Kernel {
@@ -163,12 +164,16 @@ impl Kernel {
 
     /// `RESOURCE_DESTROY` (spec 05.6 step 5).
     pub(super) fn resource_destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
-        if self.resources.entries.remove(&r.node).is_none() {
+        let Some(entry) = self.resources.entries.remove(&r.node) else {
             return Err(diag(
                 D::UnknownResource,
                 r.node,
                 format!("resource {}: unknown resource", r.node),
             ));
+        };
+        // spec 05.6 step 5: a destroyed font is no longer found
+        if matches!(entry.state, State::Ready(Loaded::Font(_))) {
+            self.text_font_removed(r.node);
         }
         // nodes that still use it behave as with resource 0
         self.resource_changed(r.node);
@@ -211,11 +216,21 @@ impl Kernel {
                 format!("resource {}: PixelWrite reaches past the data area", r.node),
             )
         })?;
-        let current = match &entry.state {
+        // the image moves out of the table, so that the write changes it in place
+        let previous = std::mem::replace(&mut entry.state, State::Loading);
+        let mut image = match previous {
             State::Ready(Loaded::Image(img, _)) => Some(img),
-            _ => None,
+            other => {
+                entry.state = other;
+                None
+            }
         };
-        let image = resource::write(current, r.a, data).map_err(|e| match e {
+        let first = entry.write_format.is_none();
+        let result = resource::write(&mut image, r.a, data);
+        if let Some(img) = image.clone() {
+            entry.state = State::Ready(Loaded::Image(img, false));
+        }
+        result.map_err(|e| match e {
             LoadError::Limit => diag(
                 D::LimitExceeded,
                 r.node,
@@ -228,35 +243,47 @@ impl Kernel {
             ),
         })?;
         entry.write_format = Some(r.a);
-        entry.state = State::Ready(Loaded::Image(image, false));
+        // an image without data is ready with its first write
+        if first && let Some(img) = image {
+            self.events.push(ready_event(r.node, &img));
+        }
         self.resource_changed(r.node);
         Ok(())
     }
 
-    /// Records that `node` shows resource `id` in `image`.
+    /// Records that `node` shows resource `id` in `image` (0 = none).
     pub(super) fn resource_used(&mut self, node: u32, id: u32) {
+        self.resource_unused(node);
         if id != 0 {
-            let users = self.resources.users.entry(id).or_default();
-            if !users.contains(&node) {
-                users.push(node);
+            self.resources.users.entry(id).or_default().insert(node);
+            self.resources.user_of.insert(node, id);
+        }
+    }
+
+    /// A node no longer shows a resource (another one, or it was destroyed).
+    pub(super) fn resource_unused(&mut self, node: u32) {
+        if let Some(old) = self.resources.user_of.remove(&node)
+            && let Some(users) = self.resources.users.get_mut(&old)
+        {
+            users.remove(&node);
+            if users.is_empty() {
+                self.resources.users.remove(&old);
             }
         }
     }
 
     /// The nodes showing resource `id` are laid out and drawn again.
     fn resource_changed(&mut self, id: u32) {
-        let users = self.resources.users.remove(&id).unwrap_or_default();
-        let mut still = Vec::new();
+        let users: Vec<u32> = self
+            .resources
+            .users
+            .get(&id)
+            .map(|u| u.iter().copied().collect())
+            .unwrap_or_default();
         for node in users {
-            if let Some(slot) = self.nodes.slot(NodeId(node))
-                && self.words(slot, prop::IMAGE)[0] == id
-            {
+            if let Some(slot) = self.nodes.slot(NodeId(node)) {
                 self.layout_touch(slot, Some(prop::IMAGE));
-                still.push(node);
             }
-        }
-        if !still.is_empty() {
-            self.resources.users.insert(id, still);
         }
     }
 
@@ -279,10 +306,7 @@ impl Kernel {
                 let mut e = Event::new(event_type::RESOURCE_READY);
                 e.node = done.id;
                 if let Loaded::Image(img, scaled) = &loaded {
-                    // natural size, 1 image pixel = 1 logical px (spec 11.3)
-                    #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
-                    let size = [img.width as f32, img.height as f32];
-                    e.v = [size[0].to_bits(), size[1].to_bits(), 0, 0];
+                    e = ready_event(done.id, img);
                     if *scaled {
                         let d = diag(
                             D::UnsupportedOnPlatform,
@@ -296,8 +320,15 @@ impl Kernel {
                         self.push_load_diag(&d);
                     }
                 }
-                if let Loaded::Font(data) = &loaded {
-                    self.text_font(data);
+                if let Loaded::Font(data) = &loaded
+                    && !self.text_font(done.id, data)
+                {
+                    // the signature looked right, but no face could be read
+                    self.load_failed(
+                        done.id,
+                        LoadError::Decode("no font face could be read".into()),
+                    );
+                    return;
                 }
                 if let Some(entry) = self.resources.entries.get_mut(&done.id) {
                     entry.state = State::Ready(loaded);
@@ -305,8 +336,17 @@ impl Kernel {
                 self.events.push(e);
                 self.resource_changed(done.id);
             }
-            Err(err) => {
-                entry.state = State::Failed;
+            Err(err) => self.load_failed(done.id, err),
+        }
+    }
+
+    /// `RESOURCE_FAILED` (spec 05.6 step 4).
+    fn load_failed(&mut self, id: u32, err: LoadError) {
+        if let Some(entry) = self.resources.entries.get_mut(&id) {
+            entry.state = State::Failed;
+        }
+        {
+            {
                 let (code, message) = match err {
                     LoadError::Decode(m) => (D::ResourceDecodeFailed, m),
                     LoadError::Unsupported(m) => (D::UnsupportedOnPlatform, m),
@@ -317,7 +357,7 @@ impl Kernel {
                 };
                 // spec 08: b diagnostic code, v.u32[2..3] DataRef to the message
                 let mut e = Event::new(event_type::RESOURCE_FAILED);
-                e.node = done.id;
+                e.node = id;
                 e.b = code as u32;
                 e.data = Some(Payload::plain(message.as_bytes()));
                 self.events.push(e);
@@ -342,4 +382,15 @@ impl Kernel {
             _ => None,
         }
     }
+}
+
+/// `RESOURCE_READY` for an image: `v` is the natural size, 1 image pixel = 1 logical px
+/// (spec 11.3).
+fn ready_event(id: u32, img: &Image) -> Event {
+    let mut e = Event::new(event_type::RESOURCE_READY);
+    e.node = id;
+    #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
+    let size = [img.width as f32, img.height as f32];
+    e.v = [size[0].to_bits(), size[1].to_bits(), 0, 0];
+    e
 }
