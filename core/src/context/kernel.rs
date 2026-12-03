@@ -270,6 +270,7 @@ impl Kernel {
                     self.layout_queries.clone(),
                     self.window_metrics.clone(),
                     self.resources.clone(),
+                    self.pointers.clone(),
                 ),
             )
         });
@@ -297,6 +298,8 @@ impl Kernel {
             self.ops.truncate(ops);
             self.layout_reset(queries.0, queries.1);
             self.resources = queries.2;
+            // input state belongs to the node states restored above
+            self.pointers = queries.3;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(

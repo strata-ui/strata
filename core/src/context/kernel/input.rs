@@ -7,9 +7,10 @@ use std::collections::HashMap;
 
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
-use crate::layout::{Layout, Rect};
+use crate::layout::Layout;
 use crate::nodes::Slot;
 use crate::parser::Record;
+use crate::scene::{Shape, fit_radii, inner};
 use crate::schema::enums::{
     activate_source, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
     pointer_type, state_mask,
@@ -40,6 +41,8 @@ pub struct PointerInput {
 struct Down {
     button: u32,
     position: [f32; 2],
+    /// Largest distance from `position` while pressed (spec 13.2: movement in between).
+    moved: f32,
     /// Path from the hit node to the root at the press.
     path: Vec<u32>,
 }
@@ -76,6 +79,9 @@ impl PointerState {
         if self.capture == Some(node) {
             self.capture = None;
         }
+        if self.last_click.is_some_and(|c| c.node == node) {
+            self.last_click = None;
+        }
     }
 }
 
@@ -93,9 +99,10 @@ fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// Whether `p` lies in a rectangle grown by `slop` (top, right, bottom, left) with elliptical
-/// corners `radii` (spec 13.1).
-fn inside(p: [f32; 2], r: Rect, slop: [f32; 4], radii: [f32; 4]) -> bool {
+/// Whether `p` lies in `shape` grown by `slop` (top, right, bottom, left), respecting its
+/// elliptical corners (spec 13.1).
+fn inside(p: [f32; 2], shape: Shape, slop: [f32; 4]) -> bool {
+    let r = shape.rect;
     let x0 = r.x - slop[3];
     let y0 = r.y - slop[0];
     let x1 = r.x + r.width + slop[1];
@@ -103,35 +110,36 @@ fn inside(p: [f32; 2], r: Rect, slop: [f32; 4], radii: [f32; 4]) -> bool {
     if p[0] < x0 || p[0] >= x1 || p[1] < y0 || p[1] >= y1 {
         return false;
     }
-    // corner centers: top-left, top-right, bottom-right, bottom-left
+    let [tl, tr, br, bl] = shape.radii;
+    // corner: radii, center, and whether p lies in the corner's square
     let corners = [
         (
-            radii[0],
-            x0 + radii[0],
-            y0 + radii[0],
-            p[0] < x0 + radii[0] && p[1] < y0 + radii[0],
+            tl,
+            [x0 + tl[0], y0 + tl[1]],
+            p[0] < x0 + tl[0] && p[1] < y0 + tl[1],
         ),
         (
-            radii[1],
-            x1 - radii[1],
-            y0 + radii[1],
-            p[0] > x1 - radii[1] && p[1] < y0 + radii[1],
+            tr,
+            [x1 - tr[0], y0 + tr[1]],
+            p[0] > x1 - tr[0] && p[1] < y0 + tr[1],
         ),
         (
-            radii[2],
-            x1 - radii[2],
-            y1 - radii[2],
-            p[0] > x1 - radii[2] && p[1] > y1 - radii[2],
+            br,
+            [x1 - br[0], y1 - br[1]],
+            p[0] > x1 - br[0] && p[1] > y1 - br[1],
         ),
         (
-            radii[3],
-            x0 + radii[3],
-            y1 - radii[3],
-            p[0] < x0 + radii[3] && p[1] > y1 - radii[3],
+            bl,
+            [x0 + bl[0], y1 - bl[1]],
+            p[0] < x0 + bl[0] && p[1] > y1 - bl[1],
         ),
     ];
-    corners.iter().all(|&(radius, cx, cy, in_corner)| {
-        !in_corner || radius <= 0.0 || distance(p, [cx, cy]) <= radius
+    corners.iter().all(|&([rx, ry], c, in_corner)| {
+        if !in_corner || rx <= 0.0 || ry <= 0.0 {
+            return true;
+        }
+        let (dx, dy) = ((p[0] - c[0]) / rx, (p[1] - c[1]) / ry);
+        dx * dx + dy * dy <= 1.0
     })
 }
 
@@ -147,10 +155,19 @@ impl Kernel {
     /// not clipped away, `pointer_events` not `none` or `children_only`.
     pub(super) fn hit_test(&self, window: u32, p: [f32; 2]) -> Option<u32> {
         let layout = self.layout.get()?.as_ref()?;
+        if self
+            .nodes
+            .slot(NodeId(window))
+            .and_then(|s| self.nodes.node_type(s))
+            != Some(crate::schema::NodeType::Window)
+        {
+            return None;
+        }
         let mut hit = None;
-        // (node, clip rect of the ancestors); walked in paint order, the last hit is topmost
-        let mut stack = vec![(window, None::<Rect>)];
-        while let Some((id, clip)) = stack.pop() {
+        let mut kids: Vec<(i32, u32)> = Vec::new();
+        // walked in paint order, the last hit is topmost
+        let mut stack = vec![window];
+        while let Some(id) = stack.pop() {
             let Some(slot) = self.nodes.slot(NodeId(id)) else {
                 continue;
             };
@@ -164,34 +181,33 @@ impl Kernel {
             if mode == pointer_events::NONE {
                 continue;
             }
-            let clipped_out = clip.is_some_and(|c| !inside(p, c, [0.0; 4], [0.0; 4]));
+            // the same shape the renderer draws: radii limited by the CSS overlap rule
+            let shape = Shape {
+                rect,
+                radii: fit_radii(rect, non_negative(self.words(slot, prop::CORNER_RADIUS)))
+                    .map(|r| [r, r]),
+            };
             if mode != pointer_events::CHILDREN_ONLY
-                && !clipped_out
-                && inside(
-                    p,
-                    rect,
-                    non_negative(self.words(slot, prop::HIT_SLOP)),
-                    non_negative(self.words(slot, prop::CORNER_RADIUS)),
-                )
+                && inside(p, shape, non_negative(self.words(slot, prop::HIT_SLOP)))
             {
                 hit = Some(id);
             }
-            let child_clip = if self.words(slot, prop::OVERFLOW)[0] == overflow::CLIP {
-                Some(layout.content(id).unwrap_or(rect))
-            } else {
-                clip
-            };
+            // spec 14.1 step 9: `overflow clip` cuts children at the inner border edge, with
+            // radii; a point outside it cannot hit any descendant
+            if self.words(slot, prop::OVERFLOW)[0] == overflow::CLIP {
+                let widths = non_negative(self.words(slot, prop::BORDER_WIDTH));
+                if !inside(p, inner(shape, widths), [0.0; 4]) {
+                    continue;
+                }
+            }
             // spec 11.8: paint order is tree order, stably reordered by z_index
-            let mut kids: Vec<(i32, u32)> = self
-                .nodes
-                .children(slot)
-                .map(|c| {
-                    let z = self.words(c, prop::Z_INDEX)[0];
-                    (i32::from_ne_bytes(z.to_ne_bytes()), self.nodes.id(c).0)
-                })
-                .collect();
+            kids.clear();
+            kids.extend(self.nodes.children(slot).map(|c| {
+                let z = self.words(c, prop::Z_INDEX)[0];
+                (i32::from_ne_bytes(z.to_ne_bytes()), self.nodes.id(c).0)
+            }));
             kids.sort_by_key(|(z, _)| *z);
-            stack.extend(kids.into_iter().rev().map(|(_, c)| (c, child_clip)));
+            stack.extend(kids.iter().rev().map(|(_, c)| *c));
         }
         hit
     }
@@ -225,6 +241,17 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return;
         };
+        // several pointers can hover or press one node; the bit goes with the last of them
+        let held = |p: &PointerState| {
+            if bit == state_mask::HOVER {
+                p.hovered.contains(&id)
+            } else {
+                p.pressed.contains(&id)
+            }
+        };
+        if !on && self.pointers.values().any(held) {
+            return;
+        }
         let index = slot.index();
         if self.states.len() <= index {
             self.states.resize(index + 1, StateMask::BASE);
@@ -326,7 +353,13 @@ impl Kernel {
     }
 
     /// Handles one pointer event (spec 13.2).
-    pub fn pointer(&mut self, input: PointerInput) {
+    pub fn pointer(&mut self, mut input: PointerInput) {
+        if input.pointer_type != pointer_type::MOUSE
+            && input.button == mouse_button::NONE
+            && matches!(input.kind, host_pointer_kind::DOWN | host_pointer_kind::UP)
+        {
+            input.button = mouse_button::PRIMARY;
+        }
         // one pointer per type: the mouse is 1 (spec 13.2)
         let id = input.pointer_type + 1;
         let hit = if input.kind == host_pointer_kind::LEAVE {
@@ -350,15 +383,22 @@ impl Kernel {
         };
         match input.kind {
             host_pointer_kind::MOVE => {
+                if let Some(down) = self.pointers.get_mut(&id).and_then(|s| s.down.as_mut()) {
+                    down.moved = down.moved.max(distance(down.position, input.position));
+                }
                 self.update_pressed(id, &path);
                 if let Some(t) = target(self, event_mask::POINTER_MOVE) {
-                    self.pointer_event(event_type::POINTER_MOVE, t, &input, id);
+                    // spec 08: POINTER_MOVE sub is (PointerType << 8) only
+                    let mut moving = input;
+                    moving.button = mouse_button::NONE;
+                    self.pointer_event(event_type::POINTER_MOVE, t, &moving, id);
                 }
             }
             host_pointer_kind::DOWN => {
                 self.pointers.entry(id).or_default().down = Some(Down {
                     button: input.button,
                     position: input.position,
+                    moved: 0.0,
                     path: path.clone(),
                 });
                 self.update_pressed(id, &path);
@@ -401,9 +441,13 @@ impl Kernel {
             }
             host_pointer_kind::CANCEL => {
                 let down = self.pointers.get_mut(&id).and_then(|s| s.down.take());
-                if let Some(down) = down
-                    && let Some(t) = self.target(&down.path, event_mask::POINTER_BUTTONS)
-                {
+                let to = match capture {
+                    Some(c) => self.nodes.slot(NodeId(c)).map(|s| (c, s)),
+                    None => down
+                        .as_ref()
+                        .and_then(|d| self.target(&d.path, event_mask::POINTER_BUTTONS)),
+                };
+                if let Some(t) = to {
                     let mut e = Event::new(event_type::POINTER_CANCEL);
                     e.node = t.0;
                     e.node_bound = true;
@@ -427,7 +471,8 @@ impl Kernel {
         } else {
             CLICK_SLOP_MOUSE
         };
-        if distance(down.position, input.position) > slop || down.button != input.button {
+        let moved = down.moved.max(distance(down.position, input.position));
+        if moved > slop || down.button != input.button {
             return;
         }
         let same = |k: &Self, bit: u32| {
@@ -495,10 +540,21 @@ impl Kernel {
             ));
         }
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let pointer_type = (r.b >> 8) & 0xFF;
+        if r.a > host_pointer_kind::CANCEL || pointer_type > pointer_type::PEN {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!(
+                    "node {}: unknown pointer kind {} or type {pointer_type}",
+                    r.node, r.a
+                ),
+            ));
+        }
         self.pointer(PointerInput {
             window: r.node,
             kind: r.a,
-            pointer_type: (r.b >> 8) & 0xFF,
+            pointer_type,
             button: r.b & 0xFF,
             modifiers: r.b >> 16,
             position: [finite(r.v_f32(0)), finite(r.v_f32(1))],
@@ -510,20 +566,22 @@ impl Kernel {
     /// `POINTER_CAPTURE` and `POINTER_RELEASE` (spec 06.7).
     pub(super) fn pointer_capture(&mut self, r: Record, capture: bool) -> Result<(), Diagnostic> {
         self.slot(r.node)?;
-        let state = self.pointers.entry(r.a).or_default();
+        let state = self.pointers.get_mut(&r.a);
         if !capture {
-            if state.capture == Some(r.node) {
+            if let Some(state) = state
+                && state.capture == Some(r.node)
+            {
                 state.capture = None;
             }
             return Ok(());
         }
-        if state.down.is_none() {
+        let Some(state) = state.filter(|s| s.down.is_some()) else {
             return Err(diag(
                 D::InvalidValue,
                 r.node,
                 format!("pointer {}: POINTER_CAPTURE needs a pressed pointer", r.a),
             ));
-        }
+        };
         state.capture = Some(r.node);
         Ok(())
     }
@@ -533,6 +591,7 @@ impl Kernel {
 mod tests {
     use super::inside;
     use crate::layout::Rect;
+    use crate::scene::Shape;
 
     #[test]
     fn rounded_corners_and_slop() {
@@ -542,20 +601,31 @@ mod tests {
             width: 20.0,
             height: 20.0,
         };
-        assert!(inside([10.0, 10.0], r, [0.0; 4], [10.0; 4]));
+        let round = Shape {
+            rect: r,
+            radii: [[10.0; 2]; 4],
+        };
+        let square = Shape {
+            rect: r,
+            radii: [[0.0; 2]; 4],
+        };
+        assert!(inside([10.0, 10.0], round, [0.0; 4]));
+        assert!(!inside([1.0, 1.0], round, [0.0; 4]), "outside the arc");
+        assert!(inside([1.0, 1.0], square, [0.0; 4]));
+        assert!(!inside([-3.0, 5.0], square, [0.0; 4]));
         assert!(
-            !inside([1.0, 1.0], r, [0.0; 4], [10.0; 4]),
-            "outside the arc"
-        );
-        assert!(inside([1.0, 1.0], r, [0.0; 4], [0.0; 4]));
-        assert!(!inside([-3.0, 5.0], r, [0.0; 4], [0.0; 4]));
-        assert!(
-            inside([-3.0, 5.0], r, [0.0, 0.0, 0.0, 4.0], [0.0; 4]),
+            inside([-3.0, 5.0], square, [0.0, 0.0, 0.0, 4.0]),
             "hit_slop left"
         );
         assert!(
-            !inside([20.0, 5.0], r, [0.0; 4], [0.0; 4]),
+            !inside([20.0, 5.0], square, [0.0; 4]),
             "right edge is outside"
         );
+        let ellipse = Shape {
+            rect: r,
+            radii: [[2.0, 8.0], [0.0; 2], [0.0; 2], [0.0; 2]],
+        };
+        assert!(!inside([0.2, 0.5], ellipse, [0.0; 4]));
+        assert!(inside([1.9, 7.9], ellipse, [0.0; 4]));
     }
 }
