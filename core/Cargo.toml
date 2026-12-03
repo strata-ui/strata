@@ -14,6 +14,9 @@ publish = false
 name = "strata"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
+[dependencies]
+taffy.workspace = true
+
 # spec 01.3: winit only in the platform module (architecture.md "OS access only in platform")
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 winit.workspace = true
