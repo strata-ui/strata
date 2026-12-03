@@ -248,7 +248,11 @@ fn embedded_never_blocks_and_opens_no_event_loop() {
     })
     .unwrap();
     let mut out = vec![0u8; MIN_EVENT_BUFFER];
-    ctx.frame(0, &mut out).unwrap();
+    let r = ctx.frame(0, &mut out).unwrap();
+    // the embedded backend names the real platform, not headless (0)
+    let events = decode(&out[..r.written]).1;
+    let caps = events[0].v[2] as usize + 32 + 32 * events.len();
+    assert_ne!(&out[caps..caps + 4], &[0, 0, 0, 0]);
     let start = Instant::now();
     assert_eq!(ctx.frame(-1, &mut out).unwrap().events, 0);
     assert!(start.elapsed() < Duration::from_secs(1));
@@ -264,7 +268,21 @@ fn shutdown_works_after_a_poisoned_lock() {
     })
     .join();
     assert!(ctx.shared.pending.is_poisoned());
+    // poison the backend lock as well: shutdown must still take the backend
+    let other = ctx.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = other.shared.backend.lock();
+        panic!("poison the backend lock");
+    })
+    .join();
     ctx.shutdown().unwrap();
+    assert!(
+        ctx.shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shut_down
+    );
     assert!(
         ctx.shared
             .backend

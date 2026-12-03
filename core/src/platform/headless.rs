@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Backend, PlatformEvent, PlatformInfo, Waker, WindowOp, WindowRequest, WindowSpec};
+use super::{
+    Backend, PlatformEvent, PlatformInfo, Waker, WindowOp, WindowRequest, WindowSpec, field,
+};
 use crate::schema::enums::{platform, window_state};
 
 #[derive(Debug, Default)]
@@ -20,6 +22,8 @@ pub(super) struct Headless {
     windows: HashMap<u32, (WindowSpec, u32)>,
     queued: Vec<WindowOp>,
     signal: Arc<Signal>,
+    /// Reports the operating system instead of `headless` (embedded mode).
+    embedded: bool,
 }
 
 impl Headless {
@@ -28,36 +32,44 @@ impl Headless {
             windows: HashMap::new(),
             queued: Vec::new(),
             signal: Arc::default(),
+            embedded: false,
+        }
+    }
+
+    pub(super) fn embedded() -> Self {
+        Self {
+            embedded: true,
+            ..Self::new()
         }
     }
 
     fn run(&mut self, op: WindowOp, out: &mut Vec<PlatformEvent>) {
         match op {
-            WindowOp::Sync(id, spec) => {
-                let size_changed = self
-                    .windows
-                    .get(&id)
-                    .is_none_or(|(old, _)| !super::same(old.size, spec.size));
-                if size_changed {
+            WindowOp::Sync(id, spec, fields) => {
+                let (fields, old_state) = match self.windows.get(&id) {
+                    Some((_, state)) => (fields, *state),
+                    None => (field::ALL, window_state::NORMAL),
+                };
+                if fields & field::SIZE != 0 {
                     // headless windows have scale 1 and exactly the requested size
                     out.push(PlatformEvent::Resized(id, spec.size, 1.0));
                 }
                 // a changed window_state property is applied like the matching action
-                let (old_state, wanted) = match self.windows.get(&id) {
-                    Some((old, s)) if old.state == spec.state => (*s, *s),
-                    Some((_, s)) => (*s, spec.state),
-                    None => (window_state::NORMAL, spec.state),
+                let state = if fields & field::STATE != 0 {
+                    spec.state
+                } else {
+                    old_state
                 };
-                if wanted != old_state {
-                    out.push(PlatformEvent::StateChanged(id, wanted));
+                if state != old_state {
+                    out.push(PlatformEvent::StateChanged(id, state));
                 }
-                self.windows.insert(id, (spec, wanted));
+                self.windows.insert(id, (spec, state));
             }
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
             }
             WindowOp::Request(id, request) => {
-                let Some((spec, state)) = self.windows.get_mut(&id) else {
+                let Some((_, state)) = self.windows.get_mut(&id) else {
                     return;
                 };
                 let new_state = match request {
@@ -75,8 +87,6 @@ impl Headless {
                 };
                 if *state != new_state {
                     *state = new_state;
-                    // like the desktop: the platform's state counts as applied
-                    spec.state = new_state;
                     out.push(PlatformEvent::StateChanged(id, new_state));
                 }
             }
@@ -87,8 +97,19 @@ impl Headless {
 impl Backend for Headless {
     fn info(&self) -> PlatformInfo {
         // feature bits 0 multiple windows, 26 full screen
+        let platform = if !self.embedded {
+            platform::HEADLESS
+        } else if cfg!(target_os = "windows") {
+            platform::WINDOWS
+        } else if cfg!(target_os = "macos") {
+            platform::MACOS
+        } else if cfg!(target_family = "wasm") {
+            platform::WEB_CANVAS
+        } else {
+            platform::LINUX_X11
+        };
         PlatformInfo {
-            platform: platform::HEADLESS,
+            platform,
             features: 1 | (1 << 26),
         }
     }

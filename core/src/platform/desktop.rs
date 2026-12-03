@@ -16,7 +16,7 @@ use winit::window::{
 
 use super::{
     Backend, PlatformEvent, PlatformInfo, PlatformUnavailable, ThreadBound, Waker, WindowOp,
-    WindowRequest, WindowSpec,
+    WindowRequest, WindowSpec, field,
 };
 use crate::schema::enums::{platform, window_kind, window_state, window_theme};
 
@@ -63,7 +63,7 @@ fn allow_any_thread(builder: &mut winit::event_loop::EventLoopBuilder<()>) {
 #[derive(Debug)]
 struct Native {
     window: Window,
-    applied: WindowSpec,
+    /// Last reported `WindowState`.
     state: u32,
 }
 
@@ -269,9 +269,9 @@ fn current_state(window: &Window) -> u32 {
 }
 
 impl State {
-    fn sync(&mut self, el: &ActiveEventLoop, id: u32, spec: WindowSpec) {
+    fn sync(&mut self, el: &ActiveEventLoop, id: u32, spec: &WindowSpec, fields: u32) {
         let Some(native) = self.windows.get_mut(&id) else {
-            let Ok(window) = el.create_window(attributes(&spec)) else {
+            let Ok(window) = el.create_window(attributes(spec)) else {
                 return;
             };
             apply_state(&window, spec.state);
@@ -283,54 +283,47 @@ impl State {
             if state != window_state::NORMAL {
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
-            self.windows.insert(
-                id,
-                Native {
-                    window,
-                    applied: spec,
-                    state,
-                },
-            );
+            self.windows.insert(id, Native { window, state });
             return;
         };
-        let (w, old) = (&native.window, &native.applied);
-        if old.title != spec.title {
+        // only what the app changed: the other fields keep what the user did to them
+        let w = &native.window;
+        let has = |bit: u32| fields & bit != 0;
+        if has(field::TITLE) {
             w.set_title(&spec.title);
         }
-        if !super::same(old.size, spec.size)
+        if has(field::SIZE)
             && let Some(s) = size(spec.size)
         {
             let _ = w.request_inner_size(s);
         }
-        if !super::same(old.min_size, spec.min_size) {
+        if has(field::MIN_SIZE) {
             w.set_min_inner_size(limit(spec.min_size, 0.0));
         }
-        if !super::same(old.max_size, spec.max_size) {
+        if has(field::MAX_SIZE) {
             w.set_max_inner_size(limit(spec.max_size, f32::INFINITY));
         }
-        if !super::same(old.position, spec.position)
+        if has(field::POSITION)
             && let Some([x, y]) = finite2(spec.position)
         {
             w.set_outer_position(LogicalPosition::new(x, y));
         }
-        if old.resizable != spec.resizable {
+        if has(field::RESIZABLE) {
             w.set_resizable(spec.resizable);
         }
-        if old.always_on_top != spec.always_on_top {
+        if has(field::ALWAYS_ON_TOP) {
             w.set_window_level(level(spec.always_on_top));
         }
-        if old.theme != spec.theme {
+        if has(field::THEME) {
             w.set_theme(theme(spec.theme));
         }
-        let state_changed = old.state != spec.state;
-        if state_changed {
+        if has(field::STATE) {
             apply_state(w, spec.state);
         }
-        if old.visible != spec.visible {
+        if has(field::VISIBLE) {
             w.set_visible(spec.visible);
         }
-        native.applied = spec;
-        if state_changed {
+        if has(field::STATE) {
             self.track_state(id);
         }
     }
@@ -373,7 +366,6 @@ impl State {
             let state = current_state(&native.window);
             if state != native.state {
                 native.state = state;
-                native.applied.state = state;
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
         }
@@ -382,7 +374,7 @@ impl State {
     fn run_queued(&mut self, el: &ActiveEventLoop) {
         for op in std::mem::take(&mut self.queued) {
             match op {
-                WindowOp::Sync(id, spec) => self.sync(el, id, spec),
+                WindowOp::Sync(id, spec, fields) => self.sync(el, id, &spec, fields),
                 WindowOp::Request(id, request) => self.request(el, id, request),
                 WindowOp::Close(id) => {
                     if let Some(native) = self.windows.remove(&id) {
@@ -409,15 +401,13 @@ impl ApplicationHandler for State {
         let Some(&id) = self.ids.get(&window_id) else {
             return;
         };
-        let Some(native) = self.windows.get_mut(&id) else {
+        let Some(native) = self.windows.get(&id) else {
             return;
         };
-        // what the user changed counts as applied, so that the app can set the old value again
         match event {
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let (size, scale) = logical_size(&native.window);
-                native.applied.size = size;
                 self.events.push(PlatformEvent::Resized(id, size, scale));
                 self.track_state(id);
             }
@@ -428,7 +418,6 @@ impl ApplicationHandler for State {
                     reason = "desktop coordinates fit f32"
                 )]
                 let pos = [l.x as f32, l.y as f32];
-                native.applied.position = pos;
                 self.events.push(PlatformEvent::Moved(id, pos));
             }
             WindowEvent::Focused(active) => {

@@ -5,7 +5,7 @@ use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
 use crate::nodes::{Destroyed, Slot};
 use crate::parser::Record;
-use crate::platform::{PlatformEvent, WindowOp, WindowRequest, WindowSpec};
+use crate::platform::{PlatformEvent, WindowOp, WindowRequest, WindowSpec, field};
 use crate::schema::enums::window_action as action;
 use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, event_type, prop};
 use crate::style::{Resolved, Value};
@@ -17,17 +17,35 @@ pub(super) struct WindowModel {
     open: bool,
     /// Shown or hidden while open.
     visible: bool,
-    /// Properties changed since the last sync.
-    dirty: bool,
+    /// [`field`] bits of the properties changed since the last sync.
+    changed: u32,
+}
+
+/// The [`field`] bit a window property feeds; `None` for properties the platform ignores.
+fn field_of(prop_id: u16) -> Option<u32> {
+    Some(match prop_id {
+        prop::TITLE => field::TITLE,
+        prop::WINDOW_SIZE => field::SIZE,
+        prop::WINDOW_MIN_SIZE => field::MIN_SIZE,
+        prop::WINDOW_MAX_SIZE => field::MAX_SIZE,
+        prop::WINDOW_POSITION => field::POSITION,
+        prop::RESIZABLE => field::RESIZABLE,
+        prop::ALWAYS_ON_TOP => field::ALWAYS_ON_TOP,
+        prop::WINDOW_KIND => field::KIND,
+        prop::WINDOW_THEME => field::THEME,
+        prop::WINDOW_STATE => field::STATE,
+        prop::TRANSPARENT => field::TRANSPARENT,
+        _ => return None,
+    })
 }
 
 impl Kernel {
-    /// Marks a window whose properties changed.
-    pub(super) fn touch(&mut self, slot: Slot) {
+    /// Records that property `prop_id` of a window changed; `None` means any property.
+    pub(super) fn touch(&mut self, slot: Slot, prop_id: Option<u16>) {
         if self.nodes.node_type(slot) == Some(NodeType::Window)
             && let Some(model) = self.windows.get_mut(&self.nodes.id(slot).0)
         {
-            model.dirty = true;
+            model.changed |= prop_id.map_or(Some(field::ALL), field_of).unwrap_or(0);
         }
     }
 
@@ -86,20 +104,20 @@ impl Kernel {
 
     /// Turns changed windows into `Sync` operations; called after every batch.
     pub(super) fn sync_windows(&mut self) {
-        let dirty: Vec<(u32, bool)> = self
+        let changed: Vec<(u32, bool, u32)> = self
             .windows
             .iter()
-            .filter(|(_, m)| m.dirty && m.open)
-            .map(|(id, m)| (*id, m.visible))
+            .filter(|(_, m)| m.changed != 0 && m.open)
+            .map(|(id, m)| (*id, m.visible, m.changed))
             .collect();
-        for (id, visible) in dirty {
+        for (id, visible, fields) in changed {
             if let Some(slot) = self.nodes.slot(NodeId(id)) {
                 let spec = self.spec(slot, visible);
-                self.ops.push(WindowOp::Sync(id, spec));
+                self.ops.push(WindowOp::Sync(id, spec, fields));
             }
         }
         for m in self.windows.values_mut() {
-            m.dirty = false;
+            m.changed = 0;
         }
     }
 
@@ -135,10 +153,15 @@ impl Kernel {
             action::SHOW | action::HIDE => {
                 // spec 16.1: the native window is created on the first show
                 let show = r.a == action::SHOW;
+                if show && !model.open {
+                    // the native window is created with every property
+                    model.changed = field::ALL;
+                } else if model.open {
+                    model.changed |= field::VISIBLE;
+                }
                 if show || model.open {
                     model.open = true;
                     model.visible = show;
-                    model.dirty = true;
                 }
                 return Ok(());
             }
@@ -173,11 +196,11 @@ impl Kernel {
         // actions on a window that is not open have nothing to act on
         if model.open {
             // earlier changes in this batch (such as the first show) must reach the platform first
-            if model.dirty {
-                model.dirty = false;
-                let visible = model.visible;
+            if model.changed != 0 {
+                let (visible, fields) = (model.visible, model.changed);
+                model.changed = 0;
                 let spec = self.spec(slot, visible);
-                self.ops.push(WindowOp::Sync(r.node, spec));
+                self.ops.push(WindowOp::Sync(r.node, spec, fields));
             }
             self.ops.push(WindowOp::Request(r.node, request));
         }

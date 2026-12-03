@@ -49,9 +49,35 @@ pub struct WindowSpec {
     pub visible: bool,
 }
 
-/// Compares positions or sizes bit for bit, so NaN (`window_position` default) equals NaN.
-fn same(a: [f32; 2], b: [f32; 2]) -> bool {
-    a.map(f32::to_bits) == b.map(f32::to_bits)
+/// Bits naming the [`WindowSpec`] fields a [`WindowOp::Sync`] changes. Only these are applied,
+/// so a sync never undoes what the user did to the other ones (resize, move, maximize).
+pub mod field {
+    /// `title`.
+    pub const TITLE: u32 = 1 << 0;
+    /// `size`.
+    pub const SIZE: u32 = 1 << 1;
+    /// `min_size`.
+    pub const MIN_SIZE: u32 = 1 << 2;
+    /// `max_size`.
+    pub const MAX_SIZE: u32 = 1 << 3;
+    /// `position`.
+    pub const POSITION: u32 = 1 << 4;
+    /// `resizable`.
+    pub const RESIZABLE: u32 = 1 << 5;
+    /// `always_on_top`.
+    pub const ALWAYS_ON_TOP: u32 = 1 << 6;
+    /// `kind`.
+    pub const KIND: u32 = 1 << 7;
+    /// `theme`.
+    pub const THEME: u32 = 1 << 8;
+    /// `state`.
+    pub const STATE: u32 = 1 << 9;
+    /// `transparent`.
+    pub const TRANSPARENT: u32 = 1 << 10;
+    /// `visible`.
+    pub const VISIBLE: u32 = 1 << 11;
+    /// Every field.
+    pub const ALL: u32 = (1 << 12) - 1;
 }
 
 /// One-shot window actions (spec 06.6); show, hide and close travel as [`WindowOp`]s.
@@ -80,8 +106,9 @@ pub enum WindowRequest {
 /// What the kernel asks the platform to do, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowOp {
-    /// Create the native window if needed and apply the spec.
-    Sync(u32, WindowSpec),
+    /// Create the native window with the whole spec if needed, otherwise apply the fields
+    /// named by the [`field`] bits.
+    Sync(u32, WindowSpec, u32),
     /// A one-shot action on an open window.
     Request(u32, WindowRequest),
     /// Destroy the native window; the node keeps existing (spec 16.1).
@@ -134,6 +161,13 @@ pub trait Backend: std::fmt::Debug {
 /// The headless backend: windows exist only as data (spec 27.1).
 pub fn headless() -> Box<dyn Backend> {
     Box::new(headless::Headless::new())
+}
+
+/// The backend for `STRATA_INIT_EMBEDDED` (spec 19.1): no event loop of its own, windows are
+/// data until host surfaces exist (spec 29, milestone 2), but `CAPABILITIES` names the real
+/// operating system.
+pub fn embedded() -> Box<dyn Backend> {
+    Box::new(headless::Headless::embedded())
 }
 
 /// The native backend of this platform.
