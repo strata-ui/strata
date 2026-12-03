@@ -4,6 +4,7 @@ node_modules/
 dist/
 coverage/
 __pycache__/
+.pytest_cache/
 .venv/
 *.profraw
 # Checkout of strata/strata used by the rule sync in satellites (docs/rules/repositories.md)
