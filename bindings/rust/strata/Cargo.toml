@@ -1,0 +1,19 @@
+[package]
+name = "strata"
+description = "Typed Rust binding of Strata, layer 1 (spec 23.6): buffer writer and event reader generated from the schema."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# the core's library is already called `strata` (spec 02.4: strata.dll); two libraries with one
+# name in a workspace overwrite each other (docs/implementation-status.md, open question)
+name = "strata_binding"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,29 @@
+{
+  "id": "reader/basic",
+  "spec": "03-buffer-format.md#34-data-area",
+  "buffer": "basic.bin",
+  "flags": 1,
+  "events": [
+    { "type": "BATCH_APPLIED", "sub": 0, "node": 0, "a": 7, "b": 0, "v": [0, 0, 0, 0], "data": null },
+    {
+      "type": "DIAGNOSTIC",
+      "sub": 2,
+      "node": 5,
+      "a": 3,
+      "b": 7,
+      "v": [7, 16, 0, 24],
+      "data": "6e6f646520353a20756e6b6e6f776e2070726f7065727479"
+    },
+    {
+      "type": "QUERY_RESULT",
+      "sub": 1,
+      "node": 2,
+      "a": 0,
+      "b": 9,
+      "v": [1065353216, 1075838976, 1106247680, 1109393408],
+      "data": null
+    },
+    { "type": "QUERY_RESULT", "sub": 13, "node": 0, "a": 0, "b": 10, "v": [0, 0, 24, 8], "data": "0001020304050607" },
+    { "type": "MARK_REACHED", "sub": 0, "node": 0, "a": 42, "b": 7, "v": [0, 0, 0, 0], "data": null }
+  ]
+}

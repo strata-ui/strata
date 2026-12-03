@@ -39,19 +39,15 @@ schema:
     - python3 tools/schema_tool.py verify
 
 generated:
-  # Generated bindings up to date (N4, spec 23.2).
-  image: rust:1-bookworm
+  # Generated bindings up to date (N4, spec 23.2): strata-gen regenerates every backend and
+  # fails on any difference.
+  image: python:3.11-bookworm # minimum for tools/strata_gen.py (tomllib)
   tags: [linux]
   rules:
     - exists:
-        - tools/strata-gen/Cargo.toml
+        - tools/strata_gen.py
   script:
-    - rustup toolchain install # the version pinned in rust-toolchain.toml
-    - cargo run --locked -p strata-gen -- --lang python --out bindings/python/strata/_generated
-    - cargo run --locked -p strata-gen -- --lang rust --out bindings/rust/strata/src/generated
-    - cargo run --locked -p strata-gen -- --lang typescript --out bindings/typescript/src/generated
-    - git add --intent-to-add --all
-    - git diff --exit-code
+    - python3 tools/strata_gen.py check
 
 # Planned: a benchmark job with the 5 % regression gate of spec 27.2, added together with the
 # first benchmark in bench/ (docs/rules/performance.md, "Measuring").

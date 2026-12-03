@@ -1919,6 +1919,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "strata-core"
 version = "0.1.0"
 dependencies = [
