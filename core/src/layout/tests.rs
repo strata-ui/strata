@@ -406,3 +406,66 @@ fn a_deep_subtree_added_later_fits_the_stack() {
         .unwrap();
     assert!(worker.join().unwrap().is_some());
 }
+
+/// A partial restyle gives the same style as reading the node whole, for every property
+/// `patch` handles, in px, percent, auto and em, with position absolute and relative.
+#[test]
+fn patching_a_style_equals_reading_it_whole() {
+    let patched = [
+        prop::INSET_TOP,
+        prop::INSET_RIGHT,
+        prop::INSET_BOTTOM,
+        prop::INSET_LEFT,
+        prop::WIDTH,
+        prop::HEIGHT,
+        prop::MIN_WIDTH,
+        prop::MIN_HEIGHT,
+        prop::MAX_WIDTH,
+        prop::MAX_HEIGHT,
+        prop::MARGIN_TOP,
+        prop::MARGIN_RIGHT,
+        prop::MARGIN_BOTTOM,
+        prop::MARGIN_LEFT,
+        prop::PADDING_TOP,
+        prop::PADDING_RIGHT,
+        prop::PADDING_BOTTOM,
+        prop::PADDING_LEFT,
+        prop::GAP_COLUMN,
+        prop::GAP_ROW,
+        prop::FLEX_BASIS,
+        prop::FLEX_GROW,
+        prop::FLEX_SHRINK,
+    ];
+    let values = [
+        [12.5f32.to_bits(), enums::unit::PX, 0, 0],
+        [40.0f32.to_bits(), enums::unit::PERCENT, 0, 0],
+        [0, enums::unit::AUTO, 0, 0],
+        [1.5f32.to_bits(), enums::unit::EM, 0, 0],
+    ];
+    for position in [enums::position::ABSOLUTE, enums::position::RELATIVE] {
+        for &p in &patched {
+            for w in values {
+                let mut t = Tree::default();
+                t.node(1, NodeType::Box, &[])
+                    .set(1, prop::POSITION, [position, 0, 0, 0])
+                    .px(1, prop::FONT_SIZE, 20.0);
+                let mut style = style::of(&t, 1);
+                t.set(1, p, w);
+                assert!(
+                    style::patch(&t, 1, &mut style, &[p]),
+                    "0x{p:04x} is patched"
+                );
+                assert_eq!(style, style::of(&t, 1), "0x{p:04x} with {w:?}");
+            }
+        }
+    }
+    // properties that change how others act are read whole
+    let t = Tree::default();
+    let mut style = style::of(&t, 1);
+    for p in [prop::POSITION, prop::DISPLAY, prop::FONT_SIZE] {
+        assert!(
+            !style::patch(&t, 1, &mut style, &[p]),
+            "0x{p:04x} reads the node whole"
+        );
+    }
+}

@@ -178,10 +178,7 @@ pub struct PropertyInfo {
 impl PropertyInfo {
     /// Looks up a property by ID.
     pub fn get(id: u16) -> Option<&'static Self> {
-        PROPERTIES
-            .binary_search_by_key(&id, |p| p.id)
-            .ok()
-            .and_then(|i| PROPERTIES.get(i))
+        property_index(id).and_then(|i| PROPERTIES.get(i))
     }
 
     /// Looks up a property by schema name.

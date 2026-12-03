@@ -1,11 +1,9 @@
 //! Windows in the kernel (spec 16.1, 06.6): the window model per `window` node, turning window
 //! properties and `WINDOW_ACTION` into platform operations and platform reports into events.
 
-use std::collections::HashMap;
-
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
-use crate::nodes::{Destroyed, Slot};
+use crate::nodes::{Destroyed, IdMap, Slot};
 use crate::parser::Record;
 use crate::platform::{PlatformEvent, WindowOp, WindowRequest, WindowSpec, field};
 use crate::schema::enums::window_action as action;
@@ -267,7 +265,7 @@ impl Kernel {
     pub(super) fn window_of_cached(
         &self,
         id: u32,
-        seen: &mut HashMap<u32, Option<u32>>,
+        seen: &mut IdMap<u32, Option<u32>>,
     ) -> Option<u32> {
         let mut path = Vec::new();
         let mut cur = self.nodes.slot(NodeId(id));

@@ -26,7 +26,8 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape {
 
 fn px(f: &Frame, x: usize, y: usize) -> [u8; 4] {
     let at = (y * usize::from(f.width) + x) * 4;
-    [f.rgba[at], f.rgba[at + 1], f.rgba[at + 2], f.rgba[at + 3]]
+    let p = f.premultiplied();
+    unpremultiply(&p[at..at + 4]).try_into().unwrap_or_default()
 }
 
 #[test]
