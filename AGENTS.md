@@ -57,7 +57,7 @@ Deviating from schema or spec requires an accepted RFC (spec 29.3), never a sile
 
 - Layout, module boundaries and dependency direction: [architecture.md](docs/rules/architecture.md) (specific to this repository).
 - Spec index: [spec/README.md](spec/README.md). The spec is English like everything else ([language rule](docs/rules/codestyle-general.md#language-and-naming)).
-- Current work: Phase 1, in the order of the table in [spec 29.5](spec/29-project-roadmap.md#295-phase-1-in-detail).
+- Current work: Phase 2, in the order of the table in [implementation-status.md](docs/implementation-status.md#phase-2) (phase 1, [spec 29.5](spec/29-project-roadmap.md#295-phase-1-in-detail), is done).
 
 ### Workflow
 
