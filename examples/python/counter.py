@@ -20,6 +20,8 @@ from strata import Batch, ids
 from strata.app import Context
 
 WINDOW, LABEL, BUTTON, CAPTION = 1, 2, 3, 4
+# headless runs give up after this many frames (a lost query or click fails instead of hanging)
+AUTO_FRAMES = 1000
 BLUE = (0.25, 0.45, 0.95, 1.0)
 LIGHT_BLUE = (0.35, 0.55, 1.0, 1.0)
 DARK_BLUE = (0.15, 0.3, 0.75, 1.0)
@@ -70,9 +72,17 @@ def run(*, auto: int) -> int:
         ctx.submit(batch)
         center = (0.0, 0.0)
         clicks = 0
+        frames = 0
         while True:
+            frames += 1
+            if auto and frames > AUTO_FRAMES:
+                print(f"gave up after {AUTO_FRAMES} frames, count: {count}")
+                return 1
             for event in ctx.frame(0 if auto else -1):
                 if event.type == ids.EventType.QUERY_RESULT and event.b == 1:
+                    if event.a != ids.QueryStatus.OK:
+                        print(f"node_rect of the button failed with status {event.a}")
+                        return 1
                     x, y, w, h = event.v_f32
                     center = (x + w / 2, y + h / 2)
                 elif event.type == ids.EventType.ACTIVATE and event.node == BUTTON:

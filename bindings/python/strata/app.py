@@ -16,8 +16,10 @@ if TYPE_CHECKING:
     from strata._generated.reader import Event
     from strata._generated.writer import Batch
 
-# StrataInitFlags (spec 02.1)
+# StrataInitFlags (spec 02.1) and the event buffer flags (spec 03.2) are not in the schema yet
+# (docs/implementation-status.md); these mirror the spec until they are generated.
 HEADLESS = 1 << 1
+_MORE = 1 << 0
 
 _EVENT_BUFFER = 1 << 20
 
@@ -62,16 +64,25 @@ class Context:
             raise StrataError(msg)
 
     def frame(self, timeout_ms: int = -1) -> list[Event]:
-        """Runs a frame and returns its events (`-1` waits for at least one)."""
+        """Runs a frame and returns its events (`-1` waits for at least one).
+
+        While the core reports more waiting events (`MORE`, spec 03.2) it is called again
+        with timeout 0, so one call returns all of them.
+        """
         events = self._events
-        code = self._lib.strata_frame(
-            self._handle, timeout_ms, events, len(events), ctypes.byref(self._written)
-        )
-        if code < 0:
-            msg = f"strata_frame failed with {code}"
-            raise StrataError(msg)
-        _, decoded = read_events(events.raw[: self._written.value])
-        return decoded
+        decoded: list[Event] = []
+        while True:
+            code = self._lib.strata_frame(
+                self._handle, timeout_ms, events, len(events), ctypes.byref(self._written)
+            )
+            if code < 0:
+                msg = f"strata_frame failed with {code}"
+                raise StrataError(msg)
+            flags, batch = read_events(ctypes.string_at(events, self._written.value))
+            decoded += batch
+            if not flags & _MORE:
+                return decoded
+            timeout_ms = 0
 
     def close(self) -> None:
         """Shuts the context down and closes its windows."""

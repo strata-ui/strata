@@ -1,5 +1,7 @@
 //! Layout properties (spec 07, group Layout) to a Taffy style.
 
+use std::cell::Cell;
+
 use taffy as tf;
 use tf::style_helpers::{line, span};
 
@@ -48,13 +50,28 @@ impl Len {
 struct Reader<'a, S> {
     src: &'a S,
     id: u32,
+    /// The font size, read at the first `em` length.
+    em: Cell<Option<f32>>,
 }
 
-impl<S: Source> Reader<'_, S> {
-    /// The font size `em` lengths refer to (spec 04.2).
+impl<'a, S: Source> Reader<'a, S> {
+    fn new(src: &'a S, id: u32) -> Self {
+        Self {
+            src,
+            id,
+            em: Cell::new(None),
+        }
+    }
+
+    /// The font size `em` lengths refer to (spec 04.2); inherited, so read once.
     fn em(&self) -> f32 {
+        if let Some(em) = self.em.get() {
+            return em;
+        }
         let size = self.f(prop::FONT_SIZE);
-        if size.is_finite() { size } else { 0.0 }
+        let em = if size.is_finite() { size } else { 0.0 };
+        self.em.set(Some(em));
+        em
     }
 
     fn u(&self, p: u16) -> u32 {
@@ -163,7 +180,7 @@ fn placement(w: [u32; 4]) -> tf::Line<tf::GridPlacement> {
 
 /// The Taffy style of node `id`.
 pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
-    let r = Reader { src, id };
+    let r = Reader::new(src, id);
     let mut style = tf::Style {
         display: match r.u(prop::DISPLAY) {
             display::GRID => tf::Display::Grid,
@@ -190,7 +207,7 @@ pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
 /// Re-reads `props` of node `id` into `style`, the node's current style. False if one of them
 /// needs the whole style read again ([`of`]); `style` is then partly patched.
 pub(super) fn patch(src: &impl Source, id: u32, style: &mut tf::Style, props: &[u16]) -> bool {
-    let r = Reader { src, id };
+    let r = Reader::new(src, id);
     let absolute = style.position == tf::Position::Absolute;
     for &p in props {
         match p {
