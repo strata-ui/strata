@@ -12,6 +12,8 @@ pub mod parser;
 pub mod nodes;
 pub mod style;
 
+pub mod resource;
+
 pub mod text;
 
 pub mod layout;

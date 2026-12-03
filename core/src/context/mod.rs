@@ -3,6 +3,7 @@
 
 pub mod events;
 mod kernel;
+mod loader;
 mod platform_info;
 
 use std::collections::VecDeque;
@@ -125,6 +126,10 @@ struct Shared {
     embedded: bool,
     broken: AtomicBool,
     started: AtomicBool,
+    /// Reads and decodes resources (spec 05.6).
+    loader: loader::Loader,
+    /// Images converted for the renderer.
+    images: Mutex<crate::render::ImageCache>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -213,6 +218,12 @@ impl Context {
         } else {
             platform::native().map_err(|_| Error::Platform)?
         };
+        let headless = backend.info().platform == crate::schema::enums::platform::HEADLESS;
+        let loader = loader::Loader::new(
+            config.resource_root.as_ref().map(std::path::PathBuf::from),
+            !headless,
+            backend.waker(),
+        );
         let shared = Shared {
             pending: Mutex::new(Pending::default()),
             kernel: Mutex::new(Kernel::new(backend.info(), renderer)),
@@ -222,6 +233,8 @@ impl Context {
             embedded: config.flags & init_flags::EMBEDDED != 0,
             broken: AtomicBool::new(false),
             started: AtomicBool::new(false),
+            loader,
+            images: Mutex::default(),
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -301,6 +314,13 @@ impl Context {
             for batch in &batches {
                 kernel.apply(batch);
             }
+            // spec 05.6: loads start now, results arrive in this or a later frame
+            let mut done = Vec::new();
+            self.shared.loader.start(kernel.take_load_jobs(), &mut done);
+            done.extend(self.shared.loader.finished());
+            for result in done {
+                kernel.finish_load(result);
+            }
             drop(kernel);
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
@@ -309,12 +329,19 @@ impl Context {
             let drawings = kernel.scenes();
             if !drawings.is_empty() {
                 drop(kernel);
+                let mut images = self
+                    .shared
+                    .images
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
                 for drawing in &drawings {
-                    let frame = drawing.draw();
+                    let frame = drawing.draw(&mut images);
                     if let Some(frame) = self.kernel()?.keep_frame(drawing, frame) {
                         backend.present(drawing.window, frame);
                     }
                 }
+                images.sweep();
+                drop(images);
                 kernel = self.kernel()?;
             }
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);

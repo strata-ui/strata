@@ -1,5 +1,16 @@
 use super::*;
-use crate::layout::Rect;
+
+/// Renders on the exact path with a fresh image cache.
+fn draw(scene: &Scene, width: u16, height: u16, scale: f32, clear: Color) -> Frame {
+    let target = Target {
+        width,
+        height,
+        scale,
+        clear,
+        exact: true,
+    };
+    render(scene, target, &mut ImageCache::default())
+}
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape {
     Shape {
@@ -23,7 +34,7 @@ fn pixel_aligned_edges_are_sharp() {
     let scene = Scene {
         items: vec![Item::Fill(rect(2.0, 2.0, 4.0, 4.0), [1.0, 0.0, 0.0, 1.0])],
     };
-    let f = render(&scene, 8, 8, 1.0, [1.0, 1.0, 1.0, 1.0], true);
+    let f = draw(&scene, 8, 8, 1.0, [1.0, 1.0, 1.0, 1.0]);
     assert_eq!(px(&f, 2, 2), [255, 0, 0, 255]);
     assert_eq!(px(&f, 5, 5), [255, 0, 0, 255]);
     assert_eq!(px(&f, 1, 2), [255, 255, 255, 255]);
@@ -35,7 +46,7 @@ fn scale_maps_logical_to_physical_pixels() {
     let scene = Scene {
         items: vec![Item::Fill(rect(1.0, 1.0, 2.0, 2.0), [0.0, 0.0, 1.0, 1.0])],
     };
-    let f = render(&scene, 8, 8, 2.0, [0.0; 4], true);
+    let f = draw(&scene, 8, 8, 2.0, [0.0; 4]);
     assert_eq!(px(&f, 2, 2), [0, 0, 255, 255]);
     assert_eq!(px(&f, 5, 5), [0, 0, 255, 255]);
     assert_eq!(px(&f, 6, 6), [0, 0, 0, 0]);
@@ -53,7 +64,7 @@ fn opacity_layer_and_border_ring() {
             Item::Pop,
         ],
     };
-    let f = render(&scene, 6, 6, 1.0, [0.0; 4], true);
+    let f = draw(&scene, 6, 6, 1.0, [0.0; 4]);
     let edge = px(&f, 0, 3);
     assert_eq!([edge[0], edge[1], edge[2]], [0, 255, 0]);
     assert!((127..=128).contains(&edge[3]), "{edge:?}");
@@ -75,7 +86,7 @@ fn clip_layers_cut_off_children() {
             Item::Pop,
         ],
     };
-    let f = render(&scene, 8, 8, 1.0, [0.0; 4], true);
+    let f = draw(&scene, 8, 8, 1.0, [0.0; 4]);
     assert_eq!(px(&f, 3, 3), [255, 0, 0, 255]);
     assert_eq!(px(&f, 4, 4), [0, 0, 0, 0]);
 }
@@ -96,8 +107,8 @@ fn exact_rendering_is_reproducible() {
             [0.2, 0.4, 0.6, 0.8],
         )],
     };
-    let a = render(&scene, 12, 8, 1.25, [0.0; 4], true);
-    let b = render(&scene, 12, 8, 1.25, [0.0; 4], true);
+    let a = draw(&scene, 12, 8, 1.25, [0.0; 4]);
+    let b = draw(&scene, 12, 8, 1.25, [0.0; 4]);
     assert_eq!(a, b);
 }
 
@@ -119,7 +130,7 @@ fn large_radii_are_not_clamped_to_half_the_short_side() {
             [0.0, 0.0, 0.0, 1.0],
         )],
     };
-    let f = render(&scene, 100, 30, 1.0, [0.0; 4], true);
+    let f = draw(&scene, 100, 30, 1.0, [0.0; 4]);
     // (4.5, 4.5) lies inside a radius-15 corner and outside a radius-20 corner
     assert_eq!(px(&f, 4, 4)[3], 0);
     assert_eq!(px(&f, 99, 29), [0, 0, 0, 255], "square corner");

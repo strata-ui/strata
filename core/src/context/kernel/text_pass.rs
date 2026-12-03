@@ -124,6 +124,14 @@ impl Kernel {
     /// Content size of a text node for layout (spec 11.3).
     pub(super) fn measure_text(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]> {
         let slot = self.nodes.slot(NodeId(id))?;
+        // spec 11.3: an image has its natural size, 0 x 0 before loading
+        if self.nodes.node_type(slot) == Some(NodeType::Image) {
+            #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
+            let size = self
+                .image_of(slot)
+                .map_or([0.0; 2], |img| [img.width as f32, img.height as f32]);
+            return Some(size);
+        }
         let content = self.text_of(slot)?;
         let style = self.text_style(slot);
         let engine = self.text.get()?;
@@ -154,6 +162,17 @@ impl Kernel {
         let engine = self.text.get()?;
         let m = engine.borrow_mut().measure_free(content, &style, width);
         Some(m)
+    }
+
+    /// A font resource is ready (spec 12.1: registered fonts come first): every text is
+    /// shaped and laid out again.
+    pub(super) fn text_font(&mut self, data: &std::sync::Arc<[u8]>) {
+        if let Some(engine) = self.text.get() {
+            engine
+                .borrow_mut()
+                .register_font(std::sync::Arc::clone(data));
+        }
+        self.layout_restyle_all();
     }
 
     /// A node was destroyed: its shaped text goes.

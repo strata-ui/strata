@@ -52,6 +52,8 @@ png = "0.18.1"
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 # names the synthetic bold setting of vello_cpu's glyph renderer (same version as vello_cpu)
 glifo = { version = "0.5.0", default-features = false }
+# spec 05.6: image decoders (PNG, JPEG, WebP required; GIF, BMP, ICO); memory-safe (spec 26.2)
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
 # spec 12: shaping, line breaking and font selection; parley 0.14 needs Rust 1.96 (MSRV 1.93)
 parley = { version = "0.13.0", default-features = false, features = ["std", "system"] }
 # spec 11: CSS flex, grid and block layout; calc, floats and the CSS parser are not needed

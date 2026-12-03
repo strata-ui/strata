@@ -351,3 +351,133 @@ fn a_destroyed_window_keeps_no_frame() {
     run(&ctx, &b);
     assert!(ctx.window_frame(1).is_none());
 }
+
+fn pixel_write(iw: u32, ih: u32, rect: [u32; 4], stride: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for w in [iw, ih, rect[0], rect[1], rect[2], rect[3], stride, 0] {
+        out.extend(w.to_le_bytes());
+    }
+    out.extend(pixels);
+    out
+}
+
+#[test]
+fn resource_write_rules() {
+    use crate::schema::enums::{pixel_format, resource_kind};
+    use crate::schema::{DiagnosticCode as D, opcode};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    // an image created without data takes writes; one in a fixed format
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        20,
+        resource_kind::IMAGE,
+        0,
+        [0; 4],
+    );
+    let w = b.data(&pixel_write(1, 1, [0, 0, 1, 1], 4, &[1, 2, 3, 255]));
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        20,
+        pixel_format::RGBA8_SRGB,
+        0,
+        [w[0], w[1], 0, 0],
+    );
+    let w = b.data(&pixel_write(1, 1, [0, 0, 1, 1], 4, &[1, 2, 3, 255]));
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        20,
+        pixel_format::BGRA8_SRGB,
+        0,
+        [w[0], w[1], 0, 0],
+    );
+    // an image from data does not
+    let png = b.data(&crate::resource::tests_png());
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        21,
+        resource_kind::IMAGE,
+        0,
+        [png[0], png[1], 0, 0],
+    );
+    let w = b.data(&pixel_write(1, 1, [0, 0, 1, 1], 4, &[0; 4]));
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        21,
+        pixel_format::RGBA8_SRGB,
+        0,
+        [w[0], w[1], 0, 0],
+    );
+    // writes to an unknown resource and malformed writes fail
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        22,
+        pixel_format::RGBA8_SRGB,
+        0,
+        [w[0], w[1], 0, 0],
+    );
+    let bad = b.data(&[0; 8]);
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        20,
+        pixel_format::RGBA8_SRGB,
+        0,
+        [bad[0], bad[1], 0, 0],
+    );
+    let events = run(&ctx, &b);
+    let codes: Vec<(u32, u32)> = events
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.a, e.b))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (2, D::InvalidValue as u32),
+            (4, D::InvalidValue as u32),
+            (5, D::UnknownResource as u32),
+            (6, D::MalformedData as u32),
+        ]
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.ty == event_type::RESOURCE_READY && e.node == 21)
+    );
+}
+
+#[test]
+fn font_resources_load() {
+    use crate::schema::{enums::resource_kind, opcode};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    let font = b.data(include_bytes!("../../fonts/NotoSans-Regular.ttf"));
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        30,
+        resource_kind::FONT,
+        0,
+        [font[0], font[1], 0, 0],
+    );
+    let junk = b.data(b"not a font");
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        31,
+        resource_kind::FONT,
+        0,
+        [junk[0], junk[1], 0, 0],
+    );
+    let events = run(&ctx, &b);
+    let kinds: Vec<(u16, u32)> = events.iter().map(|e| (e.ty, e.node)).collect();
+    assert!(kinds.contains(&(event_type::RESOURCE_READY, 30)));
+    assert!(kinds.contains(&(event_type::RESOURCE_FAILED, 31)));
+}
