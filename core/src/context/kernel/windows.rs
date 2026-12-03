@@ -21,6 +21,27 @@ pub(super) struct WindowModel {
     changed: u32,
 }
 
+/// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
+fn changed_fields(a: &WindowSpec, b: &WindowSpec) -> u32 {
+    let v = |x: [f32; 2]| x.map(f32::to_bits);
+    [
+        (a.title != b.title, field::TITLE),
+        (v(a.size) != v(b.size), field::SIZE),
+        (v(a.min_size) != v(b.min_size), field::MIN_SIZE),
+        (v(a.max_size) != v(b.max_size), field::MAX_SIZE),
+        (v(a.position) != v(b.position), field::POSITION),
+        (a.resizable != b.resizable, field::RESIZABLE),
+        (a.always_on_top != b.always_on_top, field::ALWAYS_ON_TOP),
+        (a.kind != b.kind, field::KIND),
+        (a.theme != b.theme, field::THEME),
+        (a.state != b.state, field::STATE),
+        (a.transparent != b.transparent, field::TRANSPARENT),
+    ]
+    .into_iter()
+    .filter(|(differs, _)| *differs)
+    .fold(0, |acc, (_, bit)| acc | bit)
+}
+
 /// The [`field`] bit a window property feeds; `None` for properties the platform ignores.
 fn field_of(prop_id: u16) -> Option<u32> {
     Some(match prop_id {
@@ -40,12 +61,32 @@ fn field_of(prop_id: u16) -> Option<u32> {
 }
 
 impl Kernel {
-    /// Records that property `prop_id` of a window changed; `None` means any property.
-    pub(super) fn touch(&mut self, slot: Slot, prop_id: Option<u16>) {
+    /// Records that the app set property `prop_id` of a window. Setting the current value
+    /// again counts too: it re-applies a size or state the user changed.
+    pub(super) fn touch(&mut self, slot: Slot, prop_id: u16) {
+        if let Some(bit) = field_of(prop_id) {
+            self.mark(slot, bit);
+        }
+    }
+
+    fn mark(&mut self, slot: Slot, bits: u32) {
         if self.nodes.node_type(slot) == Some(NodeType::Window)
             && let Some(model) = self.windows.get_mut(&self.nodes.id(slot).0)
         {
-            model.changed |= prop_id.map_or(Some(field::ALL), field_of).unwrap_or(0);
+            model.changed |= bits;
+        }
+    }
+
+    /// The spec of a window node from its properties, for [`Kernel::touch_changed`].
+    pub(super) fn window_spec(&self, slot: Slot) -> Option<WindowSpec> {
+        (self.nodes.node_type(slot) == Some(NodeType::Window)).then(|| self.spec(slot, false))
+    }
+
+    /// Marks the fields whose effective value differs from `before`.
+    pub(super) fn touch_changed(&mut self, slot: Slot, before: Option<&WindowSpec>) {
+        if let Some(before) = before {
+            let bits = changed_fields(before, &self.spec(slot, false));
+            self.mark(slot, bits);
         }
     }
 
@@ -85,7 +126,7 @@ impl Kernel {
         }
     }
 
-    fn spec(&self, slot: Slot, visible: bool) -> WindowSpec {
+    pub(super) fn spec(&self, slot: Slot, visible: bool) -> WindowSpec {
         WindowSpec {
             title: self.text(slot, prop::TITLE),
             size: self.vec2(slot, prop::WINDOW_SIZE),
