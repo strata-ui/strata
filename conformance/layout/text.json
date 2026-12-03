@@ -1,0 +1,38 @@
+{
+  "id": "layout/text",
+  "spec": "11-layout.md#113-sizes-without-a-given-value",
+  "note": "Expected sizes come from the tables of core/fonts/NotoSans-Regular.ttf (upem 1000): advance of H 741, hhea ascender 1069, descender -293, line gap 0. At 20 px: HH is 29.64 wide, a line 27.24 high, the baseline at 21.38.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "HH" },
+        { "op": "SET", "node": 2, "prop": "font_size", "value": 20 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 1 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 2, "width": "inf", "text": "HH" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 2, "prop": "width", "value": 20 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "H H" },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 3 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 4, "width": 20, "text": "H H" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [29.64, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "rect": [0, 0, 30, 27] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "v": [14.82, 54.48, 21.38, { "u32": 2 }] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "rect": [0, 0, 20, 54] }
+  ]
+}

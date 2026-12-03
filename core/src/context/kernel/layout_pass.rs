@@ -69,6 +69,10 @@ fn affects_layout(id: u16) -> Option<bool> {
     match id {
         // inherited, or (`disabled`) a state of the whole subtree that selects variants
         prop::FONT_SIZE | prop::LAYOUT_DIRECTION | prop::DISABLED => Some(true),
+        // text content and text styles change the size of text nodes (spec 11.3)
+        _ if PropertyInfo::get(id).is_some_and(|i| i.group == "Text") => {
+            PropertyInfo::get(id).map(|i| i.inherit)
+        }
         prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
@@ -90,6 +94,10 @@ impl layout::Source for Source<'_> {
         k.nodes.slot(NodeId(id)).map_or_else(Vec::new, |s| {
             k.nodes.children(s).map(|c| k.nodes.id(c).0).collect()
         })
+    }
+
+    fn measure(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]> {
+        self.0.measure_text(id, width)
     }
 
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {

@@ -245,7 +245,17 @@ impl Writer {
             "MARK" => self.rec(opcode::MARK, 0, 0, u(op, "marker"), 0, [0; 4]),
             "QUERY" => {
                 let kind = query_kind::from_name(op["kind"].as_str().unwrap()).unwrap();
-                self.rec(opcode::QUERY, 0, node, kind, u(op, "request"), [0; 4]);
+                // text_measure: f32[0] maximum width, u32[2..3] DataRef to the text
+                let mut v = [0; 4];
+                if let Some(w) = op.get("width") {
+                    v[0] = f(w);
+                }
+                if let Some(text) = op.get("text").and_then(Json::as_str) {
+                    let [offset, len] = self.data(text.as_bytes());
+                    v[2] = offset;
+                    v[3] = len;
+                }
+                self.rec(opcode::QUERY, 0, node, kind, u(op, "request"), v);
             }
             "RAW" => {
                 let v: Vec<u32> = op.get("v").map_or(vec![0; 4], |v| {
@@ -384,6 +394,21 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
     ] {
         if let Some(w) = want.get(key).and_then(Json::as_u64) {
             assert_eq!(u64::from(value), w, "{id}: event {i} field {key}");
+        }
+    }
+    // v word by word: a number is an f32, {"u32": n} an integer
+    if let Some(words) = want.get("v").and_then(Json::as_array) {
+        for (k, w) in words.iter().enumerate() {
+            if let Some(n) = w.get("u32").and_then(Json::as_u64) {
+                assert_eq!(u64::from(got.v[k]), n, "{id}: event {i} v[{k}]");
+            } else {
+                let got_f = f64::from(f32::from_bits(got.v[k]));
+                let want_f = w.as_f64().unwrap();
+                assert!(
+                    (got_f - want_f).abs() < 1e-3,
+                    "{id}: event {i} v[{k}] is {got_f}, expected {want_f}"
+                );
+            }
         }
     }
     // a rect in v (spec 04.1): x, y, width, height

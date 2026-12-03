@@ -87,6 +87,7 @@ pub fn render(
         1.0
     };
     ctx.set_transform(Affine::scale(scale));
+    let mut resources = Resources::new();
     // a Pop without its Push would unbalance vello's layer stack; the scene never produces
     // one, but the renderer stays total anyway (rule N6)
     let mut depth = 0usize;
@@ -109,6 +110,23 @@ pub fn render(
                 ctx.push_layer(clip.as_ref(), None, Some(*opacity), None, None);
                 depth += 1;
             }
+            Item::Glyphs { origin, runs } => {
+                ctx.set_fill_rule(Fill::NonZero);
+                for run in runs {
+                    ctx.set_paint(paint(run.color));
+                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions
+                    let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
+                        id: g.id,
+                        x: origin[0] + g.x,
+                        y: baseline(origin[1] + g.y, scale),
+                    });
+                    let _ = ctx
+                        .glyph_run(&mut resources, &run.font.0)
+                        .font_size(run.size)
+                        .hint(false)
+                        .fill_glyphs(glyphs);
+                }
+            }
             Item::Pop => {
                 if depth > 0 {
                     ctx.pop_layer();
@@ -122,12 +140,22 @@ pub fn render(
     }
     ctx.flush();
     let mut target = Pixmap::new(width, height);
-    ctx.render(&mut target, &mut Resources::new());
+    ctx.render(&mut target, &mut resources);
     Frame {
         width,
         height,
         rgba: unpremultiply(target.data_as_u8_slice()),
     }
+}
+
+/// A baseline rounded to the physical pixel grid.
+fn baseline(y: f32, scale: f64) -> f32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a scale factor is a small number"
+    )]
+    let scale = scale as f32;
+    (y * scale).round() / scale
 }
 
 /// Premultiplied RGBA8 to straight alpha, rounding to nearest.

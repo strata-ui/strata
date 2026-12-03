@@ -1,0 +1,328 @@
+//! Text (spec 12): shaping, line breaking and measuring with Parley, behind this module's own
+//! types (architecture.md). Glyph runs carry the font as [`Font`], which only the renderer
+//! opens.
+//!
+//! Fonts: the bundled emergency font (Noto Sans, OFL, `core/fonts/`) is always registered.
+//! Headless contexts use only bundled fonts, so text renders the same on every machine
+//! (spec 12.1, 27.1); native contexts also find system fonts.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::{
+    Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
+    LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
+};
+
+/// The emergency font of spec 12.1.
+static EMERGENCY_FONT: &[u8] = include_bytes!("../../fonts/NotoSans-Regular.ttf");
+
+/// Family name of the emergency font, appended to every family list.
+const EMERGENCY_FAMILY: &str = "Noto Sans";
+
+/// Longest text a node shapes (rule N6: bounded work); longer text is cut at a character
+/// boundary.
+const MAX_TEXT: usize = 1 << 20;
+
+/// A straight-alpha sRGB color.
+pub type Color = [f32; 4];
+
+/// The text properties of a node (spec 07, group Text), already resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Style {
+    /// `font_family` as a CSS family list.
+    pub families: String,
+    /// `font_size` in px.
+    pub size: f32,
+    /// `font_weight` 1..1000.
+    pub weight: f32,
+    /// `font_style` is italic or oblique.
+    pub italic: bool,
+    /// `line_height` in px; `None` = from the font metrics.
+    pub line_height: Option<f32>,
+    /// `letter_spacing` in px.
+    pub letter_spacing: f32,
+    /// `color`.
+    pub color: Color,
+    /// `text_align` (enum `TextAlign`).
+    pub align: u32,
+    /// `text_wrap` is not `nowrap`.
+    pub wrap: bool,
+    /// `layout_direction` is right to left.
+    pub rtl: bool,
+}
+
+/// A font a glyph run uses. Opaque outside the text and render modules.
+#[derive(Clone, Debug)]
+pub struct Font(pub(crate) parley::FontData);
+
+/// Two fonts are the same when they are the same face of the same file.
+impl PartialEq for Font {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.data.id() == other.0.data.id() && self.0.index == other.0.index
+    }
+}
+
+/// One positioned glyph, in px relative to the content box of its node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    /// Glyph ID in the font.
+    pub id: u32,
+    /// Pen position x.
+    pub x: f32,
+    /// Baseline y.
+    pub y: f32,
+}
+
+/// Glyphs of one font, size and color.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphRun {
+    /// The font.
+    pub font: Font,
+    /// Size in px.
+    pub size: f32,
+    /// Fill color.
+    pub color: Color,
+    /// The glyphs.
+    pub glyphs: Vec<Glyph>,
+}
+
+/// Size of a text: width and height of the lines, first baseline and line count.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Metrics {
+    /// Width of the widest line.
+    pub width: f32,
+    /// Height of all lines.
+    pub height: f32,
+    /// Baseline of the first line from the top.
+    pub baseline: f32,
+    /// Number of lines.
+    pub lines: u32,
+}
+
+/// A shaped text of one node; line breaking is redone per width.
+struct Shaped {
+    text: String,
+    style: Style,
+    layout: Layout<Color>,
+    /// Width the lines were last broken for (bits of `f32`, `u32::MAX` = no limit).
+    broken_for: Option<u32>,
+}
+
+/// Shaping state of one context.
+pub struct TextEngine {
+    fonts: FontContext,
+    layouts: LayoutContext<Color>,
+    shaped: HashMap<u32, Shaped>,
+}
+
+impl std::fmt::Debug for TextEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextEngine")
+            .field("nodes", &self.shaped.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// `text` cut to [`MAX_TEXT`] bytes at a character boundary.
+fn bounded(text: &str) -> &str {
+    if text.len() <= MAX_TEXT {
+        return text;
+    }
+    let mut end = MAX_TEXT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+impl TextEngine {
+    /// A text engine; `system_fonts` adds installed fonts (never in headless mode).
+    pub fn new(system_fonts: bool) -> Self {
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts,
+        });
+        let families = collection.register_fonts(Blob::new(Arc::new(EMERGENCY_FONT)), None);
+        if !system_fonts {
+            // without system fonts every generic family is the emergency font
+            for generic in GenericFamily::all() {
+                collection.set_generic_families(*generic, families.iter().map(|(id, _)| *id));
+            }
+        }
+        Self {
+            fonts: FontContext {
+                collection,
+                source_cache: SourceCache::default(),
+            },
+            layouts: LayoutContext::new(),
+            shaped: HashMap::new(),
+        }
+    }
+
+    /// Forgets the shaped text of a node (destroyed, or its text or style changed).
+    pub fn forget(&mut self, node: u32) {
+        self.shaped.remove(&node);
+    }
+
+    fn shape(&mut self, text: &str, style: &Style) -> Layout<Color> {
+        let families = format!("{}, \"{EMERGENCY_FAMILY}\"", style.families);
+        let mut builder = self
+            .layouts
+            // no quantizing: layout keeps exact sizes, the renderer rounds baselines (spec 11.7)
+            .ranged_builder(&mut self.fonts, bounded(text), 1.0, false);
+        builder.push_default(StyleProperty::FontFamily(parley::FontFamily::Source(
+            families.as_str().into(),
+        )));
+        // spec 12.2: the paragraph direction comes from layout_direction
+        builder.set_base_direction(if style.rtl {
+            parley::BaseDirection::Rtl
+        } else {
+            parley::BaseDirection::Ltr
+        });
+        builder.push_default(StyleProperty::FontSize(style.size));
+        builder.push_default(StyleProperty::FontWeight(FontWeight::new(style.weight)));
+        builder.push_default(StyleProperty::FontStyle(if style.italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        }));
+        builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
+        builder.push_default(StyleProperty::Brush(style.color));
+        builder.push_default(StyleProperty::LineHeight(match style.line_height {
+            Some(px) => LineHeight::Absolute(px),
+            // spec 12.3: auto uses ascent, descent and line gap of the font
+            None => LineHeight::NORMAL,
+        }));
+        builder.push_default(StyleProperty::TextWrapMode(if style.wrap {
+            TextWrapMode::Wrap
+        } else {
+            TextWrapMode::NoWrap
+        }));
+        builder.build(bounded(text))
+    }
+
+    /// The shaped text of `node`, shaped again when text or style changed, with lines broken
+    /// for `width` (`None` = no limit).
+    fn layout(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: Option<f32>,
+    ) -> &Layout<Color> {
+        let fresh = self
+            .shaped
+            .get(&node)
+            .is_none_or(|s| s.text != text || s.style != *style);
+        if fresh {
+            let layout = self.shape(text, style);
+            self.shaped.insert(
+                node,
+                Shaped {
+                    text: text.to_owned(),
+                    style: style.clone(),
+                    layout,
+                    broken_for: None,
+                },
+            );
+        }
+        let width = width.filter(|w| w.is_finite()).map(|w| w.max(0.0));
+        let key = width.map_or(u32::MAX, f32::to_bits);
+        let shaped = self.shaped.entry(node).or_insert_with(|| Shaped {
+            text: String::new(),
+            style: style.clone(),
+            layout: Layout::new(),
+            broken_for: None,
+        });
+        if shaped.broken_for != Some(key) {
+            // the alignment is applied while the lines are broken
+            shaped
+                .layout
+                .set_alignment(alignment(style.align), AlignmentOptions::default());
+            shaped.layout.break_all_lines(width);
+            shaped.broken_for = Some(key);
+        }
+        &shaped.layout
+    }
+
+    /// Size of the text of `node` with lines broken at `width`.
+    pub fn measure(&mut self, node: u32, text: &str, style: &Style, width: Option<f32>) -> Metrics {
+        let layout = self.layout(node, text, style, width);
+        metrics(layout)
+    }
+
+    /// Minimum and maximum content width (spec 11.3: longest unbreakable piece, unwrapped).
+    pub fn content_widths(&mut self, node: u32, text: &str, style: &Style) -> [f32; 2] {
+        let layout = self.layout(node, text, style, None);
+        let widths = layout.calculate_content_widths();
+        [widths.min, widths.max]
+    }
+
+    /// The glyph runs of `node` laid out at `width`, relative to its content box.
+    pub fn glyph_runs(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+    ) -> Vec<GlyphRun> {
+        let layout = self.layout(node, text, style, Some(width));
+        let mut runs = Vec::new();
+        for line in layout.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let glyphs = run
+                    .positioned_glyphs()
+                    .map(|g| Glyph {
+                        id: g.id,
+                        x: g.x,
+                        y: g.y,
+                    })
+                    .collect();
+                runs.push(GlyphRun {
+                    font: Font(run.run().font().clone()),
+                    size: run.run().font_size(),
+                    color: run.style().brush,
+                    glyphs,
+                });
+            }
+        }
+        runs
+    }
+
+    /// Measures a text that belongs to no node (query `text_measure`, spec 09.3).
+    pub fn measure_free(&mut self, text: &str, style: &Style, width: Option<f32>) -> Metrics {
+        let mut layout = self.shape(text, style);
+        layout.break_all_lines(width.filter(|w| w.is_finite()));
+        metrics(&layout)
+    }
+}
+
+fn metrics(layout: &Layout<Color>) -> Metrics {
+    Metrics {
+        width: layout.width(),
+        height: layout.height(),
+        baseline: layout.lines().next().map_or(0.0, |l| l.metrics().baseline),
+        lines: u32::try_from(layout.len()).unwrap_or(u32::MAX),
+    }
+}
+
+fn alignment(value: u32) -> Alignment {
+    use crate::schema::enums::text_align as a;
+    // start and end follow the paragraph direction; left and right are physical (spec 11.6)
+    match value {
+        a::END => Alignment::End,
+        a::LEFT => Alignment::Left,
+        a::RIGHT => Alignment::Right,
+        a::CENTER => Alignment::Center,
+        a::JUSTIFY => Alignment::Justify,
+        _ => Alignment::Start,
+    }
+}
+
+#[cfg(test)]
+mod tests;

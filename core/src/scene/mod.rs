@@ -5,6 +5,7 @@
 use crate::layout::Rect;
 use crate::schema::enums::overflow;
 use crate::schema::prop;
+use crate::text::GlyphRun;
 
 /// What the scene reads from the node tree; implemented by the context.
 pub trait Source {
@@ -14,6 +15,11 @@ pub trait Source {
     fn fixed(&self, id: u32, prop: u16) -> [u32; 4];
     /// Snapped border box in window coordinates; `None` when the node is not laid out.
     fn rect(&self, id: u32) -> Option<Rect>;
+    /// Content box in window coordinates, unrounded.
+    fn content(&self, id: u32) -> Option<Rect>;
+    /// Glyph runs of a node with text of its own, laid out at `width`, relative to the
+    /// content box; empty for other nodes.
+    fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
 }
 
 /// A straight-alpha sRGB color (spec 04.3).
@@ -47,6 +53,13 @@ pub enum Item {
     },
     /// End the innermost layer.
     Pop,
+    /// Draw glyph runs whose positions are relative to `origin` (spec 14.1 step 8).
+    Glyphs {
+        /// Top left of the content box.
+        origin: [f32; 2],
+        /// The runs.
+        runs: Vec<GlyphRun>,
+    },
 }
 
 /// The drawing operations of one window.
@@ -169,6 +182,16 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         let border = color(src.fixed(id, prop::BORDER_COLOR));
         if border[3] > 0.0 && widths.iter().any(|w| *w > 0.0) {
             items.push(Item::Border(shape, widths, border));
+        }
+        // spec 14.1 step 8: own content
+        if let Some(content) = src.content(id) {
+            let runs = src.glyphs(id, content.width);
+            if !runs.is_empty() {
+                items.push(Item::Glyphs {
+                    origin: [content.x, content.y],
+                    runs,
+                });
+            }
         }
         // spec 14.1 step 9: children, clipped to the inner border edge with overflow clip
         let clipped = src.fixed(id, prop::OVERFLOW)[0] == overflow::CLIP;
