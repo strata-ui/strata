@@ -73,6 +73,8 @@ ignore = [
 [lint.per-file-ignores]
 "**/scripts/**" = ["T20"] # command-line tools print their results
 "**/tools/**" = ["T20"]
+"bench/**" = ["T20"] # benchmarks and examples print their results
+"examples/**" = ["T20"]
 "**/tests/**" = ["ANN", "D", "FBT", "PLR2004", "S101", "SLF001"]
 "**/test_*.py" = ["ANN", "D", "FBT", "PLR2004", "S101", "SLF001"]
 
