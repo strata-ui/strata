@@ -40,7 +40,7 @@ impl Event {
 }
 
 fn has_data(ty: u16, sub: u16) -> bool {
-    matches!(ty, 0x0002 | 0x0003 | 0x0008 | 0x0009 | 0x000A | 0x000C | 0x000D | 0x0016 | 0x0032 | 0x0048 | 0x0050 | 0x0053 | 0x0061 | 0x0064) || (ty == 0x0006 && matches!(sub, 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18))
+    matches!(ty, 0x0002 | 0x0003 | 0x0008 | 0x0009 | 0x000A | 0x000C | 0x000D | 0x0016 | 0x0032 | 0x0048 | 0x0050 | 0x0053 | 0x0061 | 0x0064) || (ty == 0x0006 && matches!(sub, 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17))
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -66,8 +66,9 @@ pub fn read_events(buf: &[u8]) -> Result<(u16, Vec<Event>), ReadError> {
     let flags = u16::from_le_bytes([buf[6], buf[7]]);
     let count = word(buf, 8) as usize;
     let (offset, len) = (word(buf, 12) as usize, word(buf, 16) as usize);
-    if Some(offset) != count.checked_mul(ids::RECORD_SIZE).map(|r| r + ids::HEADER_SIZE)
-        || offset.checked_add(len).is_none_or(|end| end > buf.len())
+    // spec 03.1: the buffer ends exactly with the data area
+    if Some(offset) != count.checked_mul(ids::RECORD_SIZE).and_then(|r| r.checked_add(ids::HEADER_SIZE))
+        || offset.checked_add(len) != Some(buf.len())
     {
         return Err(ReadError("record count and data area do not match the buffer"));
     }
@@ -80,11 +81,16 @@ pub fn read_events(buf: &[u8]) -> Result<(u16, Vec<Event>), ReadError> {
         let v = [word(buf, at + 16), word(buf, at + 20), word(buf, at + 24), word(buf, at + 28)];
         let data = if has_data(ty, sub) {
             let (start, size) = (v[2] as usize, v[3] as usize);
-            let bytes = start
-                .checked_add(size)
-                .and_then(|end| area.get(start..end))
-                .ok_or(ReadError("DataRef outside the data area"))?;
-            Some(bytes.to_vec())
+            // spec 03.5: with length 0 the offset is ignored
+            if size == 0 {
+                Some(Vec::new())
+            } else {
+                let bytes = start
+                    .checked_add(size)
+                    .and_then(|end| area.get(start..end))
+                    .ok_or(ReadError("DataRef outside the data area"))?;
+                Some(bytes.to_vec())
+            }
         } else {
             None
         };

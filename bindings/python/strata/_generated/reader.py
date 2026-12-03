@@ -8,7 +8,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from . import ids
+from strata._generated import ids
 
 _HEAD = struct.Struct("<4sHHIIIIII")
 _REC = struct.Struct("<HHIIIIIII")
@@ -46,7 +46,7 @@ class Event:
 
 
 _DATA_ALWAYS = frozenset({0x0002, 0x0003, 0x0008, 0x0009, 0x000A, 0x000C, 0x000D, 0x0016, 0x0032, 0x0048, 0x0050, 0x0053, 0x0061, 0x0064})
-_DATA_QUERIES = frozenset({9, 10, 11, 12, 13, 14, 15, 16, 17, 18})
+_DATA_QUERIES = frozenset({9, 10, 11, 12, 13, 14, 15, 16, 17})
 _QUERY_RESULT = 0x0006
 
 
@@ -54,14 +54,19 @@ _QUERY_RESULT = 0x0006
 def read_events(buffer: bytes) -> tuple[int, list[Event]]:
     """Decodes an event buffer (spec 03.1, 03.4): returns the header flags and the events."""
     if len(buffer) < ids.HEADER_SIZE:
-        raise ReadError("buffer shorter than the header")
+        msg = "buffer shorter than the header"
+        raise ReadError(msg)
     magic, version, flags, count, offset, length, _, _, _ = _HEAD.unpack_from(buffer)
     if magic != ids.EVENT_MAGIC:
-        raise ReadError("not an event buffer")
+        msg = "not an event buffer"
+        raise ReadError(msg)
     if version != ids.FORMAT_VERSION:
-        raise ReadError(f"format version {version}, expected {ids.FORMAT_VERSION}")
-    if offset != ids.HEADER_SIZE + ids.RECORD_SIZE * count or offset + length > len(buffer):
-        raise ReadError("record count and data area do not match the buffer")
+        msg = f"format version {version}, expected {ids.FORMAT_VERSION}"
+        raise ReadError(msg)
+    # spec 03.1: the buffer ends exactly with the data area
+    if offset != ids.HEADER_SIZE + ids.RECORD_SIZE * count or offset + length != len(buffer):
+        msg = "record count and data area do not match the buffer"
+        raise ReadError(msg)
     area = buffer[offset : offset + length]
     events: list[Event] = []
     for i in range(count):
@@ -69,8 +74,10 @@ def read_events(buffer: bytes) -> tuple[int, list[Event]]:
         data = None
         if ty in _DATA_ALWAYS or (ty == _QUERY_RESULT and sub in _DATA_QUERIES):
             start, size = v[2], v[3]
-            if start + size > len(area):
-                raise ReadError(f"event {i}: DataRef outside the data area")
-            data = bytes(area[start : start + size])
+            # spec 03.5: with length 0 the offset is ignored
+            if size and start + size > len(area):
+                msg = f"event {i}: DataRef outside the data area"
+                raise ReadError(msg)
+            data = bytes(area[start : start + size]) if size else b""
         events.append(Event(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
     return flags, events
