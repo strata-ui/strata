@@ -84,10 +84,13 @@ impl<S: Source> Reader<'_, S> {
     }
 }
 
+// `start` and `end` map to CSS flex-start and flex-end: the default `start` then behaves like
+// the CSS initial value `normal` with reversed directions (docs/implementation-status.md).
+// In grid layout flex-start equals start.
 fn align(value: u32) -> tf::AlignItems {
     match value {
-        align_items::START => tf::AlignItems::START,
-        align_items::END => tf::AlignItems::END,
+        align_items::START => tf::AlignItems::FLEX_START,
+        align_items::END => tf::AlignItems::FLEX_END,
         align_items::CENTER => tf::AlignItems::CENTER,
         align_items::BASELINE => tf::AlignItems::BASELINE,
         _ => tf::AlignItems::STRETCH,
@@ -97,8 +100,8 @@ fn align(value: u32) -> tf::AlignItems {
 fn align_self_of(value: u32) -> Option<tf::AlignSelf> {
     match value {
         align_self::STRETCH => Some(tf::AlignSelf::STRETCH),
-        align_self::START => Some(tf::AlignSelf::START),
-        align_self::END => Some(tf::AlignSelf::END),
+        align_self::START => Some(tf::AlignSelf::FLEX_START),
+        align_self::END => Some(tf::AlignSelf::FLEX_END),
         align_self::CENTER => Some(tf::AlignSelf::CENTER),
         align_self::BASELINE => Some(tf::AlignSelf::BASELINE),
         _ => None,
@@ -107,20 +110,20 @@ fn align_self_of(value: u32) -> Option<tf::AlignSelf> {
 
 fn justify(value: u32) -> tf::JustifyContent {
     match value {
-        justify_content::END => tf::JustifyContent::END,
+        justify_content::END => tf::JustifyContent::FLEX_END,
         justify_content::CENTER => tf::JustifyContent::CENTER,
         justify_content::SPACE_BETWEEN => tf::JustifyContent::SPACE_BETWEEN,
         justify_content::SPACE_AROUND => tf::JustifyContent::SPACE_AROUND,
         justify_content::SPACE_EVENLY => tf::JustifyContent::SPACE_EVENLY,
         justify_content::STRETCH => tf::JustifyContent::STRETCH,
-        _ => tf::JustifyContent::START,
+        _ => tf::JustifyContent::FLEX_START,
     }
 }
 
 fn align_lines(value: u32) -> tf::AlignContent {
     match value {
-        align_content::START => tf::AlignContent::START,
-        align_content::END => tf::AlignContent::END,
+        align_content::START => tf::AlignContent::FLEX_START,
+        align_content::END => tf::AlignContent::FLEX_END,
         align_content::CENTER => tf::AlignContent::CENTER,
         align_content::SPACE_BETWEEN => tf::AlignContent::SPACE_BETWEEN,
         align_content::SPACE_AROUND => tf::AlignContent::SPACE_AROUND,
@@ -129,18 +132,21 @@ fn align_lines(value: u32) -> tf::AlignContent {
     }
 }
 
+/// Grid lines and spans beyond this are clamped; grid tracks are not supported yet and Taffy
+/// would create one implicit track per line (rule N6: bounded work for any input).
+const MAX_GRID_LINE: i32 = 1000;
+
 /// spec 04.1 `gridline`: start line, end line, span; 0 = auto, a span wins over the end line.
 fn placement(w: [u32; 4]) -> tf::Line<tf::GridPlacement> {
     let line_of = |word: u32| {
-        let index = i16::try_from(i32::from_ne_bytes(word.to_ne_bytes())).unwrap_or(0);
-        if index == 0 {
-            tf::GridPlacement::Auto
-        } else {
-            line(index)
+        let index = i32::from_ne_bytes(word.to_ne_bytes()).clamp(-MAX_GRID_LINE, MAX_GRID_LINE);
+        match i16::try_from(index) {
+            Ok(0) | Err(_) => tf::GridPlacement::Auto,
+            Ok(index) => line(index),
         }
     };
     let end = if w[2] > 0 {
-        span(u16::try_from(w[2]).unwrap_or(u16::MAX))
+        span(u16::try_from(w[2].min(MAX_GRID_LINE.unsigned_abs())).unwrap_or(1))
     } else {
         line_of(w[1])
     };
@@ -162,8 +168,6 @@ pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
             0.0
         },
     };
-    let node_type = src.node_type(id);
-    let absolute = r.u(prop::POSITION) == position::ABSOLUTE;
     let mut style = tf::Style {
         display: match r.u(prop::DISPLAY) {
             display::GRID => tf::Display::Grid,
@@ -178,107 +182,112 @@ pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
         } else {
             tf::Direction::Ltr
         },
-        // spec 11.4: every node is the containing block of its absolute children, and inset_*
-        // only act with position absolute
-        position: if absolute {
-            tf::Position::Absolute
-        } else {
-            tf::Position::Relative
-        },
-        inset: if absolute {
-            r.rect(
-                [
-                    prop::INSET_TOP,
-                    prop::INSET_RIGHT,
-                    prop::INSET_BOTTOM,
-                    prop::INSET_LEFT,
-                ],
-                Len::or_auto,
-            )
-        } else {
-            tf::Rect {
-                left: tf::LengthPercentageAuto::auto(),
-                right: tf::LengthPercentageAuto::auto(),
-                top: tf::LengthPercentageAuto::auto(),
-                bottom: tf::LengthPercentageAuto::auto(),
-            }
-        },
-        size: tf::Size {
-            width: r.len(prop::WIDTH).dimension(),
-            height: r.len(prop::HEIGHT).dimension(),
-        },
-        min_size: tf::Size {
-            width: r.len(prop::MIN_WIDTH).or_auto(),
-            height: r.len(prop::MIN_HEIGHT).or_auto(),
-        },
-        // `none` is auto in Taffy
-        max_size: tf::Size {
-            width: r.len(prop::MAX_WIDTH).or_auto(),
-            height: r.len(prop::MAX_HEIGHT).or_auto(),
-        },
-        aspect_ratio: Some(r.f(prop::ASPECT_RATIO)).filter(|a| a.is_finite() && *a > 0.0),
-        margin: r.rect(
-            [
-                prop::MARGIN_TOP,
-                prop::MARGIN_RIGHT,
-                prop::MARGIN_BOTTOM,
-                prop::MARGIN_LEFT,
-            ],
-            Len::or_auto,
-        ),
-        padding: r.rect(
-            [
-                prop::PADDING_TOP,
-                prop::PADDING_RIGHT,
-                prop::PADDING_BOTTOM,
-                prop::PADDING_LEFT,
-            ],
-            Len::or_zero,
-        ),
-        border: {
-            // `border_width` is a vec4 top, right, bottom, left in px
-            let w = src.fixed(id, prop::BORDER_WIDTH).map(f32::from_bits);
-            let px =
-                |v: f32| tf::LengthPercentage::length(if v.is_finite() { v.max(0.0) } else { 0.0 });
-            tf::Rect {
-                top: px(w[0]),
-                right: px(w[1]),
-                bottom: px(w[2]),
-                left: px(w[3]),
-            }
-        },
-        align_items: align(r.u(prop::ALIGN_ITEMS)),
-        align_self: align_self_of(r.u(prop::ALIGN_SELF)),
-        align_content: align_lines(r.u(prop::ALIGN_CONTENT)),
-        justify_content: justify(r.u(prop::JUSTIFY_CONTENT)),
-        gap: tf::Size {
-            width: r.len(prop::GAP_COLUMN).or_zero(),
-            height: r.len(prop::GAP_ROW).or_zero(),
-        },
-        flex_direction: match r.u(prop::FLEX_DIRECTION) {
-            flex_direction::COLUMN => tf::FlexDirection::Column,
-            flex_direction::ROW_REVERSE => tf::FlexDirection::RowReverse,
-            flex_direction::COLUMN_REVERSE => tf::FlexDirection::ColumnReverse,
-            _ => tf::FlexDirection::Row,
-        },
-        flex_wrap: match r.u(prop::FLEX_WRAP) {
-            flex_wrap::WRAP => tf::FlexWrap::Wrap,
-            flex_wrap::WRAP_REVERSE => tf::FlexWrap::WrapReverse,
-            _ => tf::FlexWrap::NoWrap,
-        },
-        flex_basis: r.len(prop::FLEX_BASIS).dimension(),
-        flex_grow: r.f(prop::FLEX_GROW).max(0.0),
-        flex_shrink: r.f(prop::FLEX_SHRINK).max(0.0),
-        grid_auto_flow: match r.u(prop::GRID_AUTO_FLOW) {
-            grid_auto_flow::COLUMN => tf::GridAutoFlow::Column,
-            grid_auto_flow::ROW_DENSE => tf::GridAutoFlow::RowDense,
-            grid_auto_flow::COLUMN_DENSE => tf::GridAutoFlow::ColumnDense,
-            _ => tf::GridAutoFlow::Row,
-        },
-        grid_column: placement(src.fixed(id, prop::GRID_COLUMN)),
-        grid_row: placement(src.fixed(id, prop::GRID_ROW)),
         ..tf::Style::default()
     };
+    position(&r, &mut style);
+    box_model(&r, &mut style);
+    flex_and_grid(&r, &mut style);
+    overflow_of(&r, src.node_type(id), &mut style);
+    style
+}
+
+/// spec 11.4: every node is the containing block of its absolute children, and `inset_*` only
+/// act with position absolute.
+fn position<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
+    if r.u(prop::POSITION) == position::ABSOLUTE {
+        style.position = tf::Position::Absolute;
+        style.inset = r.rect(
+            [
+                prop::INSET_TOP,
+                prop::INSET_RIGHT,
+                prop::INSET_BOTTOM,
+                prop::INSET_LEFT,
+            ],
+            Len::or_auto,
+        );
+    } else {
+        style.position = tf::Position::Relative;
+    }
+}
+
+fn box_model<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
+    style.size = tf::Size {
+        width: r.len(prop::WIDTH).dimension(),
+        height: r.len(prop::HEIGHT).dimension(),
+    };
+    style.min_size = tf::Size {
+        width: r.len(prop::MIN_WIDTH).or_auto(),
+        height: r.len(prop::MIN_HEIGHT).or_auto(),
+    };
+    // `none` is auto in Taffy
+    style.max_size = tf::Size {
+        width: r.len(prop::MAX_WIDTH).or_auto(),
+        height: r.len(prop::MAX_HEIGHT).or_auto(),
+    };
+    style.aspect_ratio = Some(r.f(prop::ASPECT_RATIO)).filter(|a| a.is_finite() && *a > 0.0);
+    style.margin = r.rect(
+        [
+            prop::MARGIN_TOP,
+            prop::MARGIN_RIGHT,
+            prop::MARGIN_BOTTOM,
+            prop::MARGIN_LEFT,
+        ],
+        Len::or_auto,
+    );
+    style.padding = r.rect(
+        [
+            prop::PADDING_TOP,
+            prop::PADDING_RIGHT,
+            prop::PADDING_BOTTOM,
+            prop::PADDING_LEFT,
+        ],
+        Len::or_zero,
+    );
+    // `border_width` is a vec4 top, right, bottom, left in px
+    let w = r.src.fixed(r.id, prop::BORDER_WIDTH).map(f32::from_bits);
+    let px = |v: f32| tf::LengthPercentage::length(if v.is_finite() { v.max(0.0) } else { 0.0 });
+    style.border = tf::Rect {
+        top: px(w[0]),
+        right: px(w[1]),
+        bottom: px(w[2]),
+        left: px(w[3]),
+    };
+}
+
+fn flex_and_grid<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
+    style.align_items = align(r.u(prop::ALIGN_ITEMS));
+    style.align_self = align_self_of(r.u(prop::ALIGN_SELF));
+    style.align_content = align_lines(r.u(prop::ALIGN_CONTENT));
+    style.justify_content = justify(r.u(prop::JUSTIFY_CONTENT));
+    style.gap = tf::Size {
+        width: r.len(prop::GAP_COLUMN).or_zero(),
+        height: r.len(prop::GAP_ROW).or_zero(),
+    };
+    style.flex_direction = match r.u(prop::FLEX_DIRECTION) {
+        flex_direction::COLUMN => tf::FlexDirection::Column,
+        flex_direction::ROW_REVERSE => tf::FlexDirection::RowReverse,
+        flex_direction::COLUMN_REVERSE => tf::FlexDirection::ColumnReverse,
+        _ => tf::FlexDirection::Row,
+    };
+    style.flex_wrap = match r.u(prop::FLEX_WRAP) {
+        flex_wrap::WRAP => tf::FlexWrap::Wrap,
+        flex_wrap::WRAP_REVERSE => tf::FlexWrap::WrapReverse,
+        _ => tf::FlexWrap::NoWrap,
+    };
+    style.flex_basis = r.len(prop::FLEX_BASIS).dimension();
+    style.flex_grow = r.f(prop::FLEX_GROW).max(0.0);
+    style.flex_shrink = r.f(prop::FLEX_SHRINK).max(0.0);
+    style.grid_auto_flow = match r.u(prop::GRID_AUTO_FLOW) {
+        grid_auto_flow::COLUMN => tf::GridAutoFlow::Column,
+        grid_auto_flow::ROW_DENSE => tf::GridAutoFlow::RowDense,
+        grid_auto_flow::COLUMN_DENSE => tf::GridAutoFlow::ColumnDense,
+        _ => tf::GridAutoFlow::Row,
+    };
+    style.grid_column = placement(r.src.fixed(r.id, prop::GRID_COLUMN));
+    style.grid_row = placement(r.src.fixed(r.id, prop::GRID_ROW));
+}
+
+fn overflow_of<S: Source>(r: &Reader<'_, S>, node_type: Option<NodeType>, style: &mut tf::Style) {
     if r.u(prop::OVERFLOW) == overflow::CLIP {
         style.overflow = tf::Point {
             x: tf::Overflow::Clip,
@@ -298,5 +307,4 @@ pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
         };
         style.scrollbar_width = 0.0;
     }
-    style
 }

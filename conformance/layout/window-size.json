@@ -1,0 +1,36 @@
+{
+  "id": "layout/window-size",
+  "spec": "11-layout.md#113-sizes-without-a-given-value",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 50] },
+        { "op": "QUERY", "node": 1, "kind": "node_rect", "request": 1 },
+        { "op": "QUERY", "node": 99, "kind": "node_rect", "request": 2 }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 60] },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 3 },
+        { "op": "DESTROY", "node": 2 },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "QUERY", "node": 1, "kind": "node_rect", "request": 4 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 2, "a": 1, "node": 99 },
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "rect": [0, 0, 100, 50] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 5, "node": 2 },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "rect": [0, 0, 200, 60] }
+  ]
+}

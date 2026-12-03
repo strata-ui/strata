@@ -142,7 +142,7 @@ pub struct Kernel {
     windows: BTreeMap<u32, windows::WindowModel>,
     ops: Vec<WindowOp>,
     /// Taffy's tree is not `Send`; layout runs only on the UI thread that created the kernel.
-    layout: ThreadBound<Layout>,
+    layout: ThreadBound<Option<Layout>>,
     layout_dirty: layout_pass::Dirty,
     layout_queries: Vec<layout_pass::PendingQuery>,
     /// Content size and scale factor per window, as the platform last reported them.
@@ -166,7 +166,7 @@ impl Kernel {
             renderer,
             windows: BTreeMap::new(),
             ops: Vec::new(),
-            layout: ThreadBound::new(Layout::default()),
+            layout: ThreadBound::new(Some(Layout::default())),
             layout_dirty: layout_pass::Dirty::default(),
             layout_queries: Vec::new(),
             window_metrics: HashMap::new(),
@@ -240,7 +240,7 @@ impl Kernel {
                 tree,
                 self.windows.clone(),
                 self.ops.len(),
-                self.layout_queries.len(),
+                (self.layout_queries.clone(), self.window_metrics.clone()),
             )
         });
         let mark = self.events.len();
@@ -265,7 +265,7 @@ impl Kernel {
             self.states = states;
             self.windows = windows;
             self.ops.truncate(ops);
-            self.layout_reset(queries);
+            self.layout_reset(queries.0, queries.1);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -427,6 +427,8 @@ impl Kernel {
         }
         if node_type == NodeType::Window {
             self.windows.insert(id.0, windows::WindowModel::default());
+            // a window is laid out even before it has children
+            self.layout_touch(slot, Some(prop::WINDOW_SIZE));
         }
         Ok(())
     }
@@ -453,7 +455,7 @@ impl Kernel {
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
             self.forget_window(d);
-            self.layout_removed(d.id.0);
+            self.layout_removed(d.slot, d.id.0);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;
@@ -470,6 +472,8 @@ impl Kernel {
             .map_err(|e| tree_diag(e, r.a))?;
         self.layout_rechild(old);
         self.layout_rechild(Some(parent));
+        // inherited properties (font_size for em, layout_direction) come from the new parent
+        self.layout_touch(child, None);
         Ok(())
     }
 
@@ -487,6 +491,8 @@ impl Kernel {
             .map_err(|e| tree_diag(e, r.a))?;
         self.layout_rechild(old);
         self.layout_rechild(Some(parent));
+        // inherited properties (font_size for em, layout_direction) come from the new parent
+        self.layout_touch(child, None);
         Ok(())
     }
 

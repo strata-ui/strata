@@ -1,7 +1,7 @@
 //! Frame stage 6 (spec 10.2): lays out changed subtrees, reports `LAYOUT` and answers queries
 //! with layout dependency (spec 09.1).
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use super::Kernel;
 use crate::context::events::Event;
@@ -10,13 +10,20 @@ use crate::nodes::Slot;
 use crate::schema::enums::{event_mask, query_status};
 use crate::schema::{NodeId, NodeType, PropertyInfo, event_type, prop, query_kind};
 
-/// What changed since the last layout pass.
+/// Dirty bits per node slot.
+const RESTYLE: u8 = 1;
+const SUBTREE: u8 = 2;
+const RECHILD: u8 = 4;
+
+/// What changed since the last layout pass. A bit per slot keeps marking free of allocations
+/// on the hot path of `SET`; the list holds each marked node once.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Dirty {
-    restyle: BTreeSet<u32>,
-    rechild: BTreeSet<u32>,
+    bits: Vec<u8>,
+    /// (slot index, node ID) of the marked nodes.
+    marked: Vec<(usize, u32)>,
     removed: Vec<u32>,
-    /// Re-read every node (inherited properties, rejected `STRICT` batches).
+    /// Re-read every node (rejected `STRICT` batches).
     all: bool,
     /// A window size or scale changed.
     windows: bool,
@@ -24,11 +31,24 @@ pub(super) struct Dirty {
 
 impl Dirty {
     fn any(&self) -> bool {
-        self.all
-            || self.windows
-            || !self.restyle.is_empty()
-            || !self.rechild.is_empty()
-            || !self.removed.is_empty()
+        self.all || self.windows || !self.marked.is_empty() || !self.removed.is_empty()
+    }
+
+    fn mark(&mut self, slot: usize, id: u32, bit: u8) {
+        if self.bits.len() <= slot {
+            self.bits.resize(slot + 1, 0);
+        }
+        if self.bits[slot] == 0 {
+            self.marked.push((slot, id));
+        }
+        self.bits[slot] |= bit;
+    }
+
+    /// Forgets the marks of a slot whose node was destroyed, so a reuse marks it afresh.
+    fn clear(&mut self, slot: usize) {
+        if let Some(b) = self.bits.get_mut(slot) {
+            *b = 0;
+        }
     }
 }
 
@@ -38,13 +58,16 @@ pub(super) struct PendingQuery {
     kind: u32,
     node: u32,
     request: u32,
+    /// The node was destroyed before the layout of the frame (spec 09.1).
+    cancelled: bool,
 }
 
 /// Whether a property feeds layout; inherited ones affect whole subtrees.
 fn affects_layout(id: u16) -> Option<bool> {
     match id {
-        prop::FONT_SIZE | prop::LAYOUT_DIRECTION => Some(true),
-        prop::BORDER_WIDTH | prop::SCROLL_AXIS => Some(false),
+        // inherited, or (`disabled`) a state of the whole subtree that selects variants
+        prop::FONT_SIZE | prop::LAYOUT_DIRECTION | prop::DISABLED => Some(true),
+        prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
             .map(|_| false),
@@ -76,34 +99,46 @@ impl layout::Source for Source<'_> {
 impl Kernel {
     /// A property of node `slot` changed (`None`: all of them).
     pub(super) fn layout_touch(&mut self, slot: Slot, p: Option<u16>) {
+        let bit = match p.map(affects_layout) {
+            Some(None) => return,
+            Some(Some(false)) => RESTYLE,
+            // inherited properties reach the whole subtree
+            Some(Some(true)) | None => SUBTREE,
+        };
         let id = self.nodes.id(slot).0;
-        match p.map(affects_layout) {
-            Some(None) => {}
-            Some(Some(false)) => {
-                self.layout_dirty.restyle.insert(id);
-            }
-            Some(Some(true)) | None => self.layout_dirty.all = true,
-        }
+        self.layout_dirty.mark(slot.index(), id, bit);
     }
 
     /// The children of `slot` changed.
     pub(super) fn layout_rechild(&mut self, slot: Option<Slot>) {
         if let Some(slot) = slot {
             let id = self.nodes.id(slot).0;
-            self.layout_dirty.rechild.insert(id);
+            self.layout_dirty.mark(slot.index(), id, RECHILD);
         }
     }
 
     /// A node was destroyed.
-    pub(super) fn layout_removed(&mut self, id: u32) {
+    pub(super) fn layout_removed(&mut self, slot: Slot, id: u32) {
+        self.layout_dirty.clear(slot.index());
+        // a node created again under the same ID later in the frame is a different node
+        for q in &mut self.layout_queries {
+            if q.node == id {
+                q.cancelled = true;
+            }
+        }
         self.layout_dirty.removed.push(id);
         self.window_metrics.remove(&id);
     }
 
     /// A `STRICT` batch was rolled back: start over from the restored tree.
-    pub(super) fn layout_reset(&mut self, queries: usize) {
+    pub(super) fn layout_reset(
+        &mut self,
+        queries: Vec<PendingQuery>,
+        metrics: HashMap<u32, ([f32; 2], f32)>,
+    ) {
         self.layout_dirty.all = true;
-        self.layout_queries.truncate(queries);
+        self.layout_queries = queries;
+        self.window_metrics = metrics;
     }
 
     /// A window reported its content size and scale.
@@ -118,16 +153,32 @@ impl Kernel {
         if kind != query_kind::NODE_RECT {
             return false;
         }
+        if self.nodes.slot(NodeId(node)).is_none() {
+            // a node that does not exist when the query is applied is not_found at once, like
+            // for node_state; cancelled is only for nodes destroyed later (spec 09.1)
+            let mut e = Event::new(event_type::QUERY_RESULT);
+            e.sub = u16::try_from(kind).unwrap_or(u16::MAX);
+            e.node = node;
+            e.b = request;
+            e.a = query_status::NOT_FOUND;
+            self.events.push(e);
+            return true;
+        }
         self.layout_queries.push(PendingQuery {
             kind,
             node,
             request,
+            cancelled: false,
         });
         true
     }
 
     /// Stage 6: lays out what changed, reports `LAYOUT` and answers waiting queries.
     pub fn layout(&mut self) {
+        // the tree lives on the UI thread; elsewhere everything waits for the next pass there
+        if self.layout.get_mut().is_none_or(|l| l.is_none()) {
+            return;
+        }
         if self.layout_dirty.any() {
             self.run_layout();
         }
@@ -137,9 +188,14 @@ impl Kernel {
             e.node = q.node;
             e.b = q.request;
             // spec 09.1: a node destroyed before the answer cancels the query
-            e.a = if self.nodes.slot(NodeId(q.node)).is_none() {
+            e.a = if q.cancelled || self.nodes.slot(NodeId(q.node)).is_none() {
                 query_status::CANCELLED
-            } else if let Some(rect) = self.layout.get_mut().and_then(|l| l.rect(q.node)) {
+            } else if let Some(rect) = self
+                .layout
+                .get_mut()
+                .and_then(|l| l.as_ref())
+                .and_then(|l| l.rect(q.node))
+            {
                 e.v = rect.to_bits();
                 query_status::OK
             } else {
@@ -151,25 +207,51 @@ impl Kernel {
     }
 
     fn run_layout(&mut self) {
-        let Some(mut tree) = self.layout.get_mut().map(std::mem::take) else {
+        let Some(mut tree) = self.layout.get_mut().and_then(Option::take) else {
             // not the UI thread: keep the changes for the next pass there
             return;
         };
-        let dirty = std::mem::take(&mut self.layout_dirty);
+        let mut dirty = std::mem::take(&mut self.layout_dirty);
         let src = Source(self);
         for id in &dirty.removed {
             tree.remove(*id);
         }
-        let live = |id: &&u32| self.nodes.slot(NodeId(**id)).is_some();
+        // a mark is current only while its slot still holds the node it was made for
+        let live: Vec<(u32, u8)> = dirty
+            .marked
+            .iter()
+            .filter(|(slot, id)| {
+                self.nodes
+                    .slot(NodeId(*id))
+                    .is_some_and(|s| s.index() == *slot)
+            })
+            .map(|&(slot, id)| (id, dirty.bits.get(slot).copied().unwrap_or(0)))
+            .collect();
         if dirty.all {
             tree.restyle_all(&src);
         } else {
-            for id in dirty.restyle.iter().filter(live) {
-                tree.restyle(&src, *id);
+            for &(id, bits) in &live {
+                if bits & SUBTREE != 0 {
+                    tree.restyle_subtree(&src, id);
+                } else if bits & RESTYLE != 0 {
+                    tree.restyle(&src, id);
+                }
             }
-            let rechild: Vec<u32> = dirty.rechild.iter().filter(live).copied().collect();
+            let rechild: Vec<u32> = live
+                .iter()
+                .filter(|(_, bits)| bits & RECHILD != 0)
+                .map(|(id, _)| *id)
+                .collect();
             tree.rechild(&src, &rechild);
         }
+        // reuse the buffers of the marks for the next frame
+        for &(slot, _) in &dirty.marked {
+            if let Some(b) = dirty.bits.get_mut(slot) {
+                *b = 0;
+            }
+        }
+        dirty.marked.clear();
+        dirty.removed.clear();
         let roots: Vec<(u32, [f32; 2], f32)> = self
             .windows
             .keys()
@@ -195,8 +277,11 @@ impl Kernel {
             })
             .collect();
         if let Some(slot) = self.layout.get_mut() {
-            *slot = tree;
+            *slot = Some(tree);
         }
+        self.layout_dirty.bits = dirty.bits;
+        self.layout_dirty.marked = dirty.marked;
+        self.layout_dirty.removed = dirty.removed;
         // spec 11.10: the border box in window coordinates after pixel snapping
         for (id, rect) in reports {
             let mut e = Event::new(event_type::LAYOUT);

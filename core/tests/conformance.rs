@@ -387,6 +387,7 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
     }
     // a rect in v (spec 04.1): x, y, width, height
     if let Some(rect) = want.get("rect").and_then(Json::as_array) {
+        assert_eq!(rect.len(), 4, "{id}: event {i}: a rect has four values");
         let got_rect = got.v.map(f32::from_bits);
         for (k, w) in rect.iter().enumerate() {
             let w = w.as_f64().unwrap();
