@@ -227,6 +227,10 @@ impl Kernel {
             })
             .map(|&(slot, id)| (id, dirty.bits.get(slot).copied().unwrap_or(0)))
             .collect();
+        // a node destroyed and created again in the same slot was marked twice
+        let mut live = live;
+        live.sort_unstable_by_key(|(id, _)| *id);
+        live.dedup_by_key(|(id, _)| *id);
         if dirty.all {
             tree.restyle_all(&src);
         } else {
