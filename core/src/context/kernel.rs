@@ -538,7 +538,7 @@ impl Kernel {
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
-        self.touch(slot, Some(prop_id));
+        self.touch(slot, prop_id);
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         Ok(dropped)
@@ -567,7 +567,7 @@ impl Kernel {
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
-        self.touch(slot, Some(r.prop));
+        self.touch(slot, r.prop);
         self.store.set(
             slot,
             PropertyId(r.prop),
@@ -589,8 +589,11 @@ impl Kernel {
         } else {
             Some(Self::mask(r.node, r.b)?)
         };
-        self.touch(slot, prop.map(|p| p.0));
+        // only what the reset actually changes may reach a window (a reset of a property that
+        // was never set must not undo what the user did to the window)
+        let before = self.window_spec(slot);
         self.store.reset(slot, prop, mask);
+        self.touch_changed(slot, before.as_ref());
         Ok(())
     }
 

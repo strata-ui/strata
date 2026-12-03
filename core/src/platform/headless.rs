@@ -94,22 +94,38 @@ impl Headless {
     }
 }
 
+/// The operating system the host runs on, for embedded mode.
+fn host_platform() -> u32 {
+    if cfg!(target_os = "windows") {
+        platform::WINDOWS
+    } else if cfg!(target_os = "macos") {
+        platform::MACOS
+    } else if cfg!(target_os = "ios") {
+        platform::IOS
+    } else if cfg!(target_os = "android") {
+        platform::ANDROID
+    } else if cfg!(target_family = "wasm") {
+        platform::WEB_CANVAS
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        // the host's toolkit prefers Wayland when a compositor is running
+        platform::LINUX_WAYLAND
+    } else {
+        platform::LINUX_X11
+    }
+}
+
 impl Backend for Headless {
     fn info(&self) -> PlatformInfo {
+        if self.embedded {
+            // no window of its own can appear yet, so no window features
+            return PlatformInfo {
+                platform: host_platform(),
+                features: 0,
+            };
+        }
         // feature bits 0 multiple windows, 26 full screen
-        let platform = if !self.embedded {
-            platform::HEADLESS
-        } else if cfg!(target_os = "windows") {
-            platform::WINDOWS
-        } else if cfg!(target_os = "macos") {
-            platform::MACOS
-        } else if cfg!(target_family = "wasm") {
-            platform::WEB_CANVAS
-        } else {
-            platform::LINUX_X11
-        };
         PlatformInfo {
-            platform,
+            platform: platform::HEADLESS,
             features: 1 | (1 << 26),
         }
     }
