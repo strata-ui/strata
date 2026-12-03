@@ -25,6 +25,23 @@ Commands the core knows from the schema but does not implement yet are skipped w
 
 Implemented queries: `node_state`, `capabilities`, `system_settings`. All others answer with status `unsupported`.
 
+## Phase 2
+
+Spec 29.4 names the content and the gate (a Strata view runs in a real PySide6 app) but, unlike phase 1, no order. This order follows the dependencies: each step builds on the ones before, ends runnable with green tests, and goes in as its own merge request.
+
+| No. | Step                                                                                                                          | Spec                       | Acceptance                                             | Status |
+| --- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------ | ------ |
+| 1   | Transforms: `translate`, `scale`, `rotate`, `skew`, `transform_origin` in scene, rendering and hit test                       | 07 (Transform), 13.1, 14.1 | render and interaction tests with transformed nodes    | open   |
+| 2   | Transitions and explicit animations: easing, interpolation, `SET_TRANSITION`, animation commands, time base, reduced motion   | 15                         | kernel and render tests on the manual clock            | open   |
+| 3   | Focus and keyboard: `focusable`, tab order, focus scopes, `FOCUS`/`KEY` events, shortcuts, focus state variants, mouse cursor | 13.3, 13.4, 13.6           | interaction tests for tab order, scopes and shortcuts  | open   |
+| 4   | `scroll`: offsets, wheel and drag, overscroll, scroll events and queries, virtualization                                      | 11, 13, 21                 | interaction and layout tests, `list_1m_scroll`         | open   |
+| 5   | `input`: editing, selection, caret, clipboard, IME composition                                                                | 12, 13, 17.5               | interaction tests; IME on hardware (27.3)              | open   |
+| 6   | Semantics tree with AccessKit: roles, names, states, actions, high contrast and scaling                                       | 18.1 to 18.5               | tree tests headless; screen readers on hardware (27.3) | open   |
+| 7   | Window title bar `extended` and window roles                                                                                  | 16.3, 16.4                 | kernel tests; window gestures on hardware (27.3)       | open   |
+| 8   | System materials (`backdrop`, Mica)                                                                                           | 17.2                       | kernel tests; materials on hardware (27.3)             | open   |
+| 9   | Embedded mode: host surfaces, input, focus and accessibility forwarding                                                       | 19.1 to 19.6               | C ABI tests with a test host                           | open   |
+| 10  | `strata-qt`: shared Qt core and the Python package for PySide6                                                                | 19.7 to 19.9               | the gate: a Strata view in a real PySide6 app          | open   |
+
 ## Open questions about the spec
 
 These need a decision (most of them an RFC, spec 29.3). Until then the core does what the second column says.
