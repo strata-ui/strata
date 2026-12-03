@@ -6,7 +6,8 @@ required-version = "==0.16.9"
 target-version = "py310" # minimum CPython of the bindings (spec 23.6)
 line-length = 100
 # strata repo only (no effect in satellites): the spec is Markdown, not Python code.
-extend-exclude = ["spec"]
+# Generated binding code is checked through its generator (rule N4); pyright still type-checks it.
+extend-exclude = ["spec", "**/_generated"]
 # Repository tooling may use Python 3.11 (tomllib); shipped binding code stays on 3.10.
 per-file-target-version = { "**/scripts/**" = "py311", "**/tools/**" = "py311" }
 
