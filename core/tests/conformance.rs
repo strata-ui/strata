@@ -82,6 +82,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Display" => enums::display::from_name(value),
         "Overflow" => enums::overflow::from_name(value),
         "ResourceKind" => enums::resource_kind::from_name(value),
+        "PixelFormat" => enums::pixel_format::from_name(value),
         "ObjectFit" => enums::object_fit::from_name(value),
         "ImageRendering" => enums::image_rendering::from_name(value),
         "Position" => enums::position::from_name(value),
@@ -282,6 +283,19 @@ impl Writer {
                 );
             }
             "RESOURCE_DESTROY" => self.rec(opcode::RESOURCE_DESTROY, 0, node, 0, 0, [0; 4]),
+            // spec 04.4 PixelWrite as hex bytes
+            "RESOURCE_WRITE" => {
+                let format = lookup_enum("PixelFormat", op["format"].as_str().unwrap()).unwrap();
+                let [offset, len] = self.data(&hex(op["data_hex"].as_str().unwrap()));
+                self.rec(
+                    opcode::RESOURCE_WRITE,
+                    0,
+                    node,
+                    format,
+                    0,
+                    [offset, len, 0, 0],
+                );
+            }
             "RAW" => {
                 let v: Vec<u32> = op.get("v").map_or(vec![0; 4], |v| {
                     v.as_array()
@@ -476,6 +490,8 @@ fn run(part: &str) {
         flags: init_flags::HEADLESS,
         app_id: "dev.strata.conformance".into(),
         app_name: "Conformance".into(),
+        // paths in cases are relative to the conformance directory
+        resource_root: Some(root().to_string_lossy().into_owned()),
         ..Config::default()
     };
     let cases = cases(part);

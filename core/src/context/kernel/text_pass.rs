@@ -166,11 +166,21 @@ impl Kernel {
 
     /// A font resource is ready (spec 12.1: registered fonts come first): every text is
     /// shaped and laid out again.
-    pub(super) fn text_font(&mut self, data: &std::sync::Arc<[u8]>) {
-        if let Some(engine) = self.text.get() {
+    /// Returns false when no face of the font could be read.
+    pub(super) fn text_font(&mut self, resource: u32, data: &std::sync::Arc<[u8]>) -> bool {
+        let any = self.text.get().is_some_and(|engine| {
             engine
                 .borrow_mut()
-                .register_font(std::sync::Arc::clone(data));
+                .register_font(resource, std::sync::Arc::clone(data))
+        });
+        self.layout_restyle_all();
+        any
+    }
+
+    /// A font resource was destroyed: its faces are no longer found.
+    pub(super) fn text_font_removed(&mut self, resource: u32) {
+        if let Some(engine) = self.text.get() {
+            engine.borrow_mut().unregister_font(resource);
         }
         self.layout_restyle_all();
     }

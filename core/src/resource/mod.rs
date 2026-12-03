@@ -15,8 +15,9 @@ pub const MAX_IMAGE_EDGE: u32 = 16384;
 /// Largest encoded resource the core accepts, the size of a command buffer (spec 05.7).
 pub const MAX_ENCODED: usize = 256 << 20;
 
-/// Pixels in decoding memory at most (the limit decoders allocate up to).
-const MAX_DECODE_ALLOC: u64 = 1 << 30;
+/// Decoded bytes at most, before the conversion to RGBA8: a 16384 x 16384 image with 16-bit
+/// RGBA fits. Larger images fail with `LIMIT_EXCEEDED` instead of being scaled (rule N6).
+const MAX_DECODED: u64 = 2 << 30;
 
 static NEXT_IMAGE: AtomicU64 = AtomicU64::new(1);
 
@@ -29,8 +30,8 @@ pub struct Image {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
-    /// `width * height * 4` bytes.
-    pub pixels: Arc<[u8]>,
+    /// `width * height * 4` bytes; shared until a write changes them.
+    pub pixels: Arc<Vec<u8>>,
 }
 
 impl PartialEq for Image {
@@ -45,7 +46,7 @@ impl Image {
             id: NEXT_IMAGE.fetch_add(1, Ordering::Relaxed),
             width,
             height,
-            pixels: pixels.into(),
+            pixels: Arc::new(pixels),
         }
     }
 }
@@ -108,29 +109,44 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
 }
 
 fn decode_image(bytes: &[u8]) -> Result<Loaded, LoadError> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| LoadError::Decode(e.to_string()))?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    reader.limits(limits);
-    let decoded = reader.decode().map_err(|e| match e {
+    use image::ImageDecoder as _;
+    let fail = |e: image::ImageError| match e {
         image::ImageError::Limits(_) => LoadError::Limit,
         other => LoadError::Decode(other.to_string()),
-    })?;
-    let (w, h) = (decoded.width(), decoded.height());
-    let scaled = w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE;
-    let decoded = if scaled {
-        // spec 05.7: scaled down while decoding
-        decoded.resize(
-            MAX_IMAGE_EDGE,
-            MAX_IMAGE_EDGE,
-            image::imageops::FilterType::Triangle,
-        )
-    } else {
-        decoded
     };
-    let rgba = decoded.into_rgba8();
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| LoadError::Decode(e.to_string()))?;
+    let mut decoder = reader.into_decoder().map_err(fail)?;
+    // the size is known before any pixel is decoded: bound the memory up front (spec 26.2)
+    let (w, h) = decoder.dimensions();
+    let bytes_per_pixel = u64::from(decoder.color_type().bytes_per_pixel());
+    if u64::from(w) * u64::from(h) * bytes_per_pixel.max(4) > MAX_DECODED {
+        return Err(LoadError::Limit);
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODED);
+    decoder.set_limits(limits).map_err(fail)?;
+    let rgba = image::DynamicImage::from_decoder(decoder)
+        .map_err(fail)?
+        .into_rgba8();
+    let scaled = w > MAX_IMAGE_EDGE || h > MAX_IMAGE_EDGE;
+    // spec 05.7: scaled down while decoding; `thumbnail` works in RGBA8 and allocates only
+    // the result, unlike the filtered resize
+    let rgba = if scaled {
+        let edge = f64::from(MAX_IMAGE_EDGE);
+        let s = (edge / f64::from(w)).min(edge / f64::from(h));
+        // the aspect ratio stays; both edges are at most the limit
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to 1..=16384"
+        )]
+        let fit = |v: u32| (f64::from(v) * s).round().clamp(1.0, edge) as u32;
+        image::imageops::thumbnail(&rgba, fit(w), fit(h))
+    } else {
+        rgba
+    };
     let (width, height) = rgba.dimensions();
     Ok(Loaded::Image(
         Image::new(width, height, premultiply(rgba.into_raw())),
@@ -144,84 +160,89 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 /// Applies a `PixelWrite` (spec 04.4) in `format` (enum `PixelFormat`) to `image`, or creates
-/// the image when there is none or the total size changes.
+/// the image when there is none or the total size changes. Pixels are changed in place when
+/// nothing else holds them; on an error `image` is left as it was.
 ///
 /// # Errors
 ///
 /// [`LoadError::Decode`] for a malformed write, [`LoadError::Limit`] for sizes above the limit.
-pub fn write(image: Option<&Image>, format: u32, data: &[u8]) -> Result<Image, LoadError> {
+pub fn write(image: &mut Option<Image>, format: u32, data: &[u8]) -> Result<(), LoadError> {
     let bad = |what: &str| LoadError::Decode(format!("PixelWrite: {what}"));
     let header: Vec<u32> = (0..8)
         .map(|i| word(data, 4 * i))
         .collect::<Option<_>>()
         .ok_or_else(|| bad("header shorter than 32 bytes"))?;
-    let [iw, ih, x, y, w, h, stride, _] = header[..] else {
+    let [iw, ih, rect_x, rect_y, rect_w, rect_h, stride, _] = header[..] else {
         return Err(bad("header"));
     };
     if iw > MAX_IMAGE_EDGE || ih > MAX_IMAGE_EDGE {
         return Err(LoadError::Limit);
     }
-    if x.checked_add(w).is_none_or(|r| r > iw) || y.checked_add(h).is_none_or(|b| b > ih) {
+    if rect_x.checked_add(rect_w).is_none_or(|r| r > iw)
+        || rect_y.checked_add(rect_h).is_none_or(|b| b > ih)
+    {
         return Err(bad("sub-rectangle outside the image"));
     }
-    let bpp: u32 = if format == pixel_format::R8_ALPHA {
-        1
-    } else {
-        4
+    let bpp: u32 = match format {
+        pixel_format::R8_ALPHA => 1,
+        pixel_format::RGBA8_SRGB | pixel_format::BGRA8_SRGB | pixel_format::RGBA8_SRGB_PREMUL => 4,
+        _ => return Err(bad("unknown pixel format")),
     };
-    if !matches!(
-        format,
-        pixel_format::RGBA8_SRGB
-            | pixel_format::BGRA8_SRGB
-            | pixel_format::RGBA8_SRGB_PREMUL
-            | pixel_format::R8_ALPHA
-    ) {
-        return Err(bad("unknown pixel format"));
-    }
-    if stride < w * bpp {
+    // all sizes are at most 16384 x 16384 x 4, but the arithmetic stays checked for 32-bit
+    // targets (web)
+    let to = |v: u64| usize::try_from(v).map_err(|_| LoadError::Limit);
+    let row_bytes = u64::from(rect_w) * u64::from(bpp);
+    if u64::from(stride) < row_bytes {
         return Err(bad("stride shorter than a row"));
     }
-    let to = |v: u32| usize::try_from(v).map_err(|_| LoadError::Limit);
-    let (iw_, ih_, x_, y_, w_, h_, stride_, bpp_) = (
-        to(iw)?,
-        to(ih)?,
-        to(x)?,
-        to(y)?,
-        to(w)?,
-        to(h)?,
-        to(stride)?,
-        to(bpp)?,
-    );
+    let needed = to(u64::from(stride) * u64::from(rect_h))?;
     let pixels = data.get(32..).unwrap_or_default();
-    if pixels.len() < stride_ * h_ {
+    if pixels.len() < needed {
         return Err(bad("fewer pixel bytes than stride * height"));
     }
-    let mut out: Vec<u8> = match image {
-        Some(img) if img.width == iw && img.height == ih => img.pixels.to_vec(),
-        _ => vec![0; iw_ * ih_ * 4],
+    let total = to(u64::from(iw) * u64::from(ih) * 4)?;
+    let (iw_, x_, y_, stride_, bpp_) = (
+        to(iw.into())?,
+        to(rect_x.into())?,
+        to(rect_y.into())?,
+        to(stride.into())?,
+        to(bpp.into())?,
+    );
+    let (row_px, rows) = (to(rect_w.into())?, to(rect_h.into())?);
+    // everything is checked: from here on the write cannot fail
+    let mut buffer = match image.take() {
+        Some(img) if img.width == iw && img.height == ih => img.pixels,
+        _ => Arc::new(vec![0; total]),
     };
-    for row in 0..h_ {
-        for col in 0..w_ {
-            let src = &pixels[row * stride_ + col * bpp_..][..bpp_];
+    let out = Arc::make_mut(&mut buffer);
+    for row in 0..rows {
+        let src = &pixels[row * stride_..row * stride_ + row_px * bpp_];
+        let at = ((y_ + row) * iw_ + x_) * 4;
+        let dst = &mut out[at..at + row_px * 4];
+        for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(bpp_)) {
             let rgba = match format {
-                pixel_format::RGBA8_SRGB => premultiply(src.to_vec()),
-                pixel_format::BGRA8_SRGB => premultiply(vec![src[2], src[1], src[0], src[3]]),
+                pixel_format::RGBA8_SRGB => [p[0], p[1], p[2], p[3]],
+                pixel_format::BGRA8_SRGB => [p[2], p[1], p[0], p[3]],
+                // premultiplied channels cannot exceed alpha
                 pixel_format::RGBA8_SRGB_PREMUL => {
-                    // premultiplied channels cannot exceed alpha
-                    src[..3]
-                        .iter()
-                        .map(|c| (*c).min(src[3]))
-                        .chain([src[3]])
-                        .collect()
+                    d.copy_from_slice(&[p[0].min(p[3]), p[1].min(p[3]), p[2].min(p[3]), p[3]]);
+                    continue;
                 }
                 // r8_alpha: white with this alpha, for masks and icons that are tinted
-                _ => vec![src[0], src[0], src[0], src[0]],
+                _ => [255, 255, 255, p[0]],
             };
-            let at = ((y_ + row) * iw_ + x_ + col) * 4;
-            out[at..at + 4].copy_from_slice(&rgba);
+            let alpha = u16::from(rgba[3]);
+            let pm = |c: u8| u8::try_from((u16::from(c) * alpha + 127) / 255).unwrap_or(u8::MAX);
+            d.copy_from_slice(&[pm(rgba[0]), pm(rgba[1]), pm(rgba[2]), rgba[3]]);
         }
     }
-    Ok(Image::new(iw, ih, out))
+    *image = Some(Image {
+        id: NEXT_IMAGE.fetch_add(1, Ordering::Relaxed),
+        width: iw,
+        height: ih,
+        pixels: buffer,
+    });
+    Ok(())
 }
 
 #[cfg(test)]

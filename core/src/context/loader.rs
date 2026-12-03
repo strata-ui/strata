@@ -5,7 +5,9 @@
 //! tests see `RESOURCE_READY` at a fixed point (spec 27.1).
 
 use std::collections::VecDeque;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,8 +24,23 @@ pub(super) struct Loader {
 }
 
 struct Worker {
-    jobs: Sender<LoadJob>,
+    /// `None` once the loader is dropped, which ends the thread.
+    jobs: Option<Sender<LoadJob>>,
     done: Arc<Mutex<VecDeque<LoadResult>>>,
+    /// Set when the context goes: queued jobs are skipped.
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.jobs = None;
+        // at most the job that is running is finished; the waker is not called after this
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 impl std::fmt::Debug for Loader {
@@ -34,33 +51,76 @@ impl std::fmt::Debug for Loader {
     }
 }
 
+/// Percent-decoding of a `file:` URL path (RFC 3986).
+fn percent_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let hi = char::from(bytes.next()?).to_digit(16)?;
+            let lo = char::from(bytes.next()?).to_digit(16)?;
+            out.push(u8::try_from(hi * 16 + lo).ok()?);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The local path of a `file:` URL; `None` for other schemes and remote hosts.
+fn file_url(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    // only an empty host or localhost is local: file://server/x would be network access
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let path = percent_decode(path)?;
+    // file:///C:/x on Windows
+    Some(PathBuf::from(if cfg!(windows) {
+        path.trim_start_matches('/')
+    } else {
+        &path
+    }))
+}
+
 /// Reads the data of a resource. Native contexts support files and `file:` URLs; the core
-/// opens no network connection (rule N7).
+/// opens no network connection (rule N7), so UNC paths and remote hosts are refused.
 fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
     let path = match source {
         Source::Bytes(bytes) => return Ok(Arc::clone(bytes)),
         Source::Path(p) => PathBuf::from(p),
-        Source::Url(url) => match url.strip_prefix("file://") {
-            // file:///C:/x on Windows, file:///x elsewhere
-            Some(rest) if cfg!(windows) => PathBuf::from(rest.trim_start_matches('/')),
-            Some(rest) => PathBuf::from(rest),
-            None => {
-                return Err(LoadError::Unsupported(format!(
-                    "only file: URLs are supported natively, not {url}"
-                )));
-            }
-        },
+        Source::Url(url) => file_url(url).ok_or_else(|| {
+            LoadError::Unsupported(format!("only local file: URLs are supported, not {url}"))
+        })?,
     };
     let path = match root {
         Some(root) if path.is_relative() => root.join(path),
         _ => path,
     };
+    let text = path.to_string_lossy();
+    if text.starts_with("\\\\") || text.starts_with("//") {
+        return Err(LoadError::Unsupported(format!(
+            "{text}: network paths are not loaded (rule N7)"
+        )));
+    }
     let fail = |e: std::io::Error| LoadError::Decode(format!("{}: {e}", path.display()));
-    let len = std::fs::metadata(&path).map_err(fail)?.len();
-    if len > MAX_ENCODED as u64 {
+    let file = std::fs::File::open(&path).map_err(fail)?;
+    // devices and pipes (/dev/zero, CON) never end; only regular files are read
+    if !file.metadata().map_err(fail)?.is_file() {
+        return Err(LoadError::Decode(format!(
+            "{}: not a regular file",
+            path.display()
+        )));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_ENCODED as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() > MAX_ENCODED {
         return Err(LoadError::Limit);
     }
-    std::fs::read(&path).map(Arc::from).map_err(fail)
+    Ok(Arc::from(bytes))
 }
 
 fn run(root: Option<&Path>, job: &LoadJob) -> LoadResult {
@@ -95,7 +155,11 @@ impl Loader {
             match &self.worker {
                 Some(w) => {
                     // a worker that is gone (it panicked) leaves the job to this thread
-                    if let Err(mpsc::SendError(job)) = w.jobs.send(job) {
+                    let sent = match &w.jobs {
+                        Some(tx) => tx.send(job).map_err(|mpsc::SendError(job)| job),
+                        None => Err(job),
+                    };
+                    if let Err(job) = sent {
                         now.push(run(self.root.as_deref(), &job));
                     }
                 }
@@ -123,21 +187,32 @@ impl Worker {
     fn spawn(waker: Waker, root: Option<PathBuf>) -> Option<Self> {
         let (jobs, rx) = mpsc::channel::<LoadJob>();
         let done = Arc::new(Mutex::new(VecDeque::new()));
-        let out = Arc::clone(&done);
-        std::thread::Builder::new()
+        let stop = Arc::new(AtomicBool::new(false));
+        let (out, halt) = (Arc::clone(&done), Arc::clone(&stop));
+        let thread = std::thread::Builder::new()
             .name("strata-loader".into())
             .spawn(move || {
                 // ends when the loader and with it the sender is dropped
                 for job in rx {
+                    if halt.load(Ordering::Acquire) {
+                        break;
+                    }
                     let result = run(root.as_deref(), &job);
                     out.lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .push_back(result);
-                    waker();
+                    if !halt.load(Ordering::Acquire) {
+                        waker();
+                    }
                 }
             })
             .ok()?;
-        Some(Self { jobs, done })
+        Some(Self {
+            jobs: Some(jobs),
+            done,
+            stop,
+            thread: Some(thread),
+        })
     }
 }
 
@@ -148,6 +223,25 @@ mod tests {
 
     use super::*;
     use crate::schema::enums::resource_kind;
+
+    #[test]
+    fn file_urls_are_local_only() {
+        assert!(
+            file_url("file:///tmp/a%20b.png")
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("a b.png")
+        );
+        assert!(file_url("file://localhost/tmp/x.png").is_some());
+        assert!(
+            file_url("file://server/share/x.png").is_none(),
+            "remote host"
+        );
+        assert!(file_url("https://example.invalid/x.png").is_none());
+        assert!(file_url("file:///bad%zz").is_none());
+        let unc = read(None, &Source::Path("//server/share/x.png".into()));
+        assert!(matches!(unc, Err(LoadError::Unsupported(_))), "{unc:?}");
+    }
 
     #[test]
     fn the_worker_reads_files_relative_to_the_root() {

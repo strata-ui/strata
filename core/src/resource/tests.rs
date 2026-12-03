@@ -54,33 +54,101 @@ fn pixel_write(iw: u32, ih: u32, rect: [u32; 4], stride: u32, pixels: &[u8]) -> 
 
 #[test]
 fn writes_sub_rectangles_in_every_format() {
+    let mut img = None;
     let full = pixel_write(2, 2, [0, 0, 2, 2], 8, &[0; 16]);
-    let img = write(None, pixel_format::RGBA8_SRGB, &full).unwrap();
+    write(&mut img, pixel_format::RGBA8_SRGB, &full).unwrap();
+    let first = img.clone().unwrap();
     let part = pixel_write(2, 2, [1, 1, 1, 1], 4, &[10, 20, 30, 255]);
-    let img2 = write(Some(&img), pixel_format::BGRA8_SRGB, &part).unwrap();
-    assert_ne!(img.id, img2.id);
-    assert_eq!(&img2.pixels[12..16], &[30, 20, 10, 255]);
+    write(&mut img, pixel_format::BGRA8_SRGB, &part).unwrap();
+    let second = img.clone().unwrap();
+    assert_ne!(first.id, second.id, "caches see the change");
+    assert_eq!(
+        &first.pixels[12..16],
+        &[0; 4],
+        "a shared image is not changed in place"
+    );
+    assert_eq!(&second.pixels[12..16], &[30, 20, 10, 255]);
     let alpha = pixel_write(2, 2, [0, 0, 1, 1], 1, &[200]);
-    let img3 = write(Some(&img2), pixel_format::R8_ALPHA, &alpha).unwrap();
-    assert_eq!(&img3.pixels[..4], &[200; 4]);
+    write(&mut img, pixel_format::R8_ALPHA, &alpha).unwrap();
+    assert_eq!(&img.as_ref().unwrap().pixels[..4], &[200; 4]);
     let premul = pixel_write(2, 2, [0, 1, 1, 1], 4, &[255, 0, 0, 100]);
-    let img4 = write(Some(&img3), pixel_format::RGBA8_SRGB_PREMUL, &premul).unwrap();
-    assert_eq!(&img4.pixels[8..12], &[100, 0, 0, 100], "clamped to alpha");
+    write(&mut img, pixel_format::RGBA8_SRGB_PREMUL, &premul).unwrap();
+    assert_eq!(
+        &img.as_ref().unwrap().pixels[8..12],
+        &[100, 0, 0, 100],
+        "clamped to alpha"
+    );
+    // a failed write leaves the image alone
+    let before = img.clone();
+    assert!(write(&mut img, pixel_format::RGBA8_SRGB, &[0; 8]).is_err());
+    assert_eq!(img, before);
 }
 
 #[test]
 fn rejects_malformed_writes() {
     let fmt = pixel_format::RGBA8_SRGB;
-    assert!(write(None, fmt, &[0; 31]).is_err(), "short header");
+    assert!(write(&mut None, fmt, &[0; 31]).is_err(), "short header");
     let outside = pixel_write(2, 2, [1, 1, 2, 1], 8, &[0; 8]);
-    assert!(write(None, fmt, &outside).is_err());
+    assert!(write(&mut None, fmt, &outside).is_err());
     let overflow = pixel_write(2, 2, [u32::MAX, 0, 2, 1], 8, &[0; 8]);
-    assert!(write(None, fmt, &overflow).is_err());
+    assert!(write(&mut None, fmt, &overflow).is_err());
     let short = pixel_write(2, 2, [0, 0, 2, 2], 8, &[0; 15]);
-    assert!(write(None, fmt, &short).is_err());
+    assert!(write(&mut None, fmt, &short).is_err());
     let narrow = pixel_write(2, 2, [0, 0, 2, 1], 4, &[0; 8]);
-    assert!(write(None, fmt, &narrow).is_err(), "stride below a row");
+    assert!(
+        write(&mut None, fmt, &narrow).is_err(),
+        "stride below a row"
+    );
     let huge = pixel_write(MAX_IMAGE_EDGE + 1, 1, [0, 0, 0, 0], 0, &[]);
-    assert_eq!(write(None, fmt, &huge).unwrap_err(), LoadError::Limit);
-    assert!(write(None, 99, &pixel_write(1, 1, [0, 0, 1, 1], 4, &[0; 4])).is_err());
+    assert_eq!(write(&mut None, fmt, &huge).unwrap_err(), LoadError::Limit);
+    assert!(write(&mut None, 99, &pixel_write(1, 1, [0, 0, 1, 1], 4, &[0; 4])).is_err());
+}
+
+/// A PNG whose header claims `w` x `h` RGBA16 pixels with almost no data.
+fn huge_png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let chunk = |out: &mut Vec<u8>, kind: &[u8], body: &[u8]| {
+        out.extend(u32::try_from(body.len()).unwrap().to_be_bytes());
+        let mut crc_input = kind.to_vec();
+        crc_input.extend(body);
+        out.extend(&crc_input);
+        out.extend(crc32(&crc_input).to_be_bytes());
+    };
+    let mut ihdr = Vec::new();
+    ihdr.extend(w.to_be_bytes());
+    ihdr.extend(h.to_be_bytes());
+    ihdr.extend([16, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    // an empty zlib stream: the decoder needs an IDAT before it reports the size
+    chunk(
+        &mut out,
+        b"IDAT",
+        &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+    );
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for b in bytes {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+#[test]
+fn oversized_images_fail_before_allocating() {
+    // 40000 x 40000 RGBA16 would need 12.8 GB; the limit is checked from the header
+    let start = std::time::Instant::now();
+    let result = decode(resource_kind::IMAGE, &huge_png_header(40_000, 40_000));
+    assert_eq!(result.unwrap_err(), LoadError::Limit);
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
 }
