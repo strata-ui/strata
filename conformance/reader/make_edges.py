@@ -44,6 +44,10 @@ malformed = {
     "trailing.bin": buffer(ok, text) + b"\0\0\0\0",
     # a record count whose records do not fit the data offset
     "count.bin": buffer(ok, text, count=0x0800_0001),
+    # a DataRef past the end of the data area
+    "ref_range.bin": buffer([(DIAGNOSTIC, 1, 3, 0, 2, (5, 0x0010, 4, 8))], text),
+    # a header whose data area reaches past the buffer
+    "short.bin": buffer(ok, text)[:-4],
     # a DataRef whose end overflows 32 bits
     "ref_overflow.bin": buffer([(DIAGNOSTIC, 1, 3, 0, 2, (5, 0x0010, 0xFFFF_FFFC, 8))], text),
 }

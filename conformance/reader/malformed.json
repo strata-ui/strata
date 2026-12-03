@@ -1,5 +1,5 @@
 {
   "id": "reader/malformed",
   "spec": "03-buffer-format.md#31-header",
-  "rejected": ["trailing.bin", "count.bin", "ref_overflow.bin"]
+  "rejected": ["trailing.bin", "count.bin", "ref_overflow.bin", "ref_range.bin", "short.bin"]
 }

@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use serde_json::Value as Json;
-use strata_binding::{Batch, Value, ids, read_events};
+use strata_binding::{Batch, BulkError, Value, ids, read_events};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance")
@@ -153,7 +153,7 @@ fn writer() {
                         .collect();
                     if ty == "f32" {
                         let values: Vec<f32> = entries.iter().map(|e| f(&e[1])).collect();
-                        b.set_bulk_f32(pid, &nodes, &values, state(op));
+                        b.set_bulk_f32(pid, &nodes, &values, state(op)).unwrap();
                     } else {
                         let values: Vec<[f32; 4]> = entries
                             .iter()
@@ -162,7 +162,7 @@ fn writer() {
                                 [c[0], c[1], c[2], c[3]]
                             })
                             .collect();
-                        b.set_bulk_f32x4(pid, &nodes, &values, state(op));
+                        b.set_bulk_f32x4(pid, &nodes, &values, state(op)).unwrap();
                     }
                 }
                 "WINDOW_ACTION" => {
@@ -247,4 +247,28 @@ fn malformed_buffers_are_errors() {
     let at = 32 + 32 + 24;
     buf[at] = 0xff;
     assert!(read_events(&buf).is_err());
+}
+
+#[test]
+fn bulk_helpers_check_type_and_lengths() {
+    let mut b = Batch::new(0, 0);
+    let (opacity, _) = prop("opacity");
+    let (color, _) = prop("background_color");
+    let (width, _) = prop("width");
+    assert_eq!(
+        b.set_bulk_f32(opacity, &[1, 2], &[0.5], 0).err(),
+        Some(BulkError::Lengths)
+    );
+    assert_eq!(
+        b.set_bulk_f32(color, &[1], &[0.5], 0).err(),
+        Some(BulkError::WrongType(color))
+    );
+    assert_eq!(
+        b.set_bulk_f32x4(opacity, &[1], &[[0.0; 4]], 0).err(),
+        Some(BulkError::WrongType(opacity))
+    );
+    assert!(
+        b.set_bulk_length(width, &[1], &[3.0], ids::unit::PX, 0)
+            .is_ok()
+    );
 }

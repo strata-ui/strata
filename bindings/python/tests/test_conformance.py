@@ -128,3 +128,22 @@ def test_malformed_buffers_are_errors() -> None:
     buf = bytearray((ROOT / "reader" / "basic.bin").read_bytes())
     buf[8] = 200
     assert _raises(bytes(buf))
+
+
+def test_bulk_helpers_check_type_and_lengths() -> None:
+    """Wrong property types and columns of the wrong length raise ValueError."""
+    batch = Batch()
+    opacity = ids.PROPERTIES["opacity"][0]
+    color = ids.PROPERTIES["background_color"][0]
+    for call in (
+        lambda: batch.set_bulk_f32(opacity, [1, 2], [0.5]),
+        lambda: batch.set_bulk_f32(color, [1], [0.5]),
+        lambda: batch.set_bulk_length(opacity, [1], [0.5]),
+        lambda: batch.set_bulk_f32x4(opacity, [1], ([0.0], [0.0], [0.0], [0.0])),
+    ):
+        try:
+            call()
+        except ValueError:
+            continue
+        msg = "expected ValueError"
+        raise AssertionError(msg)
