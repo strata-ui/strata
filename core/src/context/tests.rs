@@ -291,3 +291,39 @@ fn shutdown_works_after_a_poisoned_lock() {
             .is_none()
     );
 }
+
+#[test]
+fn frames_are_drawn_only_after_visible_changes() {
+    use crate::schema::{enums::window_action as act, opcode, prop};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    b.create(1, nt::WINDOW);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [8.0f32.to_bits(), 8.0f32.to_bits(), 0, 0],
+    );
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    run(&ctx, &b);
+    let first = ctx.window_frame(1).expect("a shown window is drawn");
+    assert_eq!((first.width, first.height), (8, 8));
+    // spec 10.3: no frame without changes, and none for properties nobody sees
+    {
+        let mut k = ctx.kernel().unwrap();
+        k.forget_frames();
+    }
+    let mut b = Buf::new(2);
+    b.flags = crate::parser::flags::QUIET;
+    b.rec(opcode::MARK, 0, 0, 1, 0, [0; 4]);
+    run(&ctx, &b);
+    assert!(ctx.window_frame(1).is_none(), "an idle frame draws nothing");
+    // a paint-only property draws the window again
+    let mut b = Buf::new(3);
+    b.flags = crate::parser::flags::QUIET;
+    b.set(1, prop::BACKGROUND_COLOR, 0, [0, 0, 0, 1.0f32.to_bits()]);
+    run(&ctx, &b);
+    let black = ctx.window_frame(1).expect("drawn again");
+    assert_eq!(&black.rgba[..4], &[0, 0, 0, 255]);
+}

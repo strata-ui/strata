@@ -203,6 +203,7 @@ impl Kernel {
                 if show || model.open {
                     model.open = true;
                     model.visible = show;
+                    self.repaint.insert(r.node);
                 }
                 return Ok(());
             }
@@ -246,6 +247,23 @@ impl Kernel {
             self.ops.push(WindowOp::Request(r.node, request));
         }
         Ok(())
+    }
+
+    /// Whether a window is open and shown, so that it is drawn.
+    pub(super) fn is_shown(&self, id: u32) -> bool {
+        self.windows.get(&id).is_some_and(|m| m.open && m.visible)
+    }
+
+    /// The window a node belongs to, walking up the tree.
+    pub(super) fn window_of(&self, id: u32) -> Option<u32> {
+        let mut cur = self.nodes.slot(NodeId(id));
+        while let Some(slot) = cur {
+            if self.nodes.node_type(slot) == Some(NodeType::Window) {
+                return Some(self.nodes.id(slot).0);
+            }
+            cur = self.nodes.parent(slot);
+        }
+        None
     }
 
     /// Operations for the platform since the last call, in order.

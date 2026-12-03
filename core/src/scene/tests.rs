@@ -1,0 +1,165 @@
+use std::collections::HashMap;
+
+use super::*;
+use crate::schema::{DefaultValue, PropertyInfo};
+
+#[derive(Default)]
+struct Tree {
+    children: HashMap<u32, Vec<u32>>,
+    props: HashMap<(u32, u16), [u32; 4]>,
+    rects: HashMap<u32, Rect>,
+}
+
+impl Tree {
+    fn node(&mut self, id: u32, rect: [f32; 4], children: &[u32]) -> &mut Self {
+        let [x, y, width, height] = rect;
+        self.rects.insert(
+            id,
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        );
+        self.children.insert(id, children.to_vec());
+        self
+    }
+
+    fn set(&mut self, id: u32, p: u16, v: [f32; 4]) -> &mut Self {
+        self.props.insert((id, p), v.map(f32::to_bits));
+        self
+    }
+
+    fn set_u(&mut self, id: u32, p: u16, v: u32) -> &mut Self {
+        self.props.insert((id, p), [v, 0, 0, 0]);
+        self
+    }
+}
+
+impl Source for Tree {
+    fn children(&self, id: u32) -> Vec<u32> {
+        self.children.get(&id).cloned().unwrap_or_default()
+    }
+
+    fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
+        self.props.get(&(id, p)).copied().unwrap_or_else(|| {
+            match PropertyInfo::get(p).map(|i| i.default) {
+                Some(DefaultValue::Fixed(w)) => w,
+                _ => [0; 4],
+            }
+        })
+    }
+
+    fn rect(&self, id: u32) -> Option<Rect> {
+        self.rects.get(&id).copied()
+    }
+}
+
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+#[test]
+fn background_border_and_paint_order() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2, 3])
+        .node(2, [0.0, 0.0, 10.0, 10.0], &[])
+        .node(3, [10.0, 0.0, 10.0, 10.0], &[]);
+    t.set(2, prop::BACKGROUND_COLOR, RED)
+        .set(2, prop::BORDER_WIDTH, [1.0; 4])
+        .set(2, prop::BORDER_COLOR, BLUE)
+        .set(3, prop::BACKGROUND_COLOR, BLUE)
+        // z_index moves node 2 above node 3
+        .set_u(2, prop::Z_INDEX, 1);
+    let s = build(&t, 1);
+    let kinds: Vec<&str> = s
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Fill(_, c) if *c == BLUE => "fill-blue",
+            Item::Fill(..) => "fill-red",
+            Item::Border(..) => "border",
+            Item::Push { .. } => "push",
+            Item::Pop => "pop",
+        })
+        .collect();
+    assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);
+}
+
+#[test]
+fn opacity_and_clip_make_balanced_layers() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2])
+        .node(2, [0.0, 0.0, 50.0, 50.0], &[3])
+        .node(3, [0.0, 0.0, 80.0, 80.0], &[]);
+    t.set(2, prop::OPACITY, [0.5, 0.0, 0.0, 0.0])
+        .set_u(2, prop::OVERFLOW, overflow::CLIP)
+        .set(2, prop::BORDER_WIDTH, [5.0; 4])
+        .set(3, prop::BACKGROUND_COLOR, RED);
+    let s = build(&t, 1);
+    let clip = Shape {
+        rect: Rect {
+            x: 5.0,
+            y: 5.0,
+            width: 40.0,
+            height: 40.0,
+        },
+        radii: [0.0; 4],
+    };
+    assert_eq!(
+        s.items,
+        [
+            Item::Push {
+                opacity: 0.5,
+                clip: None
+            },
+            Item::Push {
+                opacity: 1.0,
+                clip: Some(clip)
+            },
+            Item::Fill(
+                Shape {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 80.0,
+                        height: 80.0
+                    },
+                    radii: [0.0; 4]
+                },
+                RED
+            ),
+            Item::Pop,
+            Item::Pop,
+        ]
+    );
+}
+
+#[test]
+fn invisible_and_unplaced_subtrees_draw_nothing() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2, 4])
+        .node(2, [0.0, 0.0, 10.0, 10.0], &[3])
+        .node(3, [0.0, 0.0, 10.0, 10.0], &[]);
+    t.children.insert(4, Vec::new());
+    t.set_u(2, prop::VISIBLE, 0)
+        .set(3, prop::BACKGROUND_COLOR, RED)
+        .set(4, prop::BACKGROUND_COLOR, RED);
+    assert!(build(&t, 1).items.is_empty());
+}
+
+#[test]
+fn radii_shrink_together_when_they_overlap() {
+    let r = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 100.0,
+    };
+    let bits = |v: [f32; 4]| v.map(f32::to_bits);
+    assert_eq!(
+        bits(fit_radii(r, [10.0, 10.0, 0.0, 0.0])),
+        bits([5.0, 5.0, 0.0, 0.0])
+    );
+    assert_eq!(bits(fit_radii(r, [2.0; 4])), bits([2.0; 4]));
+}

@@ -1,0 +1,102 @@
+use super::*;
+use crate::layout::Rect;
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape {
+    Shape {
+        rect: Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        radii: [0.0; 4],
+    }
+}
+
+fn px(f: &Frame, x: usize, y: usize) -> [u8; 4] {
+    let at = (y * usize::from(f.width) + x) * 4;
+    [f.rgba[at], f.rgba[at + 1], f.rgba[at + 2], f.rgba[at + 3]]
+}
+
+#[test]
+fn pixel_aligned_edges_are_sharp() {
+    let scene = Scene {
+        items: vec![Item::Fill(rect(2.0, 2.0, 4.0, 4.0), [1.0, 0.0, 0.0, 1.0])],
+    };
+    let f = render(&scene, 8, 8, 1.0, [1.0, 1.0, 1.0, 1.0], true);
+    assert_eq!(px(&f, 2, 2), [255, 0, 0, 255]);
+    assert_eq!(px(&f, 5, 5), [255, 0, 0, 255]);
+    assert_eq!(px(&f, 1, 2), [255, 255, 255, 255]);
+    assert_eq!(px(&f, 6, 5), [255, 255, 255, 255]);
+}
+
+#[test]
+fn scale_maps_logical_to_physical_pixels() {
+    let scene = Scene {
+        items: vec![Item::Fill(rect(1.0, 1.0, 2.0, 2.0), [0.0, 0.0, 1.0, 1.0])],
+    };
+    let f = render(&scene, 8, 8, 2.0, [0.0; 4], true);
+    assert_eq!(px(&f, 2, 2), [0, 0, 255, 255]);
+    assert_eq!(px(&f, 5, 5), [0, 0, 255, 255]);
+    assert_eq!(px(&f, 6, 6), [0, 0, 0, 0]);
+}
+
+#[test]
+fn opacity_layer_and_border_ring() {
+    let scene = Scene {
+        items: vec![
+            Item::Push {
+                opacity: 0.5,
+                clip: None,
+            },
+            Item::Border(rect(0.0, 0.0, 6.0, 6.0), [1.0; 4], [0.0, 1.0, 0.0, 1.0]),
+            Item::Pop,
+        ],
+    };
+    let f = render(&scene, 6, 6, 1.0, [0.0; 4], true);
+    let edge = px(&f, 0, 3);
+    assert_eq!([edge[0], edge[1], edge[2]], [0, 255, 0]);
+    assert!((127..=128).contains(&edge[3]), "{edge:?}");
+    // the inside of the ring stays empty
+    assert_eq!(px(&f, 3, 3), [0, 0, 0, 0]);
+}
+
+#[test]
+fn clip_layers_cut_off_children() {
+    let scene = Scene {
+        items: vec![
+            Item::Push {
+                opacity: 1.0,
+                clip: Some(rect(0.0, 0.0, 4.0, 4.0)),
+            },
+            Item::Fill(rect(0.0, 0.0, 8.0, 8.0), [1.0, 0.0, 0.0, 1.0]),
+            Item::Pop,
+            // an unbalanced Pop is ignored
+            Item::Pop,
+        ],
+    };
+    let f = render(&scene, 8, 8, 1.0, [0.0; 4], true);
+    assert_eq!(px(&f, 3, 3), [255, 0, 0, 255]);
+    assert_eq!(px(&f, 4, 4), [0, 0, 0, 0]);
+}
+
+#[test]
+fn exact_rendering_is_reproducible() {
+    let scene = Scene {
+        items: vec![Item::Fill(
+            Shape {
+                rect: Rect {
+                    x: 0.3,
+                    y: 0.7,
+                    width: 9.1,
+                    height: 5.2,
+                },
+                radii: [3.0, 1.0, 2.0, 0.5],
+            },
+            [0.2, 0.4, 0.6, 0.8],
+        )],
+    };
+    let a = render(&scene, 12, 8, 1.25, [0.0; 4], true);
+    let b = render(&scene, 12, 8, 1.25, [0.0; 4], true);
+    assert_eq!(a, b);
+}

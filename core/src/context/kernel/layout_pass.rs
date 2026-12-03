@@ -14,6 +14,8 @@ use crate::schema::{NodeId, NodeType, PropertyInfo, event_type, prop, query_kind
 const RESTYLE: u8 = 1;
 const SUBTREE: u8 = 2;
 const RECHILD: u8 = 4;
+/// Only the drawing changed (spec 14), not the layout.
+const PAINT: u8 = 8;
 
 /// What changed since the last layout pass. A bit per slot keeps marking free of allocations
 /// on the hot path of `SET`; the list holds each marked node once.
@@ -100,6 +102,12 @@ impl Kernel {
     /// A property of node `slot` changed (`None`: all of them).
     pub(super) fn layout_touch(&mut self, slot: Slot, p: Option<u16>) {
         let bit = match p.map(affects_layout) {
+            Some(None)
+                if p.and_then(PropertyInfo::get)
+                    .is_some_and(|i| i.group == "Appearance") =>
+            {
+                PAINT
+            }
             Some(None) => return,
             Some(Some(false)) => RESTYLE,
             // inherited properties reach the whole subtree
@@ -272,6 +280,13 @@ impl Kernel {
             })
             .collect();
         let changed = tree.pass(&src, &roots);
+        // spec 10.3: the windows with anything visible changed are drawn again
+        let repaint_all = dirty.all || dirty.windows;
+        let touched: Vec<u32> = live
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(changed.iter().map(|(id, _)| *id))
+            .collect();
         let reports: Vec<(u32, layout::Rect)> = changed
             .into_iter()
             .filter(|(id, _)| {
@@ -286,6 +301,15 @@ impl Kernel {
         self.layout_dirty.bits = dirty.bits;
         self.layout_dirty.marked = dirty.marked;
         self.layout_dirty.removed = dirty.removed;
+        if repaint_all {
+            self.repaint.extend(self.windows.keys().copied());
+        } else {
+            for id in touched {
+                if let Some(window) = self.window_of(id) {
+                    self.repaint.insert(window);
+                }
+            }
+        }
         // spec 11.10: the border box in window coordinates after pixel snapping
         for (id, rect) in reports {
             let mut e = Event::new(event_type::LAYOUT);
