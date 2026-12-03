@@ -1,0 +1,31 @@
+{
+  "id": "render/text",
+  "spec": "12-text.md#121-fonts",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [64, 32] },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": 4 },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "color", "value": [0, 0, 0.6, 1] },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "HΩЖ" },
+        { "op": "SET", "node": 2, "prop": "font_size", "value": 20 },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "text.png",
+    "pixels": [
+      [0, 0, [255, 255, 255, 255]],
+      [2, 16, [255, 255, 255, 255]],
+      [63, 31, [255, 255, 255, 255]]
+    ]
+  }
+}
