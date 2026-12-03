@@ -1,6 +1,6 @@
 {
   "id": "reader/basic",
-  "spec": "03-buffer-format.md#34-data-area",
+  "spec": "03-buffer-format.md#35-data-area",
   "buffer": "basic.bin",
   "flags": 1,
   "events": [

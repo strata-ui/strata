@@ -50,6 +50,10 @@ fn enum_by_name(enum_name: &str, value: &str) -> u32 {
         ("NodeType", "image") => ids::node_type::IMAGE,
         ("WindowAction", "show") => ids::window_action::SHOW,
         ("WindowAction", "hide") => ids::window_action::HIDE,
+        ("State", "hover") => ids::state::HOVER,
+        ("Unit", "px") => ids::unit::PX,
+        ("Unit", "percent") => ids::unit::PERCENT,
+        ("FlexDirection", "column") => ids::flex_direction::COLUMN,
         _ => panic!("runner: add {enum_name}.{value}"),
     }
 }
@@ -58,7 +62,7 @@ fn f(v: &Json) -> f32 {
     v.as_f64().unwrap() as f32
 }
 
-fn value<'a>(ty: &str, v: &'a Json) -> Value<'a> {
+fn value<'a>(ty: &str, v: &'a Json, list: &'a mut Vec<u8>) -> Value<'a> {
     let arr = |n: usize| -> Vec<f32> { v.as_array().unwrap().iter().take(n).map(f).collect() };
     match ty.split(':').next().unwrap() {
         "f32" => Value::F32(f(v)),
@@ -73,8 +77,33 @@ fn value<'a>(ty: &str, v: &'a Json) -> Value<'a> {
             let a = arr(2);
             Value::F32x2([a[0], a[1]])
         }
-        "length" => Value::Length(f(v), ids::unit::PX),
+        // a number in px, or {"value": number, "unit": name}
+        "length" => match v.get("unit") {
+            Some(unit) => {
+                Value::Length(f(&v["value"]), enum_by_name("Unit", unit.as_str().unwrap()))
+            }
+            None => Value::Length(f(v), ids::unit::PX),
+        },
+        "gridline" => {
+            let g: Vec<i64> = v
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64().unwrap())
+                .collect();
+            Value::Grid(g[0] as i32, g[1] as i32, u32::try_from(g[2]).unwrap())
+        }
+        "enum" => Value::U32(enum_by_name(
+            ty.trim_start_matches("enum:"),
+            v.as_str().unwrap(),
+        )),
         "string" => Value::Text(v.as_str().unwrap()),
+        "data" if ty == "data:StringList" => {
+            *list = strata_binding::string_list(
+                v.as_array().unwrap().iter().map(|x| x.as_str().unwrap()),
+            );
+            Value::Bytes(list)
+        }
         other => panic!("runner: add property type {other}"),
     }
 }
@@ -87,6 +116,12 @@ fn prop(name: &str) -> (u16, &'static str) {
             || panic!("unknown property {name}"),
             |(id, _, ty)| (*id, *ty),
         )
+}
+
+fn state(op: &Json) -> u32 {
+    op.get("state")
+        .and_then(Json::as_str)
+        .map_or(0, |name| enum_by_name("State", name))
 }
 
 #[test]
@@ -105,8 +140,30 @@ fn writer() {
                 }
                 "SET" | "SET_DATA" => {
                     let (pid, ty) = prop(op["prop"].as_str().unwrap());
-                    b.set_property(node, pid, value(ty, &op["value"]), u(op, "state"))
-                        .unwrap();
+                    let mut list = Vec::new();
+                    let v = value(ty, &op["value"], &mut list);
+                    b.set_property(node, pid, v, state(op)).unwrap();
+                }
+                "SET_BULK" => {
+                    let (pid, ty) = prop(op["prop"].as_str().unwrap());
+                    let entries = op["entries"].as_array().unwrap();
+                    let nodes: Vec<u32> = entries
+                        .iter()
+                        .map(|e| e[0].as_u64().unwrap() as u32)
+                        .collect();
+                    if ty == "f32" {
+                        let values: Vec<f32> = entries.iter().map(|e| f(&e[1])).collect();
+                        b.set_bulk_f32(pid, &nodes, &values, state(op));
+                    } else {
+                        let values: Vec<[f32; 4]> = entries
+                            .iter()
+                            .map(|e| {
+                                let c: Vec<f32> = e[1].as_array().unwrap().iter().map(f).collect();
+                                [c[0], c[1], c[2], c[3]]
+                            })
+                            .collect();
+                        b.set_bulk_f32x4(pid, &nodes, &values, state(op));
+                    }
                 }
                 "WINDOW_ACTION" => {
                     let action = enum_by_name("WindowAction", op["action"].as_str().unwrap());
@@ -127,7 +184,10 @@ fn writer() {
 
 #[test]
 fn reader() {
-    let all = cases("reader");
+    let all: Vec<Json> = cases("reader")
+        .into_iter()
+        .filter(|c| c.get("buffer").is_some())
+        .collect();
     assert!(!all.is_empty());
     for case in all {
         let id = case["id"].as_str().unwrap();
@@ -166,6 +226,18 @@ fn reader() {
 #[test]
 fn malformed_buffers_are_errors() {
     assert!(read_events(b"STRE").is_err());
+    for case in cases("reader") {
+        for name in case
+            .get("rejected")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = name.as_str().unwrap();
+            let buf = std::fs::read(root().join("reader").join(name)).unwrap();
+            assert!(read_events(&buf).is_err(), "{name} must be rejected");
+        }
+    }
     let mut buf = std::fs::read(root().join("reader/basic.bin")).unwrap();
     // a record count that does not match the data offset
     buf[8] = 200;

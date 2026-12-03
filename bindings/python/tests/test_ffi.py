@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import unittest
 
 from strata import Batch, ids, read_events
 from strata._generated import ffi
@@ -14,7 +15,8 @@ HEADLESS = 1 << 1
 def test_hello_through_the_c_abi() -> None:
     """Init headless, submit a batch, read CAPABILITIES and BATCH_APPLIED, shut down."""
     if not os.environ.get("STRATA_LIBRARY"):
-        return
+        msg = "STRATA_LIBRARY is not set"
+        raise unittest.SkipTest(msg)
     lib = ffi.load()
     config = ffi.StrataConfig()
     config.struct_size = ctypes.sizeof(ffi.StrataConfig)

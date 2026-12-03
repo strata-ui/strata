@@ -17,7 +17,7 @@ APP_NODE_ID = 0xFFFFFFFF
 
 
 class A11yActions(IntFlag):
-    """A11yActions"""
+    """`A11yActions` from the schema."""
 
     CLICK = 1
     FOCUS = 2
@@ -31,7 +31,7 @@ class A11yActions(IntFlag):
     DISMISS = 512
 
 class ActivateSource(IntEnum):
-    """ActivateSource"""
+    """`ActivateSource` from the schema."""
 
     POINTER = 0
     KEYBOARD = 1
@@ -41,7 +41,7 @@ class ActivateSource(IntEnum):
     PROGRAMMATIC = 5
 
 class AlignContent(IntEnum):
-    """AlignContent"""
+    """`AlignContent` from the schema."""
 
     STRETCH = 0
     START = 1
@@ -52,7 +52,7 @@ class AlignContent(IntEnum):
     SPACE_EVENLY = 6
 
 class AlignItems(IntEnum):
-    """AlignItems"""
+    """`AlignItems` from the schema."""
 
     STRETCH = 0
     START = 1
@@ -61,7 +61,7 @@ class AlignItems(IntEnum):
     BASELINE = 4
 
 class AlignSelf(IntEnum):
-    """AlignSelf"""
+    """`AlignSelf` from the schema."""
 
     AUTO = 0
     STRETCH = 1
@@ -71,14 +71,14 @@ class AlignSelf(IntEnum):
     BASELINE = 5
 
 class AnimationFlags(IntFlag):
-    """AnimationFlags"""
+    """`AnimationFlags` from the schema."""
 
     ESSENTIAL = 1
     ALTERNATE = 2
     KEEP_FINAL = 4
 
 class Autocomplete(IntEnum):
-    """Autocomplete"""
+    """`Autocomplete` from the schema."""
 
     OFF = 0
     ON = 1
@@ -92,7 +92,7 @@ class Autocomplete(IntEnum):
     URL = 9
 
 class BackPhase(IntEnum):
-    """BackPhase"""
+    """`BackPhase` from the schema."""
 
     STARTED = 0
     PROGRESSED = 1
@@ -100,7 +100,7 @@ class BackPhase(IntEnum):
     CANCELLED = 3
 
 class Backdrop(IntEnum):
-    """Backdrop"""
+    """`Backdrop` from the schema."""
 
     NONE = 0
     MICA = 1
@@ -110,7 +110,7 @@ class Backdrop(IntEnum):
     GLASS = 5
 
 class BlendMode(IntEnum):
-    """BlendMode"""
+    """`BlendMode` from the schema."""
 
     NORMAL = 0
     MULTIPLY = 1
@@ -130,27 +130,27 @@ class BlendMode(IntEnum):
     LUMINOSITY = 15
 
 class BorderStyle(IntEnum):
-    """BorderStyle"""
+    """`BorderStyle` from the schema."""
 
     SOLID = 0
     DASHED = 1
     DOTTED = 2
 
 class CaptionButtons(IntEnum):
-    """CaptionButtons"""
+    """`CaptionButtons` from the schema."""
 
     SYSTEM = 0
     CUSTOM = 1
 
 class Checked(IntEnum):
-    """Checked"""
+    """`Checked` from the schema."""
 
     FALSE = 0
     TRUE = 1
     MIXED = 2
 
 class ClipboardFormat(IntEnum):
-    """ClipboardFormat"""
+    """`ClipboardFormat` from the schema."""
 
     TEXT = 0
     HTML = 1
@@ -161,13 +161,13 @@ class ClipboardFormat(IntEnum):
     CUSTOM = 6
 
 class ColorScheme(IntEnum):
-    """ColorScheme"""
+    """`ColorScheme` from the schema."""
 
     LIGHT = 0
     DARK = 1
 
 class CompositionPhase(IntEnum):
-    """CompositionPhase"""
+    """`CompositionPhase` from the schema."""
 
     START = 0
     UPDATE = 1
@@ -175,14 +175,14 @@ class CompositionPhase(IntEnum):
     CANCEL = 3
 
 class Contrast(IntEnum):
-    """Contrast"""
+    """`Contrast` from the schema."""
 
     NORMAL = 0
     MORE = 1
     SYSTEM_HIGH_CONTRAST = 2
 
 class CornerPreference(IntEnum):
-    """CornerPreference"""
+    """`CornerPreference` from the schema."""
 
     DEFAULT = 0
     ROUND = 1
@@ -190,7 +190,7 @@ class CornerPreference(IntEnum):
     SQUARE = 3
 
 class Cursor(IntEnum):
-    """Cursor"""
+    """`Cursor` from the schema."""
 
     DEFAULT = 0
     POINTER = 1
@@ -221,7 +221,7 @@ class Cursor(IntEnum):
     NONE = 26
 
 class Dismiss(IntFlag):
-    """Dismiss"""
+    """`Dismiss` from the schema."""
 
     OUTSIDE_POINTER = 1
     ESCAPE = 2
@@ -230,7 +230,7 @@ class Dismiss(IntFlag):
     WINDOW_BLUR = 16
 
 class DismissReason(IntEnum):
-    """DismissReason"""
+    """`DismissReason` from the schema."""
 
     OUTSIDE_POINTER = 0
     ESCAPE = 1
@@ -240,7 +240,7 @@ class DismissReason(IntEnum):
     PROGRAMMATIC = 5
 
 class Display(IntEnum):
-    """Display"""
+    """`Display` from the schema."""
 
     FLEX = 0
     GRID = 1
@@ -248,7 +248,7 @@ class Display(IntEnum):
     NONE = 3
 
 class DragResult(IntEnum):
-    """DragResult"""
+    """`DragResult` from the schema."""
 
     NONE = 0
     COPY = 1
@@ -257,7 +257,7 @@ class DragResult(IntEnum):
     CANCELLED = 4
 
 class DropEffect(IntEnum):
-    """DropEffect"""
+    """`DropEffect` from the schema."""
 
     NONE = 0
     COPY = 1
@@ -265,7 +265,7 @@ class DropEffect(IntEnum):
     LINK = 3
 
 class Easing(IntEnum):
-    """Easing"""
+    """`Easing` from the schema."""
 
     LINEAR = 0
     EASE = 1
@@ -279,7 +279,7 @@ class Easing(IntEnum):
     STEPS = 9
 
 class EventMask(IntFlag):
-    """EventMask"""
+    """`EventMask` from the schema."""
 
     POINTER_BUTTONS = 1
     POINTER_MOVE = 2
@@ -296,14 +296,14 @@ class EventMask(IntFlag):
     TEXT_INPUT = 4096
 
 class Expanded(IntEnum):
-    """Expanded"""
+    """`Expanded` from the schema."""
 
     NONE = 0
     COLLAPSED = 1
     EXPANDED = 2
 
 class FileDialogKind(IntEnum):
-    """FileDialogKind"""
+    """`FileDialogKind` from the schema."""
 
     OPEN_FILE = 0
     OPEN_FILES = 1
@@ -311,13 +311,13 @@ class FileDialogKind(IntEnum):
     SAVE_FILE = 3
 
 class FillRule(IntEnum):
-    """FillRule"""
+    """`FillRule` from the schema."""
 
     NONZERO = 0
     EVENODD = 1
 
 class FlexDirection(IntEnum):
-    """FlexDirection"""
+    """`FlexDirection` from the schema."""
 
     ROW = 0
     COLUMN = 1
@@ -325,20 +325,20 @@ class FlexDirection(IntEnum):
     COLUMN_REVERSE = 3
 
 class FlexWrap(IntEnum):
-    """FlexWrap"""
+    """`FlexWrap` from the schema."""
 
     NOWRAP = 0
     WRAP = 1
     WRAP_REVERSE = 2
 
 class FocusExitDirection(IntEnum):
-    """FocusExitDirection"""
+    """`FocusExitDirection` from the schema."""
 
     NEXT = 0
     PREVIOUS = 1
 
 class FocusReason(IntEnum):
-    """FocusReason"""
+    """`FocusReason` from the schema."""
 
     POINTER = 0
     KEYBOARD = 1
@@ -347,28 +347,28 @@ class FocusReason(IntEnum):
     RESTORE = 4
 
 class FocusScope(IntEnum):
-    """FocusScope"""
+    """`FocusScope` from the schema."""
 
     NONE = 0
     CONTAIN = 1
     GROUP = 2
 
 class Focusable(IntEnum):
-    """Focusable"""
+    """`Focusable` from the schema."""
 
     NONE = 0
     TAB = 1
     PROGRAMMATIC = 2
 
 class FontStyle(IntEnum):
-    """FontStyle"""
+    """`FontStyle` from the schema."""
 
     NORMAL = 0
     ITALIC = 1
     OBLIQUE = 2
 
 class GesturePhase(IntEnum):
-    """GesturePhase"""
+    """`GesturePhase` from the schema."""
 
     BEGAN = 0
     CHANGED = 1
@@ -376,7 +376,7 @@ class GesturePhase(IntEnum):
     CANCELLED = 3
 
 class GridAutoFlow(IntEnum):
-    """GridAutoFlow"""
+    """`GridAutoFlow` from the schema."""
 
     ROW = 0
     COLUMN = 1
@@ -384,7 +384,7 @@ class GridAutoFlow(IntEnum):
     COLUMN_DENSE = 3
 
 class Haptic(IntEnum):
-    """Haptic"""
+    """`Haptic` from the schema."""
 
     NONE = 0
     LIGHT = 1
@@ -396,7 +396,7 @@ class Haptic(IntEnum):
     ERROR = 7
 
 class HostFocus(IntEnum):
-    """HostFocus"""
+    """`HostFocus` from the schema."""
 
     LEAVE = 0
     ENTER_FIRST = 1
@@ -404,7 +404,7 @@ class HostFocus(IntEnum):
     ENTER_RESTORE = 3
 
 class HostPointerKind(IntEnum):
-    """HostPointerKind"""
+    """`HostPointerKind` from the schema."""
 
     DOWN = 0
     UP = 1
@@ -414,19 +414,19 @@ class HostPointerKind(IntEnum):
     CANCEL = 5
 
 class Hyphens(IntEnum):
-    """Hyphens"""
+    """`Hyphens` from the schema."""
 
     NONE = 0
     AUTO = 1
 
 class ImageRendering(IntEnum):
-    """ImageRendering"""
+    """`ImageRendering` from the schema."""
 
     SMOOTH = 0
     PIXELATED = 1
 
 class InputKind(IntEnum):
-    """InputKind"""
+    """`InputKind` from the schema."""
 
     TEXT = 0
     PASSWORD = 1
@@ -437,7 +437,7 @@ class InputKind(IntEnum):
     MULTILINE = 6
 
 class JustifyContent(IntEnum):
-    """JustifyContent"""
+    """`JustifyContent` from the schema."""
 
     START = 0
     END = 1
@@ -448,14 +448,14 @@ class JustifyContent(IntEnum):
     STRETCH = 6
 
 class LayoutDirection(IntEnum):
-    """LayoutDirection"""
+    """`LayoutDirection` from the schema."""
 
     INHERIT = 0
     LTR = 1
     RTL = 2
 
 class LifecyclePhase(IntEnum):
-    """LifecyclePhase"""
+    """`LifecyclePhase` from the schema."""
 
     RESUMED = 0
     PAUSED = 1
@@ -465,14 +465,14 @@ class LifecyclePhase(IntEnum):
     FOREGROUNDED = 5
 
 class LiveRegion(IntEnum):
-    """LiveRegion"""
+    """`LiveRegion` from the schema."""
 
     OFF = 0
     POLITE = 1
     ASSERTIVE = 2
 
 class MenuItemKind(IntEnum):
-    """MenuItemKind"""
+    """`MenuItemKind` from the schema."""
 
     NORMAL = 0
     CHECKBOX = 1
@@ -482,7 +482,7 @@ class MenuItemKind(IntEnum):
     HEADER = 5
 
 class MenuSystemRole(IntEnum):
-    """MenuSystemRole"""
+    """`MenuSystemRole` from the schema."""
 
     NONE = 0
     ABOUT = 1
@@ -508,7 +508,7 @@ class MenuSystemRole(IntEnum):
     BRING_ALL_TO_FRONT = 21
 
 class MessageBoxKind(IntEnum):
-    """MessageBoxKind"""
+    """`MessageBoxKind` from the schema."""
 
     INFO = 0
     WARNING = 1
@@ -516,7 +516,7 @@ class MessageBoxKind(IntEnum):
     QUESTION = 3
 
 class Modifiers(IntFlag):
-    """Modifiers"""
+    """`Modifiers` from the schema."""
 
     SHIFT = 1
     CTRL = 2
@@ -527,7 +527,7 @@ class Modifiers(IntFlag):
     NUM_LOCK = 64
 
 class MouseButton(IntEnum):
-    """MouseButton"""
+    """`MouseButton` from the schema."""
 
     NONE = 0
     PRIMARY = 1
@@ -538,7 +538,7 @@ class MouseButton(IntEnum):
     PEN_ERASER = 6
 
 class NodeType(IntEnum):
-    """NodeType"""
+    """`NodeType` from the schema."""
 
     WINDOW = 1
     BOX = 2
@@ -556,7 +556,7 @@ class NodeType(IntEnum):
     APP = 14
 
 class ObjectFit(IntEnum):
-    """ObjectFit"""
+    """`ObjectFit` from the schema."""
 
     FILL = 0
     CONTAIN = 1
@@ -565,13 +565,13 @@ class ObjectFit(IntEnum):
     SCALE_DOWN = 4
 
 class Overflow(IntEnum):
-    """Overflow"""
+    """`Overflow` from the schema."""
 
     VISIBLE = 0
     CLIP = 1
 
 class OverlayKind(IntEnum):
-    """OverlayKind"""
+    """`OverlayKind` from the schema."""
 
     POPOVER = 0
     MENU = 1
@@ -581,21 +581,21 @@ class OverlayKind(IntEnum):
     SHEET = 5
 
 class OverlaySurface(IntEnum):
-    """OverlaySurface"""
+    """`OverlaySurface` from the schema."""
 
     AUTO = 0
     IN_WINDOW = 1
     OS_WINDOW = 2
 
 class Overscroll(IntEnum):
-    """Overscroll"""
+    """`Overscroll` from the schema."""
 
     AUTO = 0
     BOUNCE = 1
     NONE = 2
 
 class PixelFormat(IntEnum):
-    """PixelFormat"""
+    """`PixelFormat` from the schema."""
 
     RGBA8_SRGB = 0
     BGRA8_SRGB = 1
@@ -603,7 +603,7 @@ class PixelFormat(IntEnum):
     R8_ALPHA = 3
 
 class Placement(IntEnum):
-    """Placement"""
+    """`Placement` from the schema."""
 
     BOTTOM_START = 0
     BOTTOM = 1
@@ -621,7 +621,7 @@ class Placement(IntEnum):
     CURSOR = 13
 
 class Platform(IntEnum):
-    """Platform"""
+    """`Platform` from the schema."""
 
     HEADLESS = 0
     WINDOWS = 1
@@ -634,27 +634,27 @@ class Platform(IntEnum):
     WEB_DOM = 8
 
 class PointerEvents(IntEnum):
-    """PointerEvents"""
+    """`PointerEvents` from the schema."""
 
     AUTO = 0
     NONE = 1
     CHILDREN_ONLY = 2
 
 class PointerType(IntEnum):
-    """PointerType"""
+    """`PointerType` from the schema."""
 
     MOUSE = 0
     TOUCH = 1
     PEN = 2
 
 class Position(IntEnum):
-    """Position"""
+    """`Position` from the schema."""
 
     RELATIVE = 0
     ABSOLUTE = 1
 
 class QueryKind(IntEnum):
-    """QueryKind"""
+    """`QueryKind` from the schema."""
 
     NODE_RECT = 1
     NODE_CONTENT_SIZE = 2
@@ -676,7 +676,7 @@ class QueryKind(IntEnum):
     PROPERTY_VALUE = 18
 
 class QueryStatus(IntEnum):
-    """QueryStatus"""
+    """`QueryStatus` from the schema."""
 
     OK = 0
     NOT_FOUND = 1
@@ -686,14 +686,14 @@ class QueryStatus(IntEnum):
     CANCELLED = 5
 
 class Renderer(IntEnum):
-    """Renderer"""
+    """`Renderer` from the schema."""
 
     AUTO = 0
     GPU = 1
     SOFTWARE = 2
 
 class ResourceFlags(IntFlag):
-    """ResourceFlags"""
+    """`ResourceFlags` from the schema."""
 
     DATA_IS_PATH = 1
     DATA_IS_URL = 2
@@ -703,7 +703,7 @@ class ResourceFlags(IntFlag):
     NO_SHADERS = 32
 
 class ResourceKind(IntEnum):
-    """ResourceKind"""
+    """`ResourceKind` from the schema."""
 
     IMAGE = 1
     SVG = 2
@@ -716,7 +716,7 @@ class ResourceKind(IntEnum):
     CURSOR_IMAGE = 9
 
 class Role(IntEnum):
-    """Role"""
+    """`Role` from the schema."""
 
     NONE = 0
     GENERIC = 1
@@ -787,7 +787,7 @@ class Role(IntEnum):
     CANVAS = 66
 
 class ScrollAlign(IntEnum):
-    """ScrollAlign"""
+    """`ScrollAlign` from the schema."""
 
     NEAREST = 0
     START = 1
@@ -795,20 +795,20 @@ class ScrollAlign(IntEnum):
     END = 3
 
 class ScrollAxis(IntEnum):
-    """ScrollAxis"""
+    """`ScrollAxis` from the schema."""
 
     VERTICAL = 0
     HORIZONTAL = 1
     BOTH = 2
 
 class ScrollBehavior(IntEnum):
-    """ScrollBehavior"""
+    """`ScrollBehavior` from the schema."""
 
     INSTANT = 0
     SMOOTH = 1
 
 class ScrollSnap(IntEnum):
-    """ScrollSnap"""
+    """`ScrollSnap` from the schema."""
 
     NONE = 0
     START = 1
@@ -816,7 +816,7 @@ class ScrollSnap(IntEnum):
     END = 3
 
 class Scrollbar(IntEnum):
-    """Scrollbar"""
+    """`Scrollbar` from the schema."""
 
     AUTO = 0
     ALWAYS = 1
@@ -824,7 +824,7 @@ class Scrollbar(IntEnum):
     OVERLAY = 3
 
 class Severity(IntEnum):
-    """Severity"""
+    """`Severity` from the schema."""
 
     INFO = 0
     WARNING = 1
@@ -847,7 +847,7 @@ class State(IntFlag):
     READ_ONLY = 2048
 
 class Sticky(IntEnum):
-    """Sticky"""
+    """`Sticky` from the schema."""
 
     NONE = 0
     TOP = 1
@@ -856,21 +856,21 @@ class Sticky(IntEnum):
     RIGHT = 4
 
 class StrokeCap(IntEnum):
-    """StrokeCap"""
+    """`StrokeCap` from the schema."""
 
     BUTT = 0
     ROUND = 1
     SQUARE = 2
 
 class StrokeJoin(IntEnum):
-    """StrokeJoin"""
+    """`StrokeJoin` from the schema."""
 
     MITER = 0
     ROUND = 1
     BEVEL = 2
 
 class SurfaceKind(IntEnum):
-    """SurfaceKind"""
+    """`SurfaceKind` from the schema."""
 
     WIN32_HWND = 1
     APPKIT_NSVIEW = 2
@@ -881,7 +881,7 @@ class SurfaceKind(IntEnum):
     WEB_CANVAS_ID = 7
 
 class TaskbarState(IntEnum):
-    """TaskbarState"""
+    """`TaskbarState` from the schema."""
 
     NONE = 0
     NORMAL = 1
@@ -890,7 +890,7 @@ class TaskbarState(IntEnum):
     INDETERMINATE = 4
 
 class TextAlign(IntEnum):
-    """TextAlign"""
+    """`TextAlign` from the schema."""
 
     START = 0
     END = 1
@@ -900,34 +900,34 @@ class TextAlign(IntEnum):
     JUSTIFY = 5
 
 class TextDecoration(IntFlag):
-    """TextDecoration"""
+    """`TextDecoration` from the schema."""
 
     UNDERLINE = 1
     LINE_THROUGH = 2
     OVERLINE = 4
 
 class TextOverflow(IntEnum):
-    """TextOverflow"""
+    """`TextOverflow` from the schema."""
 
     CLIP = 0
     ELLIPSIS = 1
 
 class TextWrap(IntEnum):
-    """TextWrap"""
+    """`TextWrap` from the schema."""
 
     WRAP = 0
     NOWRAP = 1
     BALANCE = 2
 
 class Titlebar(IntEnum):
-    """Titlebar"""
+    """`Titlebar` from the schema."""
 
     NATIVE = 0
     EXTENDED = 1
     HIDDEN = 2
 
 class TrayEventKind(IntEnum):
-    """TrayEventKind"""
+    """`TrayEventKind` from the schema."""
 
     CLICK = 0
     DOUBLE_CLICK = 1
@@ -946,14 +946,14 @@ class Unit(IntEnum):
     EM = 7
 
 class WheelDeltaMode(IntEnum):
-    """WheelDeltaMode"""
+    """`WheelDeltaMode` from the schema."""
 
     PIXEL = 0
     LINE = 1
     PAGE = 2
 
 class WindowAction(IntEnum):
-    """WindowAction"""
+    """`WindowAction` from the schema."""
 
     SHOW = 0
     HIDE = 1
@@ -969,7 +969,7 @@ class WindowAction(IntEnum):
     BEGIN_MOVE = 11
 
 class WindowKind(IntEnum):
-    """WindowKind"""
+    """`WindowKind` from the schema."""
 
     NORMAL = 0
     UTILITY = 1
@@ -977,7 +977,7 @@ class WindowKind(IntEnum):
     SPLASH = 3
 
 class WindowRole(IntEnum):
-    """WindowRole"""
+    """`WindowRole` from the schema."""
 
     NONE = 0
     DRAG = 1
@@ -988,7 +988,7 @@ class WindowRole(IntEnum):
     CAPTION_MENU = 6
 
 class WindowState(IntEnum):
-    """WindowState"""
+    """`WindowState` from the schema."""
 
     NORMAL = 0
     MINIMIZED = 1
@@ -996,7 +996,7 @@ class WindowState(IntEnum):
     FULLSCREEN = 3
 
 class WindowTheme(IntEnum):
-    """WindowTheme"""
+    """`WindowTheme` from the schema."""
 
     SYSTEM = 0
     LIGHT = 1

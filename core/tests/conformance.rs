@@ -143,7 +143,18 @@ fn fixed(info: &PropertyInfo, v: &Json) -> [u32; 4] {
             ],
             _ => [f(v), enums::unit::PX, 0, 0],
         },
-        ValueType::Gridline => arr(3),
+        ValueType::Gridline => {
+            let g = v.as_array().unwrap();
+            let int = |x: &Json| {
+                u32::from_ne_bytes(i32::try_from(x.as_i64().unwrap()).unwrap().to_ne_bytes())
+            };
+            [
+                int(&g[0]),
+                int(&g[1]),
+                u32::try_from(g[2].as_u64().unwrap()).unwrap(),
+                0,
+            ]
+        }
         ValueType::String | ValueType::Data(_) => panic!("{} needs SET_DATA", info.name),
     }
 }
@@ -212,7 +223,21 @@ impl Writer {
             }
             "SET_DATA" => {
                 let info = prop(op);
-                let [o, l] = self.data(op["value"].as_str().unwrap().as_bytes());
+                let bytes = match &op["value"] {
+                    // spec 04.4 StringList
+                    Json::Array(items) => {
+                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                        for text in items {
+                            let text = text.as_str().unwrap().as_bytes();
+                            out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+                            out.extend(text);
+                            out.resize(out.len().next_multiple_of(4), 0);
+                        }
+                        out
+                    }
+                    other => other.as_str().unwrap().as_bytes().to_vec(),
+                };
+                let [o, l] = self.data(&bytes);
                 self.rec(opcode::SET_DATA, info.id, node, 0, state(op), [o, l, 0, 0]);
             }
             "RESET" => {

@@ -66,6 +66,40 @@ impl Batch {
         [offset, u32::try_from(bytes.len()).unwrap_or(u32::MAX)]
     }
 
+    /// `SET_BULK` (spec 06.2): sets a fixed-size property on many nodes. Each entry is a node
+    /// and the four value words of its record.
+    pub fn set_bulk_entries(&mut self, prop: u16, entries: &[(u32, [u32; 4])], state: u32) -> &mut Self {
+        let mut bytes = Vec::with_capacity(entries.len() * 20);
+        for (node, v) in entries {
+            for w in [*node, v[0], v[1], v[2], v[3]] {
+                bytes.extend(w.to_le_bytes());
+            }
+        }
+        let [offset, len] = self.data(&bytes);
+        let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        self.record(op::SET_BULK, prop, 0, count, state, [offset, len, 0, 0])
+    }
+
+    /// `SET_BULK` for an `f32` property: one value per node.
+    pub fn set_bulk_f32(&mut self, prop: u16, nodes: &[u32], values: &[f32], state: u32) -> &mut Self {
+        let entries: Vec<(u32, [u32; 4])> = nodes
+            .iter()
+            .zip(values)
+            .map(|(n, v)| (*n, [v.to_bits(), 0, 0, 0]))
+            .collect();
+        self.set_bulk_entries(prop, &entries, state)
+    }
+
+    /// `SET_BULK` for a `color`, `vec4` or `rect` property: one value per node.
+    pub fn set_bulk_f32x4(&mut self, prop: u16, nodes: &[u32], values: &[[f32; 4]], state: u32) -> &mut Self {
+        let entries: Vec<(u32, [u32; 4])> = nodes
+            .iter()
+            .zip(values)
+            .map(|(n, v)| (*n, v.map(f32::to_bits)))
+            .collect();
+        self.set_bulk_entries(prop, &entries, state)
+    }
+
     /// The complete buffer (spec 03.1).
     pub fn finish(&self) -> Vec<u8> {
         let records = u32::try_from(self.records.len()).unwrap_or(u32::MAX);

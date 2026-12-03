@@ -9,7 +9,7 @@ import ctypes
 import os
 import sys
 
-from . import ids
+from strata._generated import ids
 
 
 class StrataConfig(ctypes.Structure):
@@ -40,12 +40,12 @@ def _default_name() -> str:
 def load(path: str | None = None) -> ctypes.CDLL:
     """Loads the core (`STRATA_LIBRARY` or the platform name) and checks the ABI version."""
     lib = ctypes.CDLL(path or os.environ.get("STRATA_LIBRARY") or _default_name())
+    lib.strata_abi_version.argtypes = []
     lib.strata_abi_version.restype = ctypes.c_uint32
     found = lib.strata_abi_version()
     if found != ids.ABI_VERSION:
-        raise RuntimeError(
-            f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
-        )
+        msg = f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
+        raise RuntimeError(msg)
     lib.strata_init.argtypes = [ctypes.POINTER(StrataConfig), ctypes.POINTER(ctypes.c_void_p)]
     lib.strata_init.restype = ctypes.c_int32
     lib.strata_submit.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]

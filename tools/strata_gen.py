@@ -42,11 +42,6 @@ def schema_hash(text: str) -> int:
     return h
 
 
-def camel(name: str) -> str:
-    """`row_reverse` or `TEXT_CHANGED` to `RowReverse` / `TextChanged`."""
-    return "".join(part[:1].upper() + part[1:].lower() for part in name.split("_") if part)
-
-
 @dataclass(frozen=True)
 class Model:
     """The schema plus what every backend needs."""
@@ -78,9 +73,15 @@ class Model:
         return out
 
     def data_queries(self) -> list[int]:
-        """Query kinds whose result is in the data area."""
+        """Query kinds whose result is always in the data area.
+
+        `property_value` is not: it carries data only for variable-length types, which the
+        reader cannot know.
+        """
         return [
-            q.id for q in self.schema.entries("queries") if "data" in q.fields.get("result", "")
+            q.id
+            for q in self.schema.entries("queries")
+            if q.fields.get("result", "").startswith("data")
         ]
 
 
@@ -109,48 +110,59 @@ def prop_kind(type_: str) -> str:
 # ---------------------------------------------------------------------------
 
 PY_KINDS = {
-    "f32": ("float", "_f(value), 0, 0, 0"),
-    "i32": ("int", "_i(value), 0, 0, 0"),
-    "u32": ("int", "_u(value), 0, 0, 0"),
-    "bool": ("bool", "1 if value else 0, 0, 0, 0"),
-    "color": ("tuple[float, float, float, float]", "*(_f(c) for c in value)"),
-    "vec4": ("tuple[float, float, float, float]", "*(_f(c) for c in value)"),
-    "rect": ("tuple[float, float, float, float]", "*(_f(c) for c in value)"),
-    "vec2": ("tuple[float, float]", "_f(value[0]), _f(value[1]), 0, 0"),
-    "length": ("float", "_f(value), _u(unit), 0, 0"),
-    "gridline": ("tuple[int, int, int]", "_i(value[0]), _i(value[1]), _u(value[2]), 0"),
+    # kind: (type hint, struct format of v, arguments)
+    "f32": ("float", "fIII", "value, 0, 0, 0"),
+    "i32": ("int", "iIII", "value, 0, 0, 0"),
+    "u32": ("int", "IIII", "value, 0, 0, 0"),
+    "bool": ("bool", "IIII", "1 if value else 0, 0, 0, 0"),
+    "color": (
+        "tuple[float, float, float, float]",
+        "ffff",
+        "value[0], value[1], value[2], value[3]",
+    ),
+    "vec4": ("tuple[float, float, float, float]", "ffff", "value[0], value[1], value[2], value[3]"),
+    "rect": ("tuple[float, float, float, float]", "ffff", "value[0], value[1], value[2], value[3]"),
+    "vec2": ("tuple[float, float]", "ffII", "value[0], value[1], 0, 0"),
+    "length": ("float", "fIII", "value, unit, 0, 0"),
+    "gridline": ("tuple[int, int, int]", "iiII", "value[0], value[1], value[2], 0"),
 }
 
-PY_WRITER_HEAD = '''
-"""Layer 1 buffer writer (spec 23.3): one method per command, one setter per property."""
+PY_WRITER_HEAD = """
+\"\"\"Layer 1 buffer writer (spec 23.3): one method per command, one setter per property.
+
+Each setter packs its record with one precompiled `struct.Struct`, so a call costs one pack
+and one append. Mass updates go through the `set_bulk_*` methods (`SET_BULK`).
+\"\"\"
 
 from __future__ import annotations
 
 import struct
-from collections.abc import Iterable
+import sys
+from array import array
+from typing import TYPE_CHECKING
 
-from . import ids
+from strata._generated import ids
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
 
 _REC = struct.Struct("<HHIIIIIII")
 _HEAD = struct.Struct("<4sHHIIIIII")
-_F32 = struct.Struct("<f")
-_I32 = struct.Struct("<i")
-
-
-def _f(value: float) -> int:
-    return int.from_bytes(_F32.pack(value), "little")
-
-
-def _i(value: int) -> int:
-    return int.from_bytes(_I32.pack(value), "little")
-
-
-def _u(value: int) -> int:
-    return int(value) & 0xFFFFFFFF
+_V = {
+    "fIII": struct.Struct("<HHIIIfIII"),
+    "iIII": struct.Struct("<HHIIIiIII"),
+    "IIII": _REC,
+    "ffff": struct.Struct("<HHIIIffff"),
+    "ffII": struct.Struct("<HHIIIffII"),
+    "iiII": struct.Struct("<HHIIIiiII"),
+}
+_SET = 0x{set_op:04X}
+_SET_DATA = 0x{set_data_op:04X}
+_SET_BULK = 0x{set_bulk_op:04X}
 
 
 def string_list(items: Iterable[str]) -> bytes:
-    """Encodes a StringList (spec 04.4)."""
+    \"\"\"Encodes a StringList (spec 04.4).\"\"\"
     parts = list(items)
     out = bytearray(struct.pack("<I", len(parts)))
     for text in parts:
@@ -160,12 +172,39 @@ def string_list(items: Iterable[str]) -> bytes:
     return bytes(out)
 
 
-class Batch:
-    """A command buffer. Reusable: `finish` returns the bytes, `clear` starts over."""
+def _bits(values: Sequence[float]) -> array[int]:
+    out = array("I")
+    out.frombytes(array("f", values).tobytes())
+    return out
 
-    __slots__ = ("batch_id", "flags", "_records", "_data", "_count")
+
+def bulk_entries(nodes: Sequence[int], columns: Sequence[array[int]]) -> bytes:
+    \"\"\"BulkEntries (spec 04.4): per node its ID and up to four value words.\"\"\"
+    words = array("I", bytes(20 * len(nodes)))
+    words[0::5] = array("I", nodes)
+    for i, column in enumerate(columns):
+        if len(column) != len(nodes):
+            msg = "every column needs one value per node"
+            raise ValueError(msg)
+        words[1 + i :: 5] = column
+    if sys.byteorder == "big":
+        words.byteswap()
+    return words.tobytes()
+
+
+class Batch:
+    \"\"\"A command buffer. Reusable: `finish` returns the bytes, `clear` starts over.\"\"\"
+
+    __slots__ = ("_count", "_data", "_records", "batch_id", "flags")
+
+    batch_id: int
+    flags: int
+    _records: bytearray
+    _data: bytearray
+    _count: int
 
     def __init__(self, batch_id: int = 0, flags: int = 0) -> None:
+        \"\"\"An empty batch.\"\"\"
         self.batch_id = batch_id
         self.flags = flags
         self._records = bytearray()
@@ -173,20 +212,27 @@ class Batch:
         self._count = 0
 
     def clear(self) -> None:
-        """Empties the buffer for the next batch."""
+        \"\"\"Empties the buffer for the next batch.\"\"\"
         self._records.clear()
         self._data.clear()
         self._count = 0
 
-    def record(self, op: int, prop: int = 0, node: int = 0, a: int = 0, b: int = 0,
-               v0: int = 0, v1: int = 0, v2: int = 0, v3: int = 0) -> Batch:
-        """Appends a raw record."""
-        self._records += _REC.pack(op, prop, _u(node), _u(a), _u(b), v0, v1, v2, v3)
+    def record(
+        self,
+        op: int,
+        prop: int = 0,
+        node: int = 0,
+        a: int = 0,
+        b: int = 0,
+        v: tuple[int, int, int, int] = (0, 0, 0, 0),
+    ) -> Batch:
+        \"\"\"Appends a raw record.\"\"\"
+        self._records += _REC.pack(op, prop, node, a, b, v[0], v[1], v[2], v[3])
         self._count += 1
         return self
 
     def data(self, raw: bytes | str) -> tuple[int, int]:
-        """Appends bytes to the data area (4-byte aligned) and returns the DataRef."""
+        \"\"\"Appends bytes to the data area (4-byte aligned) and returns the DataRef.\"\"\"
         if isinstance(raw, str):
             raw = raw.encode()
         offset = len(self._data)
@@ -194,13 +240,70 @@ class Batch:
         self._data += b"\\0" * (-len(self._data) % 4)
         return offset, len(raw)
 
+    def set_bulk_raw(self, prop: int, count: int, entries: bytes, *, state: int = 0) -> Batch:
+        \"\"\"`SET_BULK` with ready BulkEntries.\"\"\"
+        offset, length = self.data(entries)
+        return self.record(_SET_BULK, prop, 0, count, state, (offset, length, 0, 0))
+
+    def set_bulk_f32(
+        self, prop: int, nodes: Sequence[int], values: Sequence[float], *, state: int = 0
+    ) -> Batch:
+        \"\"\"Sets an `f32` property on many nodes (`SET_BULK`).\"\"\"
+        return self.set_bulk_raw(
+            prop, len(nodes), bulk_entries(nodes, [_bits(values)]), state=state
+        )
+
+    def set_bulk_length(
+        self,
+        prop: int,
+        nodes: Sequence[int],
+        values: Sequence[float],
+        unit: int = ids.Unit.PX,
+        *,
+        state: int = 0,
+    ) -> Batch:
+        \"\"\"Sets a `length` property on many nodes in one unit (`SET_BULK`).\"\"\"
+        units = array("I", [unit]) * len(nodes)
+        entries = bulk_entries(nodes, [_bits(values), units])
+        return self.set_bulk_raw(prop, len(nodes), entries, state=state)
+
+    def set_bulk_f32x4(
+        self,
+        prop: int,
+        nodes: Sequence[int],
+        columns: tuple[Sequence[float], Sequence[float], Sequence[float], Sequence[float]],
+        *,
+        state: int = 0,
+    ) -> Batch:
+        \"\"\"Sets a `color`, `vec4` or `rect` property on many nodes (`SET_BULK`).
+
+        `columns` holds one sequence per component, each with one value per node.
+        \"\"\"
+        entries = bulk_entries(nodes, [_bits(c) for c in columns])
+        return self.set_bulk_raw(prop, len(nodes), entries, state=state)
+
     def finish(self) -> bytes:
-        """The complete buffer (spec 03.1)."""
+        \"\"\"The complete buffer (spec 03.1).\"\"\"
         offset = ids.HEADER_SIZE + ids.RECORD_SIZE * self._count
-        head = _HEAD.pack(ids.COMMAND_MAGIC, ids.FORMAT_VERSION, self.flags, self._count,
-                          offset, len(self._data), self.batch_id, 0, 0)
+        head = _HEAD.pack(
+            ids.COMMAND_MAGIC,
+            ids.FORMAT_VERSION,
+            self.flags,
+            self._count,
+            offset,
+            len(self._data),
+            self.batch_id,
+            0,
+            0,
+        )
         return head + bytes(self._records) + bytes(self._data)
-'''
+"""
+
+
+def sentence(text: str) -> str:
+    """A schema `doc` as a docstring sentence: trimmed, ending with punctuation."""
+    text = text.strip()
+    return text if not text or text[-1] in ".?!" else text + "."
 
 
 def py_ids(m: Model) -> str:
@@ -224,7 +327,7 @@ def py_ids(m: Model) -> str:
         cls = ENUM_RENAMES.get(name, name)
         base = "IntFlag" if enum.flags else "IntEnum"
         out.append(f"\nclass {cls}({base}):")
-        out.append(f'    """{enum.doc or name}"""\n')
+        out.append(f'    """{sentence(enum.doc or f"`{name}` from the schema")}"""\n')
         for i, value in enumerate(enum.values):
             out.append(f"    {value.upper()} = {m.enum_value(enum, i)}")
     out.append("\n# Every property: name -> (ID, schema type of spec 04.1)")
@@ -248,50 +351,60 @@ def py_ids(m: Model) -> str:
 
 def py_writer(m: Model) -> str:
     """Python layer 1: the buffer writer."""
-    out = [m.header("#") + PY_WRITER_HEAD]
+    ops = {c.name: c.id for c in m.schema.entries("commands")}
+    head = (
+        PY_WRITER_HEAD.replace("{set_op:04X}", f"{ops['SET']:04X}")
+        .replace("{set_data_op:04X}", f"{ops['SET_DATA']:04X}")
+        .replace("{set_bulk_op:04X}", f"{ops['SET_BULK']:04X}")
+    )
+    out = [m.header("#") + head]
     for c in m.schema.entries("commands"):
         params = [p for p in ("node", "prop", "a", "b") if p in c.fields]
-        sig = ", ".join(f"{p}: int = 0" for p in params)
-        has_v = "v" in c.fields
-        if has_v:
-            sig += (", " if sig else "") + "v: tuple[int, int, int, int] = (0, 0, 0, 0)"
-        args = ", ".join(f"{p}={p}" for p in params)
-        vargs = "v0=v[0], v1=v[1], v2=v[2], v3=v[3]" if has_v else ""
-        call = ", ".join(x for x in (f"ids.Op.{c.name}", args, vargs) if x)
-        out.append(f"\n    def {c.name.lower()}(self{', ' + sig if sig else ''}) -> Batch:")
-        out.append(f'        """{c.fields.get("doc", "")}"""')
-        out.append(f"        return self.record({call})")
+        sig = "".join(f", {p}: int = 0" for p in params)
+        if "v" in c.fields:
+            sig += ", v: tuple[int, int, int, int] = (0, 0, 0, 0)"
+        args = ", ".join(p if p in params else "0" for p in ("prop", "node", "a", "b"))
+        vexpr = "v[0], v[1], v[2], v[3]" if "v" in c.fields else "0, 0, 0, 0"
+        out.append(f"\n    def {c.name.lower()}(self{sig}) -> Batch:")
+        out.append(f'        """`{c.name}`: {sentence(c.fields.get("doc", ""))}"""')
+        out.append(f"        self._records += _REC.pack(0x{c.id:04X}, {args}, {vexpr})")
+        out.append("        self._count += 1")
+        out.append("        return self")
     for p in m.schema.entries("properties"):
         type_ = p.fields["type"]
         kind = prop_kind(type_)
         name = p.name
+        doc = f'        """`{name}`: {sentence(p.fields.get("doc", ""))}"""'
         if kind in ("string", "data"):
             hint = "str | bytes" if kind == "string" else "bytes"
             if type_ == "data:StringList":
                 hint = "Iterable[str] | bytes"
             out.append(
-                f"\n    def set_{name}(self, node: int, value: {hint}, state: int = 0) -> Batch:"
+                f"\n    def set_{name}(self, node: int, value: {hint}, *, state: int = 0) -> Batch:"
             )
-            out.append(f'        """{p.fields.get("doc", "")}"""')
+            out.append(doc)
             if type_ == "data:StringList":
                 out.append("        if not isinstance(value, (bytes, bytearray)):")
                 out.append("            value = string_list(value)")
             out.append("        offset, length = self.data(value)")
             out.append(
-                f"        return self.record(ids.Op.SET_DATA, ids.Prop.{name.upper()}, node, 0, "
-                "state, offset, length)"
+                f"        return self.record(_SET_DATA, 0x{p.id:04X}, node, 0, state, "
+                "(offset, length, 0, 0))"
             )
             continue
-        hint, words = PY_KINDS[kind]
-        extra = ", unit: int = ids.Unit.PX" if kind == "length" else ""
+        hint, fmt, args = PY_KINDS[kind]
+        unit = ", unit: int = ids.Unit.PX" if kind == "length" else ""
+        star = "*, " if kind == "bool" else ""
+        stars = "" if kind == "bool" else "*, "
         out.append(
-            f"\n    def set_{name}(self, node: int, value: {hint}{extra}, state: int = 0) -> Batch:"
+            f"\n    def set_{name}(self, node: int, {star}value: {hint}{unit}, {stars}state: int = 0) -> Batch:"
         )
-        out.append(f'        """{p.fields.get("doc", "")}"""')
+        out.append(doc)
         out.append(
-            f"        return self.record(ids.Op.SET, ids.Prop.{name.upper()}, node, 0, state, "
-            f"{words})"
+            f'        self._records += _V["{fmt}"].pack(_SET, 0x{p.id:04X}, node, 0, state, {args})'
         )
+        out.append("        self._count += 1")
+        out.append("        return self")
     return "\n".join(out) + "\n"
 
 
@@ -303,7 +416,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from . import ids
+from strata._generated import ids
 
 _HEAD = struct.Struct("<4sHHIIIIII")
 _REC = struct.Struct("<HHIIIIIII")
@@ -355,14 +468,19 @@ def py_reader(m: Model) -> str:
 def read_events(buffer: bytes) -> tuple[int, list[Event]]:
     """Decodes an event buffer (spec 03.1, 03.4): returns the header flags and the events."""
     if len(buffer) < ids.HEADER_SIZE:
-        raise ReadError("buffer shorter than the header")
+        msg = "buffer shorter than the header"
+        raise ReadError(msg)
     magic, version, flags, count, offset, length, _, _, _ = _HEAD.unpack_from(buffer)
     if magic != ids.EVENT_MAGIC:
-        raise ReadError("not an event buffer")
+        msg = "not an event buffer"
+        raise ReadError(msg)
     if version != ids.FORMAT_VERSION:
-        raise ReadError(f"format version {version}, expected {ids.FORMAT_VERSION}")
-    if offset != ids.HEADER_SIZE + ids.RECORD_SIZE * count or offset + length > len(buffer):
-        raise ReadError("record count and data area do not match the buffer")
+        msg = f"format version {version}, expected {ids.FORMAT_VERSION}"
+        raise ReadError(msg)
+    # spec 03.1: the buffer ends exactly with the data area
+    if offset != ids.HEADER_SIZE + ids.RECORD_SIZE * count or offset + length != len(buffer):
+        msg = "record count and data area do not match the buffer"
+        raise ReadError(msg)
     area = buffer[offset : offset + length]
     events: list[Event] = []
     for i in range(count):
@@ -370,9 +488,11 @@ def read_events(buffer: bytes) -> tuple[int, list[Event]]:
         data = None
         if ty in _DATA_ALWAYS or (ty == _QUERY_RESULT and sub in _DATA_QUERIES):
             start, size = v[2], v[3]
-            if start + size > len(area):
-                raise ReadError(f"event {i}: DataRef outside the data area")
-            data = bytes(area[start : start + size])
+            # spec 03.5: with length 0 the offset is ignored
+            if size and start + size > len(area):
+                msg = f"event {i}: DataRef outside the data area"
+                raise ReadError(msg)
+            data = bytes(area[start : start + size]) if size else b""
         events.append(Event(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
     return flags, events
 ''')
@@ -388,7 +508,7 @@ import ctypes
 import os
 import sys
 
-from . import ids
+from strata._generated import ids
 
 
 class StrataConfig(ctypes.Structure):
@@ -419,12 +539,12 @@ def _default_name() -> str:
 def load(path: str | None = None) -> ctypes.CDLL:
     """Loads the core (`STRATA_LIBRARY` or the platform name) and checks the ABI version."""
     lib = ctypes.CDLL(path or os.environ.get("STRATA_LIBRARY") or _default_name())
+    lib.strata_abi_version.argtypes = []
     lib.strata_abi_version.restype = ctypes.c_uint32
     found = lib.strata_abi_version()
     if found != ids.ABI_VERSION:
-        raise RuntimeError(
-            f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
-        )
+        msg = f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
+        raise RuntimeError(msg)
     lib.strata_init.argtypes = [ctypes.POINTER(StrataConfig), ctypes.POINTER(ctypes.c_void_p)]
     lib.strata_init.restype = ctypes.c_int32
     lib.strata_submit.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
@@ -596,6 +716,40 @@ impl Batch {
         self.data.extend(bytes);
         self.data.resize(self.data.len().next_multiple_of(4), 0);
         [offset, u32::try_from(bytes.len()).unwrap_or(u32::MAX)]
+    }
+
+    /// `SET_BULK` (spec 06.2): sets a fixed-size property on many nodes. Each entry is a node
+    /// and the four value words of its record.
+    pub fn set_bulk_entries(&mut self, prop: u16, entries: &[(u32, [u32; 4])], state: u32) -> &mut Self {
+        let mut bytes = Vec::with_capacity(entries.len() * 20);
+        for (node, v) in entries {
+            for w in [*node, v[0], v[1], v[2], v[3]] {
+                bytes.extend(w.to_le_bytes());
+            }
+        }
+        let [offset, len] = self.data(&bytes);
+        let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        self.record(op::SET_BULK, prop, 0, count, state, [offset, len, 0, 0])
+    }
+
+    /// `SET_BULK` for an `f32` property: one value per node.
+    pub fn set_bulk_f32(&mut self, prop: u16, nodes: &[u32], values: &[f32], state: u32) -> &mut Self {
+        let entries: Vec<(u32, [u32; 4])> = nodes
+            .iter()
+            .zip(values)
+            .map(|(n, v)| (*n, [v.to_bits(), 0, 0, 0]))
+            .collect();
+        self.set_bulk_entries(prop, &entries, state)
+    }
+
+    /// `SET_BULK` for a `color`, `vec4` or `rect` property: one value per node.
+    pub fn set_bulk_f32x4(&mut self, prop: u16, nodes: &[u32], values: &[[f32; 4]], state: u32) -> &mut Self {
+        let entries: Vec<(u32, [u32; 4])> = nodes
+            .iter()
+            .zip(values)
+            .map(|(n, v)| (*n, v.map(f32::to_bits)))
+            .collect();
+        self.set_bulk_entries(prop, &entries, state)
     }
 
     /// The complete buffer (spec 03.1).
@@ -801,8 +955,9 @@ pub fn read_events(buf: &[u8]) -> Result<(u16, Vec<Event>), ReadError> {{
     let flags = u16::from_le_bytes([buf[6], buf[7]]);
     let count = word(buf, 8) as usize;
     let (offset, len) = (word(buf, 12) as usize, word(buf, 16) as usize);
-    if Some(offset) != count.checked_mul(ids::RECORD_SIZE).map(|r| r + ids::HEADER_SIZE)
-        || offset.checked_add(len).is_none_or(|end| end > buf.len())
+    // spec 03.1: the buffer ends exactly with the data area
+    if Some(offset) != count.checked_mul(ids::RECORD_SIZE).and_then(|r| r.checked_add(ids::HEADER_SIZE))
+        || offset.checked_add(len) != Some(buf.len())
     {{
         return Err(ReadError("record count and data area do not match the buffer"));
     }}
@@ -815,11 +970,16 @@ pub fn read_events(buf: &[u8]) -> Result<(u16, Vec<Event>), ReadError> {{
         let v = [word(buf, at + 16), word(buf, at + 20), word(buf, at + 24), word(buf, at + 28)];
         let data = if has_data(ty, sub) {{
             let (start, size) = (v[2] as usize, v[3] as usize);
-            let bytes = start
-                .checked_add(size)
-                .and_then(|end| area.get(start..end))
-                .ok_or(ReadError("DataRef outside the data area"))?;
-            Some(bytes.to_vec())
+            // spec 03.5: with length 0 the offset is ignored
+            if size == 0 {{
+                Some(Vec::new())
+            }} else {{
+                let bytes = start
+                    .checked_add(size)
+                    .and_then(|end| area.get(start..end))
+                    .ok_or(ReadError("DataRef outside the data area"))?;
+                Some(bytes.to_vec())
+            }}
         }} else {{
             None
         }};

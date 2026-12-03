@@ -22,14 +22,44 @@ def _cases(part: str) -> list[dict[str, Any]]:
     ]
 
 
+def _state(op: dict[str, Any]) -> int:
+    name = cast("str | None", op.get("state"))
+    return ids.State[name.upper()] if name else 0
+
+
 def _set(batch: Batch, op: dict[str, Any]) -> None:
     name = cast("str", op["prop"])
     value = op["value"]
     setter = getattr(batch, f"set_{name}")
     _, type_ = ids.PROPERTIES[name]
-    if type_ in ("color", "vec4", "rect", "vec2"):
-        value = tuple(value)
-    setter(op["node"], value, state=op.get("state", 0))
+    state = _state(op)
+    if type_ in ("color", "vec4", "rect", "vec2", "gridline"):
+        setter(op["node"], tuple(value), state=state)
+    elif type_ == "length":
+        # a number in px, or {"value": number, "unit": name}
+        length = cast("dict[str, Any]", value) if isinstance(value, dict) else {"value": value}
+        unit = ids.Unit[cast("str", length.get("unit", "px")).upper()]
+        setter(op["node"], length.get("value", 0.0), unit, state=state)
+    elif type_ == "bool":
+        setter(op["node"], value=value, state=state)
+    elif type_.startswith("enum:"):
+        enum = getattr(ids, type_.removeprefix("enum:"))
+        setter(op["node"], enum[cast("str", value).upper()], state=state)
+    else:
+        setter(op["node"], value, state=state)
+
+
+def _set_bulk(batch: Batch, op: dict[str, Any]) -> None:
+    prop, type_ = ids.PROPERTIES[op["prop"]]
+    entries = cast("list[list[Any]]", op["entries"])
+    nodes = [cast("int", e[0]) for e in entries]
+    if type_ == "f32":
+        batch.set_bulk_f32(prop, nodes, [e[1] for e in entries], state=_state(op))
+    else:
+        values = [cast("list[float]", e[1]) for e in entries]
+        columns = tuple([v[i] for v in values] for i in range(4))
+        r, g, b, a = columns
+        batch.set_bulk_f32x4(prop, nodes, (r, g, b, a), state=_state(op))
 
 
 def _write(case: dict[str, Any]) -> bytes:
@@ -42,6 +72,8 @@ def _write(case: dict[str, Any]) -> bytes:
             batch.append(node=op["node"], a=op["child"], b=op.get("slot", 0))
         elif kind in ("SET", "SET_DATA"):
             _set(batch, op)
+        elif kind == "SET_BULK":
+            _set_bulk(batch, op)
         elif kind == "WINDOW_ACTION":
             batch.window_action(node=op["node"], a=ids.WindowAction[op["action"].upper()])
         else:
@@ -70,7 +102,7 @@ def test_writer() -> None:
 
 def test_reader() -> None:
     """The reader decodes the expected events."""
-    cases = _cases("reader")
+    cases = [c for c in _cases("reader") if "buffer" in c]
     assert cases
     for case in cases:
         case_id = case["id"]
@@ -90,6 +122,9 @@ def test_reader() -> None:
 def test_malformed_buffers_are_errors() -> None:
     """Short, foreign and inconsistent buffers raise ReadError."""
     assert _raises(b"STRE")
+    for case in _cases("reader"):
+        for name in case.get("rejected", []):
+            assert _raises((ROOT / "reader" / name).read_bytes()), name
     buf = bytearray((ROOT / "reader" / "basic.bin").read_bytes())
     buf[8] = 200
     assert _raises(bytes(buf))
