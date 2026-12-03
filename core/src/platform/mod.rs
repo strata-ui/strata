@@ -9,6 +9,8 @@ mod thread_bound;
 mod desktop;
 
 use std::sync::Arc;
+
+use crate::render::Frame;
 use std::time::Duration;
 
 pub(crate) use thread_bound::ThreadBound;
@@ -156,6 +158,10 @@ pub trait Backend: std::fmt::Debug {
     /// Runs queued operations and OS events, waiting at most `timeout` (None = until woken or
     /// an event arrives), and appends what happened to `out`.
     fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>);
+    /// Shows a rendered frame in a window. Backends without a screen ignore it.
+    fn present(&mut self, window: u32, frame: &Frame) {
+        let _ = (window, frame);
+    }
 }
 
 /// The headless backend: windows exist only as data (spec 27.1).

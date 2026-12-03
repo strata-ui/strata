@@ -2,6 +2,8 @@
 //! `pump_app_events`, so `strata_frame` keeps control of the loop (spec 02.2).
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -18,6 +20,7 @@ use super::{
     Backend, PlatformEvent, PlatformInfo, PlatformUnavailable, ThreadBound, Waker, WindowOp,
     WindowRequest, WindowSpec, field,
 };
+use crate::render::Frame;
 use crate::schema::enums::{platform, window_kind, window_state, window_theme};
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
@@ -62,9 +65,55 @@ fn allow_any_thread(builder: &mut winit::event_loop::EventLoopBuilder<()>) {
 
 #[derive(Debug)]
 struct Native {
-    window: Window,
+    window: Rc<Window>,
     /// Last reported `WindowState`.
     state: u32,
+    /// Where frames are shown; `None` when softbuffer could not attach (then the window
+    /// stays empty, as before rendering existed).
+    surface: Option<Surface>,
+    /// The last frame, shown again when the OS asks for a redraw.
+    frame: Option<Frame>,
+}
+
+type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+impl Native {
+    fn new(window: Window, state: u32) -> Self {
+        let window = Rc::new(window);
+        let surface = softbuffer::Context::new(Rc::clone(&window))
+            .and_then(|ctx| softbuffer::Surface::new(&ctx, Rc::clone(&window)))
+            .ok();
+        Self {
+            window,
+            state,
+            surface,
+            frame: None,
+        }
+    }
+
+    /// Copies the frame into the window. sRGB with straight alpha becomes 0RGB over black.
+    fn show(&mut self) {
+        let (Some(surface), Some(frame)) = (self.surface.as_mut(), self.frame.as_ref()) else {
+            return;
+        };
+        let (Some(w), Some(h)) = (
+            NonZeroU32::new(u32::from(frame.width)),
+            NonZeroU32::new(u32::from(frame.height)),
+        ) else {
+            return;
+        };
+        if surface.resize(w, h).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = surface.buffer_mut() else {
+            return;
+        };
+        for (dst, px) in buffer.iter_mut().zip(frame.rgba.chunks_exact(4)) {
+            let over = |c: u8| (u32::from(c) * u32::from(px[3]) + 127) / 255;
+            *dst = (over(px[0]) << 16) | (over(px[1]) << 8) | over(px[2]);
+        }
+        let _ = buffer.present();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -143,6 +192,13 @@ impl Backend for Desktop {
 
     fn apply(&mut self, op: WindowOp) {
         self.state.queued.push(op);
+    }
+
+    fn present(&mut self, window: u32, frame: &Frame) {
+        if let Some(native) = self.state.windows.get_mut(&window) {
+            native.frame = Some(frame.clone());
+            native.show();
+        }
     }
 
     fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>) {
@@ -283,7 +339,7 @@ impl State {
             if state != window_state::NORMAL {
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
-            self.windows.insert(id, Native { window, state });
+            self.windows.insert(id, Native::new(window, state));
             return;
         };
         // only what the app changed: the other fields keep what the user did to them
@@ -401,10 +457,11 @@ impl ApplicationHandler for State {
         let Some(&id) = self.ids.get(&window_id) else {
             return;
         };
-        let Some(native) = self.windows.get(&id) else {
+        let Some(native) = self.windows.get_mut(&id) else {
             return;
         };
         match event {
+            WindowEvent::RedrawRequested => native.show(),
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let (size, scale) = logical_size(&native.window);

@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use strata::schema::enums::{node_type, window_action};
+use strata::schema::enums::{align_items, justify_content, node_type, unit, window_action};
 use strata::schema::{COMMAND_MAGIC, FORMAT_VERSION, event_type, opcode, prop};
 use strata::{Config, Context};
 
@@ -77,6 +77,61 @@ fn main() -> Result<(), String> {
         1,
         0,
         [480.0f32.to_bits(), 320.0f32.to_bits(), 0, 0],
+    );
+    // a rounded card in the middle, drawn by the CPU renderer (spec 29.5 step 9)
+    let words = |v: [f32; 4]| v.map(f32::to_bits);
+    w.rec(
+        opcode::SET,
+        prop::BACKGROUND_COLOR,
+        1,
+        0,
+        words([0.95, 0.95, 0.97, 1.0]),
+    )
+    .rec(
+        opcode::SET,
+        prop::JUSTIFY_CONTENT,
+        1,
+        0,
+        [justify_content::CENTER, 0, 0, 0],
+    )
+    .rec(
+        opcode::SET,
+        prop::ALIGN_ITEMS,
+        1,
+        0,
+        [align_items::CENTER, 0, 0, 0],
+    )
+    .rec(opcode::CREATE, 0, 2, node_type::BOX, [0; 4])
+    .rec(opcode::APPEND, 0, 1, 2, [0; 4])
+    .rec(
+        opcode::SET,
+        prop::WIDTH,
+        2,
+        0,
+        [200.0f32.to_bits(), unit::PX, 0, 0],
+    )
+    .rec(
+        opcode::SET,
+        prop::HEIGHT,
+        2,
+        0,
+        [120.0f32.to_bits(), unit::PX, 0, 0],
+    )
+    .rec(opcode::SET, prop::CORNER_RADIUS, 2, 0, words([16.0; 4]))
+    .rec(
+        opcode::SET,
+        prop::BACKGROUND_COLOR,
+        2,
+        0,
+        words([0.25, 0.45, 0.95, 1.0]),
+    )
+    .rec(opcode::SET, prop::BORDER_WIDTH, 2, 0, words([3.0; 4]))
+    .rec(
+        opcode::SET,
+        prop::BORDER_COLOR,
+        2,
+        0,
+        words([0.1, 0.2, 0.6, 1.0]),
     );
     w.action(1, window_action::SHOW)
         .action(1, window_action::CENTER);

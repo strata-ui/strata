@@ -15,11 +15,14 @@ name = "strata"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+fearless_simd.workspace = true
 stacker.workspace = true
 taffy.workspace = true
+vello_cpu.workspace = true
 
 # spec 01.3: winit only in the platform module (architecture.md "OS access only in platform")
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+softbuffer.workspace = true
 winit.workspace = true
 
 [build-dependencies]
@@ -29,4 +32,5 @@ toml.workspace = true
 workspace = true
 
 [dev-dependencies]
+png.workspace = true
 serde_json.workspace = true

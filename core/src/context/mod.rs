@@ -304,8 +304,16 @@ impl Context {
             drop(kernel);
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
-            // stage 6: layout (spec 10.2)
+            // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
             kernel.layout();
+            let frames = kernel.render();
+            if !frames.is_empty() {
+                drop(kernel);
+                for (window, frame) in &frames {
+                    backend.present(*window, frame);
+                }
+                kernel = self.kernel()?;
+            }
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
@@ -374,6 +382,13 @@ impl Context {
             .map_err(|_| Error::Internal)?
             .batches
             .is_empty())
+    }
+
+    /// The last frame the headless renderer drew for `window` (spec 27.1 render tests); `None`
+    /// for native windows, windows not drawn yet and other threads than the UI thread.
+    pub fn window_frame(&self, window: u32) -> Option<crate::render::Frame> {
+        self.check_ui_thread().ok()?;
+        self.kernel().ok()?.frame_of(window).cloned()
     }
 
     /// Closes all windows and shuts the context down (spec 02.2). Later submits return

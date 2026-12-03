@@ -80,6 +80,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "WindowAction" => enums::window_action::from_name(value),
         "WindowState" => enums::window_state::from_name(value),
         "Display" => enums::display::from_name(value),
+        "Overflow" => enums::overflow::from_name(value),
         "Position" => enums::position::from_name(value),
         "JustifyContent" => enums::justify_content::from_name(value),
         "AlignItems" => enums::align_items::from_name(value),
@@ -409,6 +410,11 @@ fn layout() {
     run("layout");
 }
 
+#[test]
+fn render() {
+    run("render");
+}
+
 /// Runs every case of `conformance/<part>` headless, one frame per batch.
 fn run(part: &str) {
     let config = Config {
@@ -451,12 +457,83 @@ fn run(part: &str) {
                 events.extend(decode(&out[..r.written]));
             }
         }
-        let want = case["expect"].as_array().unwrap();
-        assert_eq!(events.len(), want.len(), "{id}: number of events");
-        for (i, (got, w)) in events.iter().zip(want).enumerate() {
-            check_event(id, i, got, w);
+        if let Some(want) = case.get("expect").and_then(Json::as_array) {
+            assert_eq!(events.len(), want.len(), "{id}: number of events");
+            for (i, (got, w)) in events.iter().zip(want).enumerate() {
+                check_event(id, i, got, w);
+            }
+        }
+        if let Some(image) = case.get("image") {
+            check_image(&ctx, id, image);
         }
     }
+}
+
+/// spec 27.1 render part: the headless frame of a window matches a reference PNG bit for bit.
+/// `STRATA_BLESS=1` writes the references instead; the `pixels` list (x, y, RGBA) pins the
+/// values that are known by hand, so a blessed image cannot silently be wrong there.
+fn check_image(ctx: &Context, id: &str, image: &Json) {
+    let window = u(image, "window");
+    let frame = ctx
+        .window_frame(window)
+        .unwrap_or_else(|| panic!("{id}: window {window} has no frame"));
+    let (width, height) = (usize::from(frame.width), usize::from(frame.height));
+    for pixel in image["pixels"].as_array().map_or(&[][..], Vec::as_slice) {
+        let pixel = pixel.as_array().unwrap();
+        let (x, y) = (
+            pixel[0].as_u64().unwrap() as usize,
+            pixel[1].as_u64().unwrap() as usize,
+        );
+        let want: Vec<u8> = pixel[2]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| u8::try_from(c.as_u64().unwrap()).unwrap())
+            .collect();
+        let at = (y * width + x) * 4;
+        assert_eq!(&frame.rgba[at..at + 4], &want[..], "{id}: pixel {x},{y}");
+    }
+    let path = root().join("render").join(image["png"].as_str().unwrap());
+    if std::env::var_os("STRATA_BLESS").is_some() {
+        let file = std::fs::File::create(&path).unwrap();
+        let mut enc = png::Encoder::new(
+            std::io::BufWriter::new(file),
+            u32::from(frame.width),
+            u32::from(frame.height),
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&frame.rgba).unwrap();
+        return;
+    }
+    let decoder = png::Decoder::new(std::io::BufReader::new(
+        std::fs::File::open(&path).unwrap_or_else(|e| panic!("{id}: {}: {e}", path.display())),
+    ));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(
+        (info.width as usize, info.height as usize),
+        (width, height),
+        "{id}: image size"
+    );
+    assert_eq!(
+        info.color_type,
+        png::ColorType::Rgba,
+        "{id}: reference is RGBA"
+    );
+    let differing = buf[..info.buffer_size()]
+        .chunks_exact(4)
+        .zip(frame.rgba.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        differing,
+        0,
+        "{id}: {differing} pixels differ from {}",
+        path.display()
+    );
 }
 
 fn hex(text: &str) -> Vec<u8> {
