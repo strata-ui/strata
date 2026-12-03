@@ -88,7 +88,12 @@ impl EventQueue {
         // spec 08.3: per node only the last coalescable event of a type is delivered
         if is_coalescable(event.ty) {
             let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
-            let same = |e: &Event| e.ty == event.ty && e.node == event.node;
+            // POINTER_MOVE is coalesced per pointer ID (in `a`)
+            let same = |e: &Event| {
+                e.ty == event.ty
+                    && e.node == event.node
+                    && (event.ty != event_type::POINTER_MOVE || e.a == event.a)
+            };
             if let Some(i) = self.events.range(recent..).rposition(same) {
                 self.events.remove(recent + i);
             }
@@ -104,6 +109,11 @@ impl EventQueue {
             self.dropped = true;
         }
         self.events.push_back(event);
+    }
+
+    /// The last queued event.
+    pub fn last_mut(&mut self) -> Option<&mut Event> {
+        self.events.back_mut()
     }
 
     /// Number of queued events.

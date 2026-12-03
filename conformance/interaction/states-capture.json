@@ -1,0 +1,62 @@
+{
+  "id": "interaction/states-capture",
+  "spec": "07-properties.md#72-state-variants",
+  "note": "The first POINTER_MOVE of batch 2 is coalesced with the later one of the same frame (spec 08.3).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 2, "child": 3 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 40 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 40 },
+        { "op": "SET", "node": 2, "prop": "padding_left", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 60, "state": "hover" },
+        { "op": "SET", "node": 2, "prop": "events", "value": "pointer_move|pointer_buttons|layout" },
+        { "op": "SET", "node": 3, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 10 }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 12, "y": 5 },
+        { "op": "QUERY", "node": 3, "kind": "node_state", "request": 1 },
+        { "op": "QUERY", "node": 2, "kind": "node_state", "request": 2 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 12, "y": 5 },
+        { "op": "QUERY", "node": 2, "kind": "node_state", "request": 3 },
+        { "op": "POINTER_CAPTURE", "node": 2, "pointer": 1 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 90, "y": 90 },
+        { "op": "QUERY", "node": 2, "kind": "node_state", "request": 4 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 90, "y": 90 },
+        { "op": "POINTER_CAPTURE", "node": 2, "pointer": 1 }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 12, "y": 5 }]
+    }
+  ],
+  "expect": [
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 40, 40] },
+    { "type": "QUERY_RESULT", "b": 1, "v": [{ "u32": 1 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 2, "v": [{ "u32": 1 }, 0, 0, 0] },
+    { "type": "POINTER_DOWN", "node": 2 },
+    { "type": "QUERY_RESULT", "b": 3, "v": [{ "u32": 3 }, 0, 0, 0] },
+    { "type": "POINTER_MOVE", "node": 2, "v": [90, 90, 90, 90] },
+    { "type": "QUERY_RESULT", "b": 4, "v": [{ "u32": 0 }, 0, 0, 0] },
+    { "type": "POINTER_UP", "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 9 },
+    { "type": "BATCH_APPLIED", "a": 2, "b": 1 },
+    { "type": "POINTER_MOVE", "node": 2 },
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 60, 40] }
+  ]
+}
