@@ -1,0 +1,40 @@
+{
+  "id": "layout/layout-events",
+  "spec": "11-layout.md#1110-layout-events",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "SET", "node": 2, "prop": "events", "value": "layout" },
+        { "op": "SET", "node": 2, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 10 }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 2, "prop": "width", "value": 25 }]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 2, "prop": "opacity", "value": 0.5 }]
+    },
+    {
+      "batch_id": 4,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 3, "prop": "width", "value": 30 }]
+    }
+  ],
+  "expect": [
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 10, 100] },
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 25, 100] }
+  ]
+}

@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use super::events::{Event, EventQueue, Payload};
 use super::platform_info;
+use crate::layout::Layout;
 use crate::nodes::{NodeTable, Slot, TreeError};
 use crate::parser::formats;
 use crate::parser::{Batch, DataError, Record, flags, utf8};
-use crate::platform::{PlatformInfo, WindowOp};
+use crate::platform::{PlatformInfo, ThreadBound, WindowOp};
 use crate::schema::{
     DiagnosticCode as D, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, enums,
     event_type, opcode, prop, query_kind,
@@ -140,6 +141,12 @@ pub struct Kernel {
     renderer: u32,
     windows: BTreeMap<u32, windows::WindowModel>,
     ops: Vec<WindowOp>,
+    /// Taffy's tree is not `Send`; layout runs only on the UI thread that created the kernel.
+    layout: ThreadBound<Layout>,
+    layout_dirty: layout_pass::Dirty,
+    layout_queries: Vec<layout_pass::PendingQuery>,
+    /// Content size and scale factor per window, as the platform last reported them.
+    window_metrics: HashMap<u32, ([f32; 2], f32)>,
 }
 
 impl Kernel {
@@ -159,6 +166,10 @@ impl Kernel {
             renderer,
             windows: BTreeMap::new(),
             ops: Vec::new(),
+            layout: ThreadBound::new(Layout::default()),
+            layout_dirty: layout_pass::Dirty::default(),
+            layout_queries: Vec::new(),
+            window_metrics: HashMap::new(),
         }
     }
 
@@ -225,7 +236,12 @@ impl Kernel {
         let strict = header.flags & flags::STRICT != 0;
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
-            (tree, self.windows.clone(), self.ops.len())
+            (
+                tree,
+                self.windows.clone(),
+                self.ops.len(),
+                self.layout_queries.len(),
+            )
         });
         let mark = self.events.len();
         let mut st = BatchState {
@@ -240,13 +256,16 @@ impl Kernel {
             }
         }
         self.flush_merged(&mut st);
-        if let (true, Some(((nodes, store, states), windows, ops))) = (st.errors > 0, snapshot) {
+        if let (true, Some(((nodes, store, states), windows, ops, queries))) =
+            (st.errors > 0, snapshot)
+        {
             // spec 03.2 STRICT: roll back the batch, keep only its diagnostics
             self.nodes = nodes;
             self.store = store;
             self.states = states;
             self.windows = windows;
             self.ops.truncate(ops);
+            self.layout_reset(queries);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -425,6 +444,7 @@ impl Kernel {
 
     fn destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.not_app(r.node)?;
+        self.layout_rechild(self.nodes.parent(slot));
         let gone = self.nodes.destroy(slot);
         self.forget(&gone);
         Ok(())
@@ -433,6 +453,7 @@ impl Kernel {
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
             self.forget_window(d);
+            self.layout_removed(d.id.0);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;
@@ -443,9 +464,13 @@ impl Kernel {
     fn append(&mut self, r: Record) -> Result<(), Diagnostic> {
         let parent = self.slot(r.node)?;
         let child = self.slot(r.a)?;
+        let old = self.nodes.parent(child);
         self.nodes
             .append(parent, child, r.b)
-            .map_err(|e| tree_diag(e, r.a))
+            .map_err(|e| tree_diag(e, r.a))?;
+        self.layout_rechild(old);
+        self.layout_rechild(Some(parent));
+        Ok(())
     }
 
     fn insert_before(&mut self, r: Record) -> Result<(), Diagnostic> {
@@ -456,19 +481,25 @@ impl Kernel {
         } else {
             Some(self.slot(r.b)?)
         };
+        let old = self.nodes.parent(child);
         self.nodes
             .insert_before(parent, child, before)
-            .map_err(|e| tree_diag(e, r.a))
+            .map_err(|e| tree_diag(e, r.a))?;
+        self.layout_rechild(old);
+        self.layout_rechild(Some(parent));
+        Ok(())
     }
 
     fn detach(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.not_app(r.node)?;
+        self.layout_rechild(self.nodes.parent(slot));
         self.nodes.detach(slot);
         Ok(())
     }
 
     fn destroy_children(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        self.layout_rechild(Some(slot));
         let gone = self.nodes.destroy_children(slot, r.b);
         self.forget(&gone);
         Ok(())
@@ -539,6 +570,7 @@ impl Kernel {
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
         self.touch(slot, prop_id);
+        self.layout_touch(slot, Some(prop_id));
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         Ok(dropped)
@@ -568,6 +600,7 @@ impl Kernel {
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
         self.touch(slot, r.prop);
+        self.layout_touch(slot, Some(r.prop));
         self.store.set(
             slot,
             PropertyId(r.prop),
@@ -594,6 +627,7 @@ impl Kernel {
         let before = self.window_spec(slot);
         self.store.reset(slot, prop, mask);
         self.touch_changed(slot, before.as_ref());
+        self.layout_touch(slot, prop.map(|p| p.0));
         Ok(())
     }
 
@@ -668,6 +702,9 @@ impl Kernel {
     }
 
     fn query(&mut self, r: Record) {
+        if self.defer_query(r.a, r.node, r.b) {
+            return;
+        }
         let mut e = Event::new(event_type::QUERY_RESULT);
         e.sub = u16::try_from(r.a).unwrap_or(u16::MAX);
         e.node = r.node;
@@ -688,6 +725,7 @@ impl Kernel {
     }
 }
 
+mod layout_pass;
 mod windows;
 
 #[cfg(test)]

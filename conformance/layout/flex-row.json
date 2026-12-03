@@ -1,0 +1,37 @@
+{
+  "id": "layout/flex-row",
+  "spec": "11-layout.md#112-layout-modes",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [400, 300] },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "CREATE", "node": 4, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 2, "child": 3 },
+        { "op": "APPEND", "node": 2, "child": 4 },
+        { "op": "SET", "node": 2, "prop": "flex_grow", "value": 1 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 100 },
+        { "op": "SET", "node": 2, "prop": "padding_left", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "padding_top", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "gap_column", "value": 5 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 50 },
+        { "op": "SET", "node": 4, "prop": "flex_grow", "value": 1 },
+        { "op": "QUERY", "node": 1, "kind": "node_rect", "request": 1 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 2 },
+        { "op": "QUERY", "node": 3, "kind": "node_rect", "request": 3 },
+        { "op": "QUERY", "node": 4, "kind": "node_rect", "request": 4 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "rect": [0, 0, 400, 300] },
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "rect": [0, 0, 400, 100] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "rect": [10, 10, 50, 90] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "rect": [65, 10, 335, 90] }
+  ]
+}

@@ -18,6 +18,6 @@
     { "type": "MARK_REACHED", "a": 42, "b": 10 },
     { "type": "QUERY_RESULT", "b": 5, "a": 0, "node": 1 },
     { "type": "QUERY_RESULT", "b": 6, "a": 1, "node": 77 },
-    { "type": "QUERY_RESULT", "b": 7, "a": 2, "node": 1 }
+    { "type": "QUERY_RESULT", "b": 7, "a": 1, "node": 1 }
   ]
 }
