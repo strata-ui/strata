@@ -109,16 +109,7 @@ impl Store {
     /// The value set on the node itself for this property and state, without inheritance.
     /// Applies the variant selection rule of spec 07.2.
     pub fn own(&self, slot: Slot, prop: PropertyId, state: StateMask) -> Option<&Value> {
-        let entries = self.values(slot);
-        let start = entries.partition_point(|e| e.prop < prop);
-        entries
-            .get(start..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(|e| e.prop == prop)
-            .filter(|e| e.mask.matches(state))
-            .max_by_key(|e| (e.mask.specificity(), e.seq))
-            .map(|e| &e.value)
+        self.own_lazy(slot, prop, || state)
     }
 
     /// Like [`Store::own`], but computes the node's state only when it has state variants

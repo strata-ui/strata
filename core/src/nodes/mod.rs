@@ -50,7 +50,9 @@ pub enum TreeError {
     InvalidValue,
 }
 
-/// Fibonacci hashing for app-assigned IDs, which are dense and increasing (spec 05.2).
+/// Multiplicative hash for app-assigned IDs, which are mostly dense and increasing (spec 05.2),
+/// and for other small integer handles. Unkeyed: IDs sharing many low bits (multiples of a
+/// large power of two) share probe groups, which costs speed, never correctness.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct IdHasher(u64);
 

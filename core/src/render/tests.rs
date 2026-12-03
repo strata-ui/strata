@@ -137,3 +137,33 @@ fn large_radii_are_not_clamped_to_half_the_short_side() {
     assert_eq!(px(&f, 99, 29), [0, 0, 0, 255], "square corner");
     assert_eq!(px(&f, 50, 15), [0, 0, 0, 255]);
 }
+
+/// One cache renders frames of changing size and path like fresh contexts would: the reused
+/// render context keeps nothing of the previous frame.
+#[test]
+fn a_reused_render_context_draws_like_a_fresh_one() {
+    let scene = Scene {
+        items: vec![
+            Item::Fill(rect(1.0, 1.0, 5.0, 3.0), [0.2, 0.4, 0.6, 1.0]),
+            Item::Border(rect(0.5, 0.5, 6.0, 6.0), [1.0; 4], [0.0, 1.0, 0.0, 0.5]),
+        ],
+    };
+    let mut cache = ImageCache::default();
+    for (width, height, scale, exact) in [
+        (16, 12, 1.0, true),
+        (5, 4, 2.0, true),
+        (16, 12, 1.0, false),
+        (16, 12, 1.5, true),
+    ] {
+        let target = Target {
+            width,
+            height,
+            scale,
+            clear: [1.0, 1.0, 1.0, 0.5],
+            exact,
+        };
+        let reused = render(&scene, target, &mut cache);
+        let fresh = render(&scene, target, &mut ImageCache::default());
+        assert_eq!(reused, fresh, "{width}x{height} at {scale}, exact {exact}");
+    }
+}
