@@ -1,0 +1,10 @@
+strata-style version=1
+
+style "brand" {
+    name "Brand"
+    extends "strata-standard"
+}
+
+tokens {
+    color "bg/canvas" light="#FF0000" dark="#00FF00"
+}

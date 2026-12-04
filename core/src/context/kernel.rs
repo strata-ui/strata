@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// The bundled style and the theme the instances were resolved with (spec 22).
+    theme: theme::Theme,
     /// Overlays and the order they opened in (spec 16.5).
     overlays: overlay::Overlays,
     /// The clipboard (spec 17.5): in memory until the context sets the system's.
@@ -243,6 +245,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            theme: theme::Theme::default(),
             overlays: overlay::Overlays::default(),
             clipboard: Box::new(crate::platform::clipboard::Memory::default()),
             chrome: titlebar::Chromes::default(),
@@ -1139,6 +1142,7 @@ pub(super) mod resources;
 mod scroll;
 mod scroll_input;
 mod text_pass;
+mod theme;
 mod titlebar;
 mod windows;
 

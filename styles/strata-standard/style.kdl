@@ -1,0 +1,79 @@
+// Strata Standard (spec 22.5): neutral, modern, indigo as the only accent color.
+strata-style version=1
+
+style "strata-standard" {
+    name "Strata Standard"
+    version "1.0.0"
+    license "MIT OR Apache-2.0"
+    extends ""
+    modes "light" "dark" "high_contrast_light" "high_contrast_dark"
+    system-mapping light="light" dark="dark" more_contrast_light="high_contrast_light" more_contrast_dark="high_contrast_dark"
+    accent-from-system #false
+}
+
+tokens {
+    // colors; high contrast values from the proposal table, the rest falls back to light or dark
+    color "bg/canvas" light="#F7F7F8" dark="#111113" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/surface" light="#FFFFFF" dark="#18181B" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/raised" light="#FFFFFF" dark="#1F1F23" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/subtle" light="#EFEFF1" dark="#2A2A2F" high_contrast_light="#F0F0F0" high_contrast_dark="#1A1A1A"
+    color "bg/hover" light="#EFEFF1" dark="#2A2A2F" high_contrast_light="#F0F0F0" high_contrast_dark="#1A1A1A"
+    color "bg/pressed" light="#E2E2E6" dark="#3F3F46"
+    color "bg/canvas-on-material" light="#F7F7F88C" dark="#1111138C"
+    color "bg/surface-on-material" light="#FFFFFFB3" dark="#18181BB3"
+    color "border/default" light="#E2E2E6" dark="#3F3F46" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "border/strong" light="#CDCDD3" dark="#52525B" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "text/primary" light="#18181B" dark="#F7F7F8" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "text/secondary" light="#52525B" dark="#A1A1AA" high_contrast_light="#1A1A1A" high_contrast_dark="#E6E6E6"
+    color "text/disabled" light="#A1A1AA" dark="#52525B"
+    color "text/on-accent" light="#FFFFFF" dark="#FFFFFF" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "accent/default" light="#5048E5" dark="#5048E5" high_contrast_light="#0037A3" high_contrast_dark="#75A7FF"
+    color "accent/hover" light="#4338CA" dark="#4338CA"
+    color "accent/pressed" light="#3730A3" dark="#3730A3"
+    color "accent/subtle" light="#EEF0FF" dark="#25235E"
+    color "accent/text" light="#4338CA" dark="#A5ABFC"
+    color "focus/ring" light="#6366F1" dark="#8189F8" high_contrast_light="#0050FF" high_contrast_dark="#FFD400"
+    color "success/fg" light="#15803D" dark="#4ADE80"
+    color "success/bg" light="#F0FDF4" dark="#0B2A17"
+    color "warning/fg" light="#B45309" dark="#FBBF24"
+    color "warning/bg" light="#FFFBEB" dark="#3A2106"
+    color "danger/fg" light="#B91C1C" dark="#F87171"
+    color "danger/bg" light="#FEF2F2" dark="#3B0D0D"
+    color "danger/solid" light="#DC2626" dark="#DC2626"
+    color "shadow/color" light="#12121A1A" dark="#00000073"
+
+    // spacing and radii
+    length "spacing/2xs" "2px"
+    length "spacing/xs" "4px"
+    length "spacing/sm" "8px"
+    length "spacing/md" "12px"
+    length "spacing/lg" "16px"
+    length "spacing/xl" "24px"
+    length "spacing/2xl" "32px"
+    length "radius/sm" "4px"
+    length "radius/md" "8px"
+    length "radius/lg" "12px"
+    length "radius/full" "999px"
+
+    // typography: Inter with system-ui as the fallback, code in monospace
+    typography "type/display" family="Inter, system-ui" size=32 line_height="40px" weight=600 letter_spacing=-0.5
+    typography "type/title" family="Inter, system-ui" size=20 line_height="28px" weight=600 letter_spacing=-0.2
+    typography "type/heading" family="Inter, system-ui" size=16 line_height="24px" weight=600 letter_spacing=0
+    typography "type/body" family="Inter, system-ui" size=14 line_height="20px" weight=400 letter_spacing=0
+    typography "type/body-strong" family="Inter, system-ui" size=14 line_height="20px" weight=500 letter_spacing=0
+    typography "type/label" family="Inter, system-ui" size=13 line_height="16px" weight=500 letter_spacing=0
+    typography "type/caption" family="Inter, system-ui" size=12 line_height="16px" weight=400 letter_spacing=0
+    typography "type/code" family="monospace" size=13 line_height="20px" weight=400 letter_spacing=0
+
+    // shadows: offset x, offset y, blur, spread, color
+    shadow "shadow/sm" "0 1 3 0 token(shadow/color)"
+    shadow "shadow/md" "0 4 12 0 token(shadow/color)"
+    shadow "shadow/lg" "0 12 32 0 token(shadow/color)"
+
+    // motion
+    duration "duration/fast" 100
+    duration "duration/normal" 150
+    duration "duration/slow" 250
+    easing "easing/standard" "standard"
+    easing "easing/emphasized" "emphasized"
+}
