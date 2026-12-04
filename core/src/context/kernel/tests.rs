@@ -1284,3 +1284,50 @@ fn the_inspector_opens_logs_once_and_stops_when_closed() {
     assert!(k.inspector_wake_in().is_none());
     assert!(!k.wants_stage_times());
 }
+
+#[test]
+fn agent_access_mixed_asks_the_user_per_connection() {
+    use crate::platform::services::ServiceOp;
+    use crate::platform::{PlatformEvent, PlatformInfo, WindowOp};
+    use crate::schema::enums::{platform, query_status};
+    // headless contexts cannot ask: the connection is refused
+    let mut headless = kernel();
+    assert!(!headless.agent_ask(1, Some("tool.exe"), "App"));
+    let mut k = Kernel::new(
+        PlatformInfo {
+            platform: platform::WINDOWS,
+            features: 0,
+        },
+        enums::renderer::SOFTWARE,
+    );
+    assert!(k.agent_ask(7, Some("tool.exe"), "App"));
+    assert!(k.agent_ask(8, None, "App"));
+    let asked: Vec<(u32, String)> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Service(ServiceOp::MessageBox(request, _, _, spec)) => {
+                Some((request, spec.message))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked.len(), 2);
+    assert!(asked.iter().all(|(r, _)| r & (1 << 31) != 0));
+    assert_eq!(asked[0].1, "tool.exe wants to control this app.");
+    // Allow for the first, Deny (or Escape) for the second
+    for ((request, _), button) in asked.iter().zip([0, 1]) {
+        k.platform_event(PlatformEvent::DialogResult {
+            request: *request,
+            status: query_status::OK,
+            button,
+            paths: Vec::new(),
+        });
+    }
+    assert_eq!(k.take_agent_answers(), [(7, true), (8, false)]);
+    // the questions are the core's: the app hears nothing of them
+    let mut out = vec![0u8; 1 << 16];
+    let w = k.write_events(&mut out).unwrap();
+    let (_, events) = decode(&out[..w.bytes]);
+    assert!(!events.iter().any(|e| e.ty == event_type::DIALOG_RESULT));
+}

@@ -198,3 +198,46 @@ def test_strata_mcp_operates_the_app() -> None:
         finally:
             server.stdin.close()
             server.wait(timeout=10)
+
+
+def test_mixed_access_refuses_when_nobody_can_be_asked() -> None:
+    """`agent_access mixed` asks the user for every connection (spec 18.7); a headless app
+    cannot ask, so the endpoint lets nobody in: the connection ends without an answer."""
+    if not os.environ.get("STRATA_LIBRARY"):
+        msg = "STRATA_LIBRARY is not set"
+        raise unittest.SkipTest(msg)
+    if sys.platform not in ("win32", "darwin") and "XDG_RUNTIME_DIR" not in os.environ:
+        msg = "no XDG_RUNTIME_DIR for the socket"
+        raise unittest.SkipTest(msg)
+    with Context(APP_ID, "Agent test", headless=True) as ctx:
+        batch = Batch(batch_id=1)
+        batch.create(node=1, a=ids.NodeType.WINDOW)
+        batch.set_agent_access(ids.APP_NODE_ID, ids.Checked.MIXED)
+        batch.window_action(node=1, a=ids.WindowAction.SHOW)
+        ctx.submit(batch)
+        ctx.frame(0)
+        pipe = _connect(_address(), ctx)
+        ended: queue.Queue[bytes] = queue.Queue()
+
+        def client() -> None:
+            try:
+                pipe.write(b'{"jsonrpc":"2.0","id":1,"method":"strata.hello","params":{}}\n')
+                ended.put(pipe.readline())
+            except OSError:
+                ended.put(b"")
+
+        threading.Thread(target=client, daemon=True).start()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                ctx.frame(0)
+                try:
+                    line = ended.get(timeout=0.01)
+                except queue.Empty:
+                    continue
+                assert line == b"", line
+                return
+            msg = "the connection stayed open"
+            raise AssertionError(msg)
+        finally:
+            pipe.close()

@@ -36,6 +36,20 @@ pub mod init_flags {
     pub const WEB_DOM: u32 = 1 << 4;
 }
 
+/// Lines an agent may send while the user has not answered yet (spec 18.7 `mixed`).
+#[cfg(not(target_family = "wasm"))]
+const MAX_HELD: usize = 32;
+
+/// The agent connections of `agent_access mixed` (spec 18.7).
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug, Default)]
+struct AgentGate {
+    /// Allowed by the user, until they disconnect.
+    allowed: std::collections::HashSet<u64>,
+    /// Asked about, with the lines that came meanwhile.
+    waiting: std::collections::HashMap<u64, Vec<String>>,
+}
+
 /// How often hot reload looks at the watched files.
 const WATCH_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -159,6 +173,10 @@ struct Shared {
     stage_times: Mutex<Vec<(String, f32)>>,
     /// Hot reload (spec 27.4): when to look at the files next, and their last change.
     watch: Mutex<Watch>,
+    /// `agent_access mixed` (spec 18.7): connections the user allowed, and the lines of
+    /// those still waiting for an answer.
+    #[cfg(not(target_family = "wasm"))]
+    agent_gate: Mutex<AgentGate>,
     /// The agent endpoint while `agent_access` allows it (spec 18.7).
     #[cfg(not(target_family = "wasm"))]
     endpoint: Mutex<Option<platform::agent::Endpoint>>,
@@ -292,6 +310,8 @@ impl Context {
             timing: AtomicBool::new(false),
             stage_times: Mutex::default(),
             watch: Mutex::default(),
+            #[cfg(not(target_family = "wasm"))]
+            agent_gate: Mutex::default(),
             #[cfg(not(target_family = "wasm"))]
             endpoint: Mutex::new(None),
             names: (config.app_id.clone(), config.app_name.clone()),
@@ -538,12 +558,11 @@ impl Context {
             .endpoint
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // spec 18.7 `mixed` asks the user for every connection; without that dialog yet,
-        // the endpoint stays closed, as with `false`
-        if access != checked::TRUE {
+        if access != checked::TRUE && access != checked::MIXED {
             *slot = None;
             return;
         }
+        let mixed = access == checked::MIXED;
         if slot.is_none() {
             // `None` again while an earlier endpoint of this process is still going away;
             // the next frame tries again
@@ -556,15 +575,56 @@ impl Context {
             app_id: &self.shared.names.0,
             app_name: &self.shared.names.1,
         };
-        for event in endpoint.take() {
-            match event {
-                AgentEvent::Opened(_) => {}
-                AgentEvent::Line(connection, line) => {
+        let mut gate = self
+            .shared
+            .agent_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // spec 18.7 `mixed`: the user's answers; a connection waits until then
+        for (connection, allowed) in kernel.take_agent_answers() {
+            let held = gate.waiting.remove(&connection).unwrap_or_default();
+            if allowed {
+                gate.allowed.insert(connection);
+                for line in held {
                     if let Some(answer) = kernel.agent_request(connection, &line, info) {
                         endpoint.send(connection, answer);
                     }
                 }
-                AgentEvent::Closed(connection) => kernel.agent_closed(connection),
+            } else {
+                endpoint.disconnect(connection);
+            }
+        }
+        for event in endpoint.take() {
+            match event {
+                AgentEvent::Opened(connection, program) => {
+                    if mixed {
+                        if kernel.agent_ask(connection, program.as_deref(), info.app_name) {
+                            gate.waiting.insert(connection, Vec::new());
+                        } else {
+                            // nobody can be asked here: no connection without the user's yes
+                            endpoint.disconnect(connection);
+                        }
+                    }
+                }
+                AgentEvent::Line(connection, line) => {
+                    if mixed && !gate.allowed.contains(&connection) {
+                        // held until the user answers; a client that sends a lot meanwhile
+                        // is cut off
+                        match gate.waiting.get_mut(&connection) {
+                            Some(held) if held.len() < MAX_HELD => held.push(line),
+                            _ => endpoint.disconnect(connection),
+                        }
+                        continue;
+                    }
+                    if let Some(answer) = kernel.agent_request(connection, &line, info) {
+                        endpoint.send(connection, answer);
+                    }
+                }
+                AgentEvent::Closed(connection) => {
+                    gate.waiting.remove(&connection);
+                    gate.allowed.remove(&connection);
+                    kernel.agent_closed(connection);
+                }
             }
         }
     }

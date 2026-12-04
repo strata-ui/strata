@@ -24,10 +24,17 @@ const INVALID_PARAMS: i32 = -32602;
 /// An application error: no such node, not allowed, nothing to do.
 const REFUSED: i32 = -32000;
 
+/// Request IDs of the core's own dialogs (spec 18.7 `mixed`): bit 31.
+const AGENT_ASK: u32 = 1 << 31;
+
 /// Per context: which connections listen for `tree.changed`, and the change count they saw.
 #[derive(Clone, Debug, Default)]
 pub(super) struct AgentState {
     subscribed: HashSet<u64>,
+    /// `agent_access mixed`: the question shown for a connection, by request ID.
+    asked: Vec<(u32, u64)>,
+    /// The user's answers since the last look: connection and whether it may stay.
+    answers: Vec<(u64, bool)>,
     /// Bumped whenever a window's semantics tree changed.
     pub(super) version: u64,
     notified: u64,
@@ -158,9 +165,61 @@ impl Kernel {
             .map_or(checked::FALSE, |s| self.words(s, prop::AGENT_ACCESS)[0])
     }
 
-    /// A connection went away: it no longer listens.
+    /// A connection went away: it no longer listens, and is no longer asked about.
     pub fn agent_closed(&mut self, connection: u64) {
         self.agent.subscribed.remove(&connection);
+        self.agent.asked.retain(|(_, c)| *c != connection);
+    }
+
+    /// `agent_access mixed` (spec 18.7): asks the user whether `program` may control the
+    /// app, as a native message box owned by the active window. `false` when this platform
+    /// cannot ask; the connection is then refused.
+    pub fn agent_ask(&mut self, connection: u64, program: Option<&str>, app_name: &str) -> bool {
+        if self.info.platform != crate::schema::enums::platform::WINDOWS {
+            return false;
+        }
+        // the app's requests use any ID; the core's own carry bit 31 and are never delivered
+        let request = AGENT_ASK | u32::try_from(connection & 0x7FFF_FFFF).unwrap_or(0);
+        self.agent.asked.push((request, connection));
+        let program = program.unwrap_or("A program");
+        let spec = crate::platform::services::MessageBoxSpec {
+            title: app_name.to_owned(),
+            message: format!("{program} wants to control this app."),
+            detail: "It can read everything the app shows and operate it until it disconnects."
+                .to_owned(),
+            buttons: vec!["Allow".to_owned(), "Deny".to_owned()],
+            default_button: 1,
+            cancel_button: 1,
+        };
+        let owner = self.active_window().unwrap_or(0);
+        self.ops.push(crate::platform::WindowOp::Service(
+            crate::platform::services::ServiceOp::MessageBox(
+                request,
+                owner,
+                crate::schema::enums::message_box_kind::QUESTION,
+                spec,
+            ),
+        ));
+        true
+    }
+
+    /// A dialog the core asked for itself ended: whether it was one of the agent questions.
+    pub(super) fn agent_answered(&mut self, request: u32, status: u32, button: u32) -> bool {
+        if request & AGENT_ASK == 0 {
+            return false;
+        }
+        if let Some(i) = self.agent.asked.iter().position(|(r, _)| *r == request) {
+            let (_, connection) = self.agent.asked.remove(i);
+            // Allow is the first button; anything else, a failure included, denies
+            let allowed = status == crate::schema::enums::query_status::OK && button == 0;
+            self.agent.answers.push((connection, allowed));
+        }
+        true
+    }
+
+    /// The user's answers since the last call (spec 18.7 `mixed`).
+    pub fn take_agent_answers(&mut self) -> Vec<(u64, bool)> {
+        std::mem::take(&mut self.agent.answers)
     }
 
     /// Whether `tree.changed` is due for the listening connections (once per change).

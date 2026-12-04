@@ -35,8 +35,8 @@ const MAX_QUEUED: usize = 1024;
 /// What happened on the endpoint since the last [`Endpoint::take`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentEvent {
-    /// A client connected.
-    Opened(u64),
+    /// A client connected, with the name of its program where the platform tells it.
+    Opened(u64, Option<String>),
     /// A line of a client (one JSON-RPC message).
     Line(u64, String),
     /// A client went away.
@@ -131,6 +131,11 @@ impl Endpoint {
         out
     }
 
+    /// Cuts one client off (spec 18.7: the user denied it).
+    pub fn disconnect(&self, connection: u64) {
+        self.shared.drop_client(connection);
+    }
+
     /// Sends one line (a newline is added); a client that does not read its answers is
     /// disconnected.
     pub fn send(&self, connection: u64, line: String) {
@@ -181,6 +186,7 @@ fn serve(
     reader: impl Read + Send + 'static,
     mut writer: impl Write + Send + 'static,
     disconnect: Box<dyn Fn() + Send>,
+    program: Option<String>,
 ) {
     if shared.lock_clients().len() >= MAX_CONNECTIONS {
         disconnect();
@@ -208,7 +214,7 @@ fn serve(
             !full
         }
     };
-    push(AgentEvent::Opened(id));
+    push(AgentEvent::Opened(id, program));
     thread::spawn(move || {
         for line in rx {
             let ok = writer
@@ -289,7 +295,7 @@ fn listen(name: &str, shared: Arc<Shared>, waker: Waker) -> Option<String> {
                 let disconnect = Box::new(move || {
                     let _ = closer.shutdown(std::net::Shutdown::Both);
                 });
-                serve(&shared, &waker, reader, stream, disconnect);
+                serve(&shared, &waker, reader, stream, disconnect, None);
             }
             if std::fs::symlink_metadata(&path).ok().map(|m| m.ino()) == made {
                 let _ = std::fs::remove_file(&path);
@@ -334,6 +340,7 @@ fn listen(name: &str, shared: Arc<Shared>, waker: Waker) -> Option<String> {
                     continue;
                 };
                 let stop = Arc::clone(&shared.stop);
+                let program = pipe::client_program(&file);
                 let disconnect = Box::new(move || pipe::disconnect(&closer));
                 // synchronous I/O on one pipe is serialized: a blocked read would hold up
                 // every answer, so the reader only reads what is there
@@ -343,6 +350,7 @@ fn listen(name: &str, shared: Arc<Shared>, waker: Waker) -> Option<String> {
                     pipe::Polled(reader, stop),
                     file,
                     disconnect,
+                    program,
                 );
             }
         })
@@ -394,12 +402,16 @@ mod pipe {
         TokenUser,
     };
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
         PeekNamedPipe,
     };
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
     use windows::core::{HSTRING, PWSTR};
 
     /// The SDDL of the pipe: full access for the user this process runs as, nobody else.
@@ -511,6 +523,34 @@ mod pipe {
         // when the connection failed and the file is dropped here.
         let file = unsafe { std::fs::File::from_raw_handle(handle.0) };
         ok.then_some(file)
+    }
+
+    /// The file name of the program on the other end of a connected pipe (for the
+    /// question of spec 18.7 `mixed`).
+    pub(super) fn client_program(file: &std::fs::File) -> Option<String> {
+        let mut pid = 0u32;
+        // SAFETY: the handle belongs to the File, alive for the call; `pid` is a local.
+        unsafe { GetNamedPipeClientProcessId(HANDLE(file.as_raw_handle()), &raw mut pid) }.ok()?;
+        // SAFETY: only limited query rights are asked for; the handle is closed below.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut buffer = [0u16; 1024];
+        let mut len = u32::try_from(buffer.len()).unwrap_or(0);
+        // SAFETY: `buffer` holds `len` u16; the call writes at most that many.
+        let named = unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &raw mut len,
+            )
+        };
+        // SAFETY: the handle came from OpenProcess above and is closed once.
+        let _ = unsafe { CloseHandle(process) };
+        named.ok()?;
+        let path = String::from_utf16_lossy(buffer.get(..len as usize)?);
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
     }
 
     /// Ends a client's connection: its reads fail and the polling reader stops.
