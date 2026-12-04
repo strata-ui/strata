@@ -397,7 +397,8 @@ impl Context {
             let mut jobs = kernel.take_load_jobs();
             if self.recording() {
                 for job in &mut jobs {
-                    job.keep_bytes = true;
+                    // a hot reload is a debugging aid, not part of what the app did
+                    job.keep_bytes = !job.reload;
                 }
             }
             self.shared.loader.start(jobs, &mut done);
@@ -406,6 +407,11 @@ impl Context {
             for result in done {
                 self.record_resource(&result);
                 kernel.finish_load(result);
+            }
+            // spec 27.4: a file is watched from the time it was read, not from the next look
+            #[cfg(not(target_family = "wasm"))]
+            if loaded > 0 {
+                self.seed_watch(&kernel);
             }
             drop(kernel);
             // applying and the loads that finished: nothing to show when both were empty
@@ -495,6 +501,12 @@ impl Context {
             } else {
                 wait
             };
+            // spec 27.4: watched files are looked at while the app idles too
+            let wait = if self.watching() {
+                Some(wait.map_or(WATCH_INTERVAL, |w| w.min(WATCH_INTERVAL)))
+            } else {
+                wait
+            };
             backend.pump(wait, &mut reports);
             self.report(&mut reports)?;
         }
@@ -569,6 +581,37 @@ impl Context {
             for connection in kernel.agent_changes() {
                 endpoint.send(connection, kernel::tree_changed());
             }
+        }
+    }
+
+    /// Whether hot reload watches files (the loop then wakes to look at them).
+    fn watching(&self) -> bool {
+        !self
+            .shared
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .seen
+            .is_empty()
+    }
+
+    /// Notes the modification time of watched resources not looked at yet.
+    #[cfg(not(target_family = "wasm"))]
+    fn seed_watch(&self, kernel: &Kernel) {
+        let watched = kernel.watched_resources();
+        if watched.is_empty() {
+            return;
+        }
+        let mut watch = self
+            .shared
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (id, source) in watched {
+            watch
+                .seen
+                .entry(id)
+                .or_insert_with(|| self.shared.loader.modified(&source));
         }
     }
 
