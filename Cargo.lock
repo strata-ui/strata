@@ -2540,6 +2540,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-tokens"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "strata-core",
+]
+
+[[package]]
 name = "strata-ui"
 version = "0.1.0"
 dependencies = [
