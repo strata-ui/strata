@@ -194,6 +194,8 @@ pub struct Kernel {
     scroll_input: scroll_input::ScrollInput,
     /// Host surfaces of embedded windows (spec 19).
     embedding: embed::Embedding,
+    /// Template instances (spec 21.2).
+    instances: instance::Instances,
 }
 
 impl Kernel {
@@ -238,6 +240,7 @@ impl Kernel {
             chrome: titlebar::Chromes::default(),
             scroll_input: scroll_input::ScrollInput::default(),
             embedding: embed::Embedding::default(),
+            instances: instance::Instances::default(),
         }
     }
 
@@ -349,6 +352,7 @@ impl Kernel {
                     (self.cursors.clone(), self.cursor_at.clone()),
                     self.input_snapshot(),
                     self.embedding.clone(),
+                    self.instances_snapshot(),
                 ),
             )
         });
@@ -384,6 +388,7 @@ impl Kernel {
             (self.cursors, self.cursor_at) = queries.7;
             self.input_restore(queries.8);
             self.embedding = queries.9;
+            self.instances_restore(queries.10);
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -503,6 +508,7 @@ impl Kernel {
             opcode::SCROLL_TO => self.scroll_to(r),
             opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
             opcode::HOST_TEXT => self.host_text(batch, r),
+            opcode::TEMPLATE_INSTANTIATE => self.template_instantiate(r),
             opcode::HOST_IME => self.host_ime(batch, r),
             opcode::HOST_RESIZE => self.host_resize(r),
             opcode::HOST_VISIBILITY => self.host_visibility(r),
@@ -531,6 +537,14 @@ impl Kernel {
     // --- Tree (spec 06.1) -------------------------------------------------------------------
 
     fn slot(&self, node: u32) -> Result<Slot, Diagnostic> {
+        // internal nodes of templates cannot be addressed (spec 05.2)
+        if instance::is_internal(node) {
+            return Err(diag(
+                D::UnknownNode,
+                node,
+                format!("node {node}: internal nodes cannot be addressed"),
+            ));
+        }
         self.nodes
             .require(NodeId(node))
             .map_err(|e| tree_diag(e, node))
@@ -608,6 +622,7 @@ impl Kernel {
             self.chrome_removed(d.id.0);
             self.scroll_input_removed(d.id.0);
             self.embed_removed(d.id.0);
+            self.instance_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -626,8 +641,13 @@ impl Kernel {
         let parent = self.slot(r.node)?;
         let child = self.slot(r.a)?;
         let old = self.nodes.parent(child);
+        // spec 21.2: b selects the slot of a template instance
+        let (parent, b) = match self.slot_node(r.node, r.b) {
+            Some(n) => (self.nodes.slot(NodeId(n)).unwrap_or(parent), 0),
+            None => (parent, r.b),
+        };
         self.nodes
-            .append(parent, child, r.b)
+            .append(parent, child, b)
             .map_err(|e| tree_diag(e, r.a))?;
         self.layout_rechild(old);
         self.layout_rechild(Some(parent));
@@ -664,6 +684,14 @@ impl Kernel {
 
     fn destroy_children(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        // the children of a template's slot live in its placeholder
+        let (slot, r) = match self.slot_node(r.node, r.b) {
+            Some(n) => (
+                self.nodes.slot(NodeId(n)).unwrap_or(slot),
+                Record { b: 0, ..r },
+            ),
+            None => (slot, r),
+        };
         self.layout_rechild(Some(slot));
         let gone = self.nodes.destroy_children(slot, r.b);
         self.forget(&gone);
@@ -706,6 +734,19 @@ impl Kernel {
         }
     }
 
+    /// Parameters have no state variants.
+    fn mask_base(node: u32, b: u32) -> Result<(), Diagnostic> {
+        if b == 0 {
+            Ok(())
+        } else {
+            Err(diag(
+                D::InvalidValue,
+                node,
+                format!("node {node}: parameters take no state variants"),
+            ))
+        }
+    }
+
     fn mask(node: u32, b: u32) -> Result<StateMask, Diagnostic> {
         let known = enums::state_mask::KNOWN_BITS;
         if b & !known == 0 {
@@ -727,6 +768,12 @@ impl Kernel {
         words: [u32; 4],
     ) -> Result<bool, Diagnostic> {
         let slot = self.slot(node)?;
+        // a parameter of a template instance (dynamic property ID, spec 21.2)
+        if self.is_instance(node) && prop_id >= crate::resource::template::DYNAMIC_FIRST {
+            Self::mask_base(node, b)?;
+            self.instance_set(node, prop_id, &Value::Fixed(words))?;
+            return Ok(false);
+        }
         let info = self.property(node, slot, prop_id)?;
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
@@ -761,6 +808,8 @@ impl Kernel {
         if prop_id == prop::CURSOR {
             self.cursor_dirty = true;
         }
+        // the app's own value on an instance wins over the template's
+        let _ = self.instance_set(node, prop_id, &Value::Fixed(value));
         if prop_id == prop::INPUT_KIND {
             self.input_kind_set(slot);
         }
@@ -775,6 +824,14 @@ impl Kernel {
 
     fn set_data(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        if self.is_instance(r.node) && r.prop >= crate::resource::template::DYNAMIC_FIRST {
+            Self::mask_base(r.node, r.b)?;
+            let bytes = batch
+                .data(r.data_ref())
+                .map_err(|e| data_diag(e, r.node, "parameter"))?;
+            self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)))?;
+            return Ok(());
+        }
         let info = self.property(r.node, slot, r.prop)?;
         let mask = Self::mask(r.node, r.b)?;
         let bytes = batch
@@ -804,11 +861,16 @@ impl Kernel {
         if r.prop == prop::VALUE {
             self.input_value_set(slot);
         }
+        let _ = self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)));
         Ok(())
     }
 
     fn reset(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        if self.is_instance(r.node) && r.prop >= crate::resource::template::DYNAMIC_FIRST {
+            self.instance_reset(r.node, Some(r.prop));
+            return Ok(());
+        }
         let prop = if r.prop == 0 {
             None
         } else {
@@ -838,6 +900,10 @@ impl Kernel {
         }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
+        // the template's value comes back where the app's went
+        if self.is_instance(r.node) {
+            self.instance_reset(r.node, prop.map(|p| p.0));
+        }
         Ok(())
     }
 
@@ -988,6 +1054,7 @@ mod edit;
 mod embed;
 mod focus;
 mod input;
+mod instance;
 mod layout_pass;
 mod render_pass;
 pub(super) mod resources;

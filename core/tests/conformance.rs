@@ -452,6 +452,30 @@ impl Writer {
                 let [so, sl] = self.data(&state);
                 self.rec(opcode::HOST_IME, 0, node, phase, 0, [so, sl, 0, 0]);
             }
+            // spec 21.2: a template instance and its parameters (dynamic property IDs)
+            "TEMPLATE_INSTANTIATE" => {
+                self.rec(
+                    opcode::TEMPLATE_INSTANTIATE,
+                    0,
+                    node,
+                    u(op, "resource"),
+                    0,
+                    [0; 4],
+                );
+            }
+            "SET_PARAM" => {
+                let id = u16::try_from(u(op, "id")).unwrap();
+                let w = match &op["value"] {
+                    Json::Bool(b) => u32::from(*b),
+                    v => u32::try_from(v.as_u64().unwrap()).unwrap(),
+                };
+                self.rec(opcode::SET, id, node, 0, 0, [w, 0, 0, 0]);
+            }
+            "SET_PARAM_DATA" => {
+                let id = u16::try_from(u(op, "id")).unwrap();
+                let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
+                self.rec(opcode::SET_DATA, id, node, 0, 0, [o, l, 0, 0]);
+            }
             "INPUT_SET_SELECTION" => {
                 let (a, b) = (u(op, "start"), u(op, "end"));
                 self.rec(opcode::INPUT_SET_SELECTION, 0, node, a, b, [0; 4]);

@@ -1,0 +1,677 @@
+//! Template instances (spec 21.2): `TEMPLATE_INSTANTIATE` builds the template's internal
+//! nodes (IDs from the kernel range, not addressable by the app), slots take the app's
+//! children, parameters are dynamic properties of the instance, and `set ... when` and `bind`
+//! are evaluated against parameters and the instance's states whenever those change.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::{D, Diagnostic, Kernel, diag};
+use crate::nodes::{IdMap, Slot};
+use crate::parser::Record;
+use crate::resource::expr::{self, Env, Val};
+use crate::resource::template::{
+    Element, Fixed, Kind, Param, ParamType, Template, TemplateFile, When,
+};
+use crate::schema::enums::unit;
+use crate::schema::{EnumInfo, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType};
+use crate::style::Value;
+
+/// The first node ID of the kernel range (spec 05.2).
+const KERNEL_FIRST: u32 = 0x8000_0000;
+
+/// The last node ID of the kernel range.
+const KERNEL_LAST: u32 = 0xFFFF_FFFE;
+
+/// Per element node: the values it wants and the states its bindings drive.
+type Wanted = Vec<(u32, HashMap<u16, Value>, Vec<(u32, bool)>)>;
+
+/// One instance of a template.
+#[derive(Clone, Debug)]
+pub(super) struct Instance {
+    /// The template resource.
+    resource: u32,
+    /// The template's name in its file (nested instances name theirs).
+    name: Option<String>,
+    /// The compiled file, once registered.
+    file: Option<Arc<TemplateFile>>,
+    /// The node of every element in pre-order (the root is the instance); 0 = not built
+    /// (an overlay).
+    nodes: Vec<u32>,
+    /// The placeholder node of every slot.
+    slots: Vec<u32>,
+    /// Parameter values in the template's order.
+    params: Vec<Fixed>,
+    /// Properties the app set on the instance itself: they win over the template's.
+    app_props: Vec<u16>,
+    /// The properties the template applied per element, to take back what no longer holds.
+    applied: Vec<Vec<u16>>,
+    /// The instance's states at the last evaluation.
+    last_state: u32,
+    /// Parameters the app set before the template was registered, by ID (spec 06).
+    pending: Vec<(u16, Value)>,
+}
+
+/// The instances of a kernel.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Instances {
+    map: IdMap<u32, Instance>,
+    /// The next internal node ID.
+    next: u32,
+}
+
+/// Parameters, states, `mode` and `platform` for expressions.
+struct InstanceEnv<'a> {
+    template: &'a Template,
+    params: &'a [Fixed],
+    states: u32,
+    platform: u32,
+}
+
+fn f32_word(w: u32) -> f64 {
+    f64::from(f32::from_bits(w))
+}
+
+impl Env for InstanceEnv<'_> {
+    fn get(&self, name: &str) -> Option<Val> {
+        if let Some((p, v)) = self
+            .template
+            .params
+            .iter()
+            .zip(self.params)
+            .find(|(p, _)| p.name == name)
+        {
+            return param_val(p, v);
+        }
+        match name {
+            // the standard style is light until themes exist (spec 22)
+            "mode" => Some(Val::Str("light".into())),
+            "platform" => EnumInfo::by_name("Platform")
+                .and_then(|e| {
+                    e.names
+                        .get(usize::try_from(self.platform.checked_sub(e.start)?).ok()?)
+                })
+                .map(|n| Val::Str((*n).to_owned())),
+            state => {
+                let bit = EnumInfo::by_name("StateMask")?.value(state)?;
+                Some(Val::Bool(self.states & bit != 0))
+            }
+        }
+    }
+
+    fn token(&self, _name: &str) -> Option<Val> {
+        // theme tokens come with styles (spec 22)
+        None
+    }
+}
+
+/// A parameter's value for expressions.
+fn param_val(param: &Param, value: &Fixed) -> Option<Val> {
+    match (param.ty, value) {
+        (ParamType::Bool, Fixed::Words(w)) => Some(Val::Bool(w[0] != 0)),
+        (ParamType::F32, Fixed::Words(w)) => Some(Val::Num(f32_word(w[0]))),
+        (ParamType::I32, Fixed::Words(w)) => {
+            Some(Val::Num(f64::from(i32::from_ne_bytes(w[0].to_ne_bytes()))))
+        }
+        (ParamType::U32 | ParamType::Resource | ParamType::Node, Fixed::Words(w)) => {
+            Some(Val::Num(f64::from(w[0])))
+        }
+        (ParamType::Enum(e), Fixed::Words(w)) => {
+            let i = usize::try_from(w[0].checked_sub(e.start)?).ok()?;
+            e.names.get(i).map(|n| Val::Str((*n).to_owned()))
+        }
+        (ParamType::Color, Fixed::Words(w)) => Some(Val::Color(w.map(f32::from_bits))),
+        (ParamType::Length, Fixed::Words(w)) => Some(Val::Len(f32::from_bits(w[0]), w[1])),
+        (ParamType::String | ParamType::Data, Fixed::Bytes(b)) => {
+            Some(Val::Str(String::from_utf8_lossy(b).into_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// An expression's value as a value of property type `ty`.
+fn to_value(info: &PropertyInfo, v: &Val) -> Option<Value> {
+    #[expect(clippy::cast_possible_truncation, reason = "property values are f32")]
+    let f = |n: f64| (n as f32).to_bits();
+    let words = match (info.ty, v) {
+        (ValueType::String | ValueType::Data(_), Val::Str(s)) => {
+            return Some(Value::Data(Arc::from(s.as_bytes())));
+        }
+        (ValueType::Bool, v) => [u32::from(v.truthy()), 0, 0, 0],
+        (ValueType::F32, Val::Num(n)) => [f(*n), 0, 0, 0],
+        (ValueType::F32, Val::Len(n, u)) if *u == unit::PX => [n.to_bits(), 0, 0, 0],
+        (ValueType::Length, Val::Num(n)) => [f(*n), unit::PX, 0, 0],
+        (ValueType::Length, Val::Len(n, u)) => [n.to_bits(), *u, 0, 0],
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked to fit"
+        )]
+        (ValueType::U32 | ValueType::Resource | ValueType::Node, Val::Num(n))
+            if (0.0..=f64::from(u32::MAX)).contains(n) =>
+        {
+            [*n as u32, 0, 0, 0]
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "checked to fit")]
+        (ValueType::I32, Val::Num(n))
+            if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(n) =>
+        {
+            [u32::from_ne_bytes((*n as i32).to_ne_bytes()), 0, 0, 0]
+        }
+        (ValueType::Enum(e) | ValueType::Flags(e), Val::Str(s)) => [e.info()?.value(s)?, 0, 0, 0],
+        (ValueType::Color, Val::Color(c)) => c.map(f32::to_bits),
+        _ => return None,
+    };
+    let (value, _) = crate::style::validate_fixed(info, words).ok()?;
+    Some(Value::Fixed(value))
+}
+
+fn fixed_value(info: &PropertyInfo, v: &Fixed) -> Option<Value> {
+    match v {
+        Fixed::Words(w) if !info.ty.is_data() => Some(Value::Fixed(*w)),
+        Fixed::Bytes(b) if info.ty.is_data() => Some(Value::Data(Arc::from(b.as_slice()))),
+        // tokens come with styles (spec 22)
+        _ => None,
+    }
+}
+
+/// The template of `name` in `file` (the first without a name).
+fn template_of<'a>(file: &'a TemplateFile, name: Option<&str>) -> Option<&'a Template> {
+    match name {
+        None => file.templates.first(),
+        Some(n) => file.templates.iter().find(|t| t.name == n),
+    }
+}
+
+impl Kernel {
+    /// `TEMPLATE_INSTANTIATE` (spec 06, 21.2): a `template_instance` node; built now when the
+    /// template is registered, else at its registration.
+    pub(super) fn template_instantiate(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let id = NodeId(r.node);
+        if !id.is_app_assignable() {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: id outside the app range (spec 05.2)", r.node),
+            ));
+        }
+        if !self.resource_exists(r.a) {
+            return Err(diag(
+                D::UnknownResource,
+                r.node,
+                format!("node {}: resource {} does not exist", r.node, r.a),
+            ));
+        }
+        if !self.resource_may_be_template(r.a) {
+            return Err(diag(
+                D::TemplateError,
+                r.node,
+                format!("node {}: resource {} is no template", r.node, r.a),
+            ));
+        }
+        self.new_node(r.node, NodeType::TemplateInstance)?;
+        self.instances.map.insert(
+            r.node,
+            Instance {
+                resource: r.a,
+                name: None,
+                file: None,
+                nodes: Vec::new(),
+                slots: Vec::new(),
+                params: Vec::new(),
+                app_props: Vec::new(),
+                applied: Vec::new(),
+                last_state: u32::MAX,
+                pending: Vec::new(),
+            },
+        );
+        if let Some(file) = self.template_file(r.a) {
+            self.build_instance(r.node, &file);
+        }
+        Ok(())
+    }
+
+    fn new_node(&mut self, id: u32, node_type: NodeType) -> Result<Slot, Diagnostic> {
+        let slot = self
+            .nodes
+            .create(NodeId(id), node_type)
+            .map_err(|e| super::tree_diag(e, id))?;
+        self.store.clear(slot);
+        if let Some(s) = self.states.get_mut(slot.index()) {
+            *s = StateMask::BASE;
+        }
+        Ok(slot)
+    }
+
+    /// A template resource was registered: its waiting instances are built.
+    pub(super) fn template_registered(&mut self, resource: u32) {
+        let Some(file) = self.template_file(resource) else {
+            return;
+        };
+        let mut waiting: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(_, i)| i.resource == resource && i.file.is_none())
+            .map(|(id, _)| *id)
+            .collect();
+        waiting.sort_unstable();
+        for id in waiting {
+            self.build_instance(id, &file);
+        }
+    }
+
+    fn alloc_internal(&mut self) -> Option<u32> {
+        // IDs are not reused while the kernel lives; the range holds 2^31 of them
+        let id = KERNEL_FIRST.checked_add(self.instances.next)?;
+        if id > KERNEL_LAST {
+            return None;
+        }
+        self.instances.next += 1;
+        Some(id)
+    }
+
+    /// Creates the internal nodes of an instance and evaluates it.
+    fn build_instance(&mut self, id: u32, file: &Arc<TemplateFile>) {
+        let Some(name) = self.instances.map.get(&id).map(|i| i.name.clone()) else {
+            return;
+        };
+        let Some(t) = template_of(file, name.as_deref()) else {
+            return;
+        };
+        let t = t.clone();
+        // children the app attached before the build move into their slots afterwards
+        let early: Vec<(Slot, u32)> = self
+            .nodes
+            .slot(NodeId(id))
+            .map(|s| {
+                self.nodes
+                    .children(s)
+                    .map(|c| (c, self.nodes.slot_of(c)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut nodes = vec![id];
+        let mut slots = vec![0u32; t.slots.len()];
+        let mut nested = Vec::new();
+        // pre-order: (element, parent node)
+        let mut stack: Vec<(&Element, u32)> =
+            t.root.children.iter().rev().map(|c| (c, id)).collect();
+        while let Some((e, parent)) = stack.pop() {
+            let node_type = match &e.kind {
+                Kind::Node(nt) => Some(*nt),
+                Kind::Slot(_) => Some(NodeType::Box),
+                Kind::Use(_) => Some(NodeType::TemplateInstance),
+                // overlays open as OS windows or overlay nodes (spec 16): later
+                Kind::Overlay { .. } | Kind::Root => None,
+            };
+            let Some(node_type) = node_type else {
+                nodes.push(0);
+                continue;
+            };
+            let Some(node) = self.alloc_internal() else {
+                nodes.push(0);
+                continue;
+            };
+            let (Ok(child), Some(parent_slot)) = (
+                self.new_node(node, node_type),
+                self.nodes.slot(NodeId(parent)),
+            ) else {
+                nodes.push(0);
+                continue;
+            };
+            if self.nodes.append(parent_slot, child, 0).is_err() {
+                nodes.push(0);
+                continue;
+            }
+            self.layout_rechild(Some(parent_slot));
+            nodes.push(node);
+            match &e.kind {
+                Kind::Slot(i) => {
+                    if let Some(s) = slots.get_mut(*i) {
+                        *s = node;
+                    }
+                }
+                Kind::Use(name) => nested.push((node, name.clone())),
+                _ => {}
+            }
+            stack.extend(e.children.iter().rev().map(|c| (c, node)));
+        }
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.file = Some(Arc::clone(file));
+            inst.applied = vec![Vec::new(); nodes.len()];
+            inst.nodes = nodes;
+            inst.slots = slots;
+            // parameters the app set before the build keep their values
+            let mut params: Vec<Fixed> = t.params.iter().map(|p| p.default.clone()).collect();
+            for (i, v) in std::mem::take(&mut inst.params).into_iter().enumerate() {
+                if let Some(slot) = params.get_mut(i) {
+                    *slot = v;
+                }
+            }
+            inst.params = params;
+            inst.last_state = u32::MAX;
+        }
+        // parameters set while the template loaded
+        let pending = self
+            .instances
+            .map
+            .get_mut(&id)
+            .map(|i| std::mem::take(&mut i.pending))
+            .unwrap_or_default();
+        for (prop_id, value) in pending {
+            let _ = self.instance_set(id, prop_id, &value);
+        }
+        for (child, index) in early {
+            if let Some(target) = self
+                .slot_node(id, index)
+                .and_then(|n| self.nodes.slot(NodeId(n)))
+                && self.nodes.append(target, child, 0).is_ok()
+            {
+                self.layout_rechild(Some(target));
+                self.layout_touch(child, None);
+            }
+        }
+        if let Some(s) = self.nodes.slot(NodeId(id)) {
+            self.layout_rechild(Some(s));
+        }
+        for (node, name) in nested {
+            let resource = self.instances.map.get(&id).map_or(0, |i| i.resource);
+            self.instances.map.insert(
+                node,
+                Instance {
+                    resource,
+                    name: Some(name),
+                    file: None,
+                    nodes: Vec::new(),
+                    slots: Vec::new(),
+                    params: Vec::new(),
+                    app_props: Vec::new(),
+                    applied: Vec::new(),
+                    last_state: u32::MAX,
+                    pending: Vec::new(),
+                },
+            );
+            self.build_instance(node, file);
+        }
+        self.evaluate(id);
+    }
+
+    /// Applies `set` and `bind` of an instance for its current parameters and states.
+    fn evaluate(&mut self, id: u32) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        let states = self.state(slot).0;
+        let platform = self.info.platform;
+        let Some(inst) = self.instances.map.get(&id) else {
+            return;
+        };
+        let Some(file) = inst.file.clone() else {
+            return;
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return;
+        };
+        let env = InstanceEnv {
+            template: t,
+            params: &inst.params,
+            states,
+            platform,
+        };
+        // the wanted values per element node, in pre-order like `nodes`
+        let mut elements: Vec<&Element> = Vec::new();
+        let mut stack = vec![&t.root];
+        while let Some(e) = stack.pop() {
+            elements.push(e);
+            stack.extend(e.children.iter().rev());
+        }
+        let mut wanted: Wanted = Vec::new();
+        for (i, e) in elements.iter().enumerate() {
+            let node = inst.nodes.get(i).copied().unwrap_or(0);
+            if node == 0 {
+                continue;
+            }
+            let mut values = HashMap::new();
+            let mut bits = Vec::new();
+            for s in &e.sets {
+                let holds = match &s.when {
+                    None => true,
+                    Some(When::States(mask)) => states & mask == *mask,
+                    Some(When::Expr(x)) => expr::eval(x, &env).is_some_and(|v| v.truthy()),
+                };
+                if holds
+                    && let Some(info) = PropertyInfo::get(s.prop)
+                    && let Some(v) = fixed_value(info, &s.value)
+                {
+                    values.insert(s.prop, v);
+                }
+            }
+            for b in &e.binds {
+                let Some(v) = expr::eval(&b.expr, &env) else {
+                    continue;
+                };
+                if let Some(bit) = b.state {
+                    bits.push((bit, v.truthy()));
+                } else if let Some(info) = PropertyInfo::get(b.prop)
+                    && let Some(value) = to_value(info, &v)
+                {
+                    values.insert(b.prop, value);
+                }
+            }
+            wanted.push((node, values, bits));
+        }
+        let app_props = inst.app_props.clone();
+        let applied_before = inst.applied.clone();
+        let index_of: HashMap<u32, usize> = inst
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (*n, i))
+            .collect();
+        let mut applied_now = vec![Vec::new(); applied_before.len()];
+        for (node, values, bits) in wanted {
+            let Some(nslot) = self.nodes.slot(NodeId(node)) else {
+                continue;
+            };
+            let i = index_of.get(&node).copied().unwrap_or(0);
+            for (bit, on) in bits {
+                self.instance_state_bit(nslot, bit, on);
+            }
+            let mut props: Vec<(u16, Value)> = values.into_iter().collect();
+            props.sort_unstable_by_key(|(p, _)| *p);
+            for (p, v) in props {
+                // the app's values on the instance itself win (spec 21.1 precedence)
+                if node == id && app_props.contains(&p) {
+                    continue;
+                }
+                if let Some(list) = applied_now.get_mut(i) {
+                    list.push(p);
+                }
+                if self.store.own(nslot, PropertyId(p), StateMask::BASE) != Some(&v) {
+                    self.store.set(nslot, PropertyId(p), StateMask::BASE, v);
+                    self.touch(nslot, p);
+                    self.layout_touch(nslot, Some(p));
+                    self.transitions_after_set(node, Some(p));
+                }
+            }
+            // what the template set before and no longer wants goes back to the default
+            for p in applied_before.get(i).map(Vec::as_slice).unwrap_or_default() {
+                let still = applied_now.get(i).is_some_and(|l| l.contains(p));
+                if !(still || (node == id && app_props.contains(p))) {
+                    self.store
+                        .reset(nslot, Some(PropertyId(*p)), Some(StateMask::BASE));
+                    self.layout_touch(nslot, Some(*p));
+                    self.transitions_after_set(node, Some(*p));
+                }
+            }
+        }
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.applied = applied_now;
+            inst.last_state = states;
+        }
+    }
+
+    fn instance_state_bit(&mut self, slot: Slot, bit: u32, on: bool) {
+        let index = slot.index();
+        if self.states.len() <= index {
+            self.states.resize(index + 1, StateMask::BASE);
+        }
+        let old = self.states[index].0;
+        let new = if on { old | bit } else { old & !bit };
+        if new != old {
+            self.states[index] = StateMask(new);
+            self.layout_touch(slot, None);
+        }
+    }
+
+    /// Instances whose states changed are evaluated again (stage 3 of spec 10.2).
+    pub(super) fn instances_after_states(&mut self) {
+        if self.instances.map.is_empty() {
+            return;
+        }
+        let mut changed: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(id, inst)| {
+                inst.file.is_some()
+                    && self
+                        .nodes
+                        .slot(NodeId(**id))
+                        .is_some_and(|s| self.state(s).0 != inst.last_state)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        changed.sort_unstable();
+        for id in changed {
+            self.evaluate(id);
+        }
+    }
+
+    /// A `SET` or `SET_DATA` on an instance: a parameter (dynamic ID) changes the instance;
+    /// another property is the app's and wins over the template's. True when it was a
+    /// parameter.
+    pub(super) fn instance_set(
+        &mut self,
+        node: u32,
+        prop_id: u16,
+        value: &Value,
+    ) -> Result<bool, Diagnostic> {
+        let Some(inst) = self.instances.map.get_mut(&node) else {
+            return Ok(false);
+        };
+        if prop_id < crate::resource::template::DYNAMIC_FIRST {
+            if !inst.app_props.contains(&prop_id) {
+                inst.app_props.push(prop_id);
+            }
+            return Ok(false);
+        }
+        let Some(file) = inst.file.clone() else {
+            // not built yet: kept by ID and applied at the build (spec 06)
+            inst.pending.retain(|(id, _)| *id != prop_id);
+            inst.pending.push((prop_id, value.clone()));
+            return Ok(true);
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return Ok(false);
+        };
+        let Some(i) = t.params.iter().position(|p| p.id == prop_id) else {
+            return Err(diag(
+                D::UnknownProperty,
+                node,
+                format!("node {node}: the template has no parameter 0x{prop_id:04x}"),
+            ));
+        };
+        let p = &t.params[i];
+        let fixed = match (p.ty.is_data(), value) {
+            (true, Value::Data(d)) => Fixed::Bytes(d.to_vec()),
+            (false, Value::Fixed(w)) => {
+                if let ParamType::Enum(e) = p.ty
+                    && !e.contains(w[0])
+                {
+                    return Err(diag(
+                        D::InvalidValue,
+                        node,
+                        format!("node {node}: {} is no {}", w[0], e.name),
+                    ));
+                }
+                Fixed::Words(*w)
+            }
+            _ => {
+                return Err(diag(
+                    D::InvalidValue,
+                    node,
+                    format!("node {node}: parameter `{}` takes another command", p.name),
+                ));
+            }
+        };
+        if let Some(slot) = inst.params.get_mut(i) {
+            *slot = fixed;
+        }
+        self.evaluate(node);
+        Ok(true)
+    }
+
+    /// `RESET` of an instance's parameter (`prop`) or of all (`None`): the defaults return.
+    pub(super) fn instance_reset(&mut self, node: u32, prop_id: Option<u16>) {
+        let Some(inst) = self.instances.map.get_mut(&node) else {
+            return;
+        };
+        let Some(file) = inst.file.clone() else {
+            return;
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return;
+        };
+        for (i, p) in t.params.iter().enumerate() {
+            if prop_id.is_none_or(|id| id == p.id)
+                && let Some(slot) = inst.params.get_mut(i)
+            {
+                *slot = p.default.clone();
+            }
+        }
+        match prop_id {
+            Some(id) if id < crate::resource::template::DYNAMIC_FIRST => {
+                inst.app_props.retain(|p| *p != id);
+            }
+            None => inst.app_props.clear(),
+            Some(_) => {}
+        }
+        self.evaluate(node);
+    }
+
+    /// The node the app's children of slot `index` attach to (spec 21.2, `APPEND` b).
+    pub(super) fn slot_node(&self, instance: u32, index: u32) -> Option<u32> {
+        let inst = self.instances.map.get(&instance)?;
+        inst.slots
+            .get(usize::try_from(index).ok()?)
+            .copied()
+            .filter(|n| *n != 0)
+    }
+
+    /// Whether `id` names an instance's parameter (dynamic property range).
+    pub(super) fn is_instance(&self, id: u32) -> bool {
+        self.instances.map.contains_key(&id)
+    }
+
+    /// Forgets a destroyed node.
+    pub(super) fn instance_removed(&mut self, id: u32) {
+        self.instances.map.remove(&id);
+    }
+
+    /// The instances, for a `STRICT` snapshot.
+    pub(super) fn instances_snapshot(&self) -> Instances {
+        self.instances.clone()
+    }
+
+    /// Restores a `STRICT` snapshot.
+    pub(super) fn instances_restore(&mut self, saved: Instances) {
+        self.instances = saved;
+    }
+}
+
+/// Whether `id` lies in the kernel's node ID range: the app cannot address it (spec 05.2).
+pub(super) fn is_internal(id: u32) -> bool {
+    (KERNEL_FIRST..=KERNEL_LAST).contains(&id)
+}
