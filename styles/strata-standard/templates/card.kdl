@@ -17,7 +17,7 @@ template "Card" {
         node "text" part="title" {
             set style="token(type/heading)" color="token(text/primary)" role="heading"
             bind text="title"
-            bind visible="len(title) > 0"
+            bind display="(len(title) > 0) ? 'flex' : 'none'"
         }
         node "slot" name="content"
         node "slot" name="actions" {

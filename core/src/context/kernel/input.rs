@@ -724,7 +724,10 @@ impl Kernel {
                         .is_some_and(|s| k.words(s, prop::ACTIVATABLE)[0] != 0)
                 })
             };
-            let node = activatable(self, &down.path);
+            let node = activatable(self, &down.path)
+                // an instance whose behavior names a `part` is triggered by the pointer only
+                // there (a Collapsible's header, not its content)
+                .filter(|&n| self.pointer_part_hit(n, path));
             if node.is_some() && node == activatable(self, path) {
                 let mut e = Event::new(event_type::ACTIVATE);
                 e.node = node.unwrap_or_default();
