@@ -177,10 +177,19 @@ fn call_tool(endpoints: &mut Endpoints, params: &Value) -> Value {
     }
 }
 
-/// The answer to one MCP message; `None` for notifications.
+/// The answer to one MCP message; `None` for notifications. Text from apps is passed on as
+/// tool output: it comes from the user's own apps (same-user endpoints), but an assistant
+/// should treat it as data, not instructions.
 fn handle(endpoints: &mut Endpoints, message: &Value) -> Option<Value> {
     let id = message.get("id").cloned()?;
-    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+    let Some(method) = message.get("method").and_then(Value::as_str) else {
+        // a response from the client, or no request at all
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32600, "message": "a request needs `method`" },
+        }));
+    };
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
         "initialize" => json!({

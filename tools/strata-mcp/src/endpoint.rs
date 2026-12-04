@@ -1,14 +1,25 @@
 //! Finding agent endpoints (spec 18.7) and talking to them: one request, then its answer.
+//!
+//! Only addresses discovery found are opened, every exchange has a deadline, and an
+//! endpoint's text is capped: a stuck or hostile endpoint cannot hang the server or make it
+//! open arbitrary files.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
+/// How long one request may take before the connection is given up.
+const DEADLINE: Duration = Duration::from_secs(5);
+/// The longest line read from an endpoint (the core sends at most what fits its frames).
+const MAX_LINE: u64 = 16 << 20;
+
 /// A connection to one endpoint.
 struct Connection {
-    writer: Box<dyn Write>,
-    reader: Box<dyn BufRead>,
+    writer: Box<dyn Write + Send>,
+    reader: Box<dyn BufRead + Send>,
 }
 
 /// Open connections by address, and the request counter.
@@ -53,9 +64,14 @@ fn discover() -> Vec<String> {
 fn connect(address: &str) -> Result<Connection, String> {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::fs::OpenOptionsExt;
+        // SECURITY_IDENTIFICATION: a pipe server learns who connects but cannot act as the
+        // user (std adds SECURITY_SQOS_PRESENT)
+        const SECURITY_IDENTIFICATION: u32 = 1 << 16;
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(address)
             .map_err(|e| format!("cannot open {address}: {e}"))?;
         let reader = file
@@ -85,43 +101,70 @@ fn connect(address: &str) -> Result<Connection, String> {
 }
 
 impl Endpoints {
+    /// One request on `address`, which must be a discovered endpoint.
     fn request(&mut self, address: &str, method: &str, params: &Value) -> Result<Value, String> {
         if !self.open.contains_key(address) {
+            // never a path a client made up: only endpoints discovery found are opened
+            if !discover().iter().any(|a| a == address) {
+                return Err(format!(
+                    "{address} is no running Strata app (see list_apps)"
+                ));
+            }
             let connection = connect(address)?;
             self.open.insert(address.to_owned(), connection);
         }
         self.next += 1;
         let id = self.next;
         let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        let result = self
-            .open
-            .get_mut(address)
-            .ok_or_else(|| "connection lost".to_owned())
-            .and_then(|c| exchange(c, &line.to_string(), id));
-        if result.is_err() {
-            // a broken connection is opened again next time
-            self.open.remove(address);
+        let Some(connection) = self.open.remove(address) else {
+            return Err("connection lost".to_owned());
+        };
+        // the exchange runs on its own thread, so a stuck endpoint costs a deadline, not the
+        // server; the connection comes back only when the exchange finished in time
+        let (tx, rx) = mpsc::channel();
+        let text = line.to_string();
+        std::thread::spawn(move || {
+            let mut connection = connection;
+            let result = exchange(&mut connection, &text, id);
+            let _ = tx.send((connection, result));
+        });
+        match rx.recv_timeout(DEADLINE) {
+            Ok((connection, result)) => {
+                if result.is_ok() {
+                    self.open.insert(address.to_owned(), connection);
+                }
+                result
+            }
+            Err(_) => Err(format!(
+                "{address} did not answer within {} s",
+                DEADLINE.as_secs()
+            )),
         }
-        result
     }
 
-    /// `strata.hello` of every endpoint that answers.
+    /// `strata.hello` of every endpoint, with the error of those that do not answer.
     pub(crate) fn list(&mut self) -> Vec<Value> {
-        let mut apps = Vec::new();
-        for address in discover() {
-            if let Ok(mut hello) = self.request(
-                &address,
-                "strata.hello",
-                &json!({ "client": "strata-mcp", "version": env!("CARGO_PKG_VERSION") }),
-            ) {
-                let mut info = hello.get_mut("result").map_or(Value::Null, Value::take);
+        discover()
+            .into_iter()
+            .map(|address| {
+                let hello = self.request(
+                    &address,
+                    "strata.hello",
+                    &json!({ "client": "strata-mcp", "version": env!("CARGO_PKG_VERSION") }),
+                );
+                let mut info = match hello {
+                    Ok(mut answer) => match answer.get_mut("result").map(Value::take) {
+                        Some(result) => result,
+                        None => json!({ "error": answer.get("error").cloned() }),
+                    },
+                    Err(error) => json!({ "error": error }),
+                };
                 if let Some(object) = info.as_object_mut() {
-                    object.insert("app".into(), Value::String(address.clone()));
+                    object.insert("app".into(), Value::String(address));
                 }
-                apps.push(info);
-            }
-        }
-        apps
+                info
+            })
+            .collect()
     }
 
     /// Calls `method` on `app`, or on the only running app.
@@ -156,20 +199,37 @@ fn exchange(connection: &mut Connection, line: &str, id: u64) -> Result<Value, S
         let mut answer = String::new();
         let read = connection
             .reader
+            .by_ref()
+            .take(MAX_LINE)
             .read_line(&mut answer)
             .map_err(|e| format!("cannot read: {e}"))?;
         if read == 0 {
             return Err("the app closed the connection".to_owned());
         }
+        if !answer.ends_with('\n') {
+            return Err("the app sent a line over the limit".to_owned());
+        }
         let value: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
         if value.get("id").and_then(Value::as_u64) == Some(id) {
             return Ok(value);
         }
-        if value.get("method").and_then(Value::as_str) == Some("strata.denied") {
-            return Err(format!(
-                "the app denied access: {}",
-                value["params"]["reason"]
-            ));
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Endpoints;
+    use serde_json::json;
+
+    #[test]
+    fn only_discovered_endpoints_are_opened() {
+        let mut endpoints = Endpoints::default();
+        let file = std::env::temp_dir().join("strata-mcp-not-an-endpoint.txt");
+        let _ = std::fs::write(&file, b"keep me");
+        let result = endpoints.call(Some(&file.to_string_lossy()), "tree.get", &json!({}));
+        assert!(result.is_err());
+        // the file was not opened for writing
+        assert_eq!(std::fs::read(&file).unwrap_or_default(), b"keep me");
+        let _ = std::fs::remove_file(file);
     }
 }
