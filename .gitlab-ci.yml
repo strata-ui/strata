@@ -51,16 +51,19 @@ generated:
 
 python:core:
   # The Python binding against the built core (spec 29.5 step 14): layer 0 through the C ABI,
-  # layer 2 (components, keyed diffing, queries, run_async), the counter example clicking its
+  # layer 2 (components, keyed diffing, queries, run_async), both over strata-host (spec 20),
+  # the counter example clicking its
   # button headless, and a short run of the proof benchmark (a smoke test: shared runners are
   # no reference machine, spec 27.2).
   extends: .strata-rust
   script:
     - rustup toolchain install # the version pinned in rust-toolchain.toml
-    - cargo build --release -p strata-core --locked
+    - cargo build --release -p strata-core -p strata-host --locked
     - export STRATA_LIBRARY="$PWD/target/release/libstrata.so"
+    - export STRATA_HOST="$PWD/target/release/strata-host"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_ffi; test_ffi.test_hello_through_the_c_abi()"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_ui; [f() for n, f in vars(test_ui).items() if n.startswith('test_')]"
+    - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_transport; [f() for n, f in vars(test_transport).items() if n.startswith('test_')]"
     - python3 examples/python/counter.py --auto 3
     - python3 bench/python_10k_animate.py --frames 30
 
