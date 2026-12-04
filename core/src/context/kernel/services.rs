@@ -387,6 +387,10 @@ impl Kernel {
         button: u32,
         paths: &[String],
     ) {
+        // the core's own question for an agent (spec 18.7) is not the app's
+        if self.agent_answered(request, status, button) {
+            return;
+        }
         if let Some(i) = self.dialogs.iter().position(|d| *d == request) {
             self.dialogs.remove(i);
         }
