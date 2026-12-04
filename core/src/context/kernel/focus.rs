@@ -697,6 +697,8 @@ impl Kernel {
                     self.focus_exit(window, back);
                 }
                 Some((next, _)) => self.set_focus(window, next, focus_reason::KEYBOARD, true),
+                // a surface without tab stops hands Tab straight back to its host
+                None if self.surface(window).is_some() => self.focus_exit(window, back),
                 None => {}
             }
             // Tab is consumed even when there is nowhere to go
