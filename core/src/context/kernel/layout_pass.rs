@@ -121,8 +121,14 @@ fn affects_layout(id: u16) -> Option<bool> {
         _ if PropertyInfo::get(id).is_some_and(|i| i.group == "Text") => {
             PropertyInfo::get(id).map(|i| i.inherit)
         }
-        // `image` gives an image node its natural size (spec 11.3)
-        prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE | prop::IMAGE => Some(false),
+        // `image` gives an image node its natural size (spec 11.3); the scroll position moves
+        // the children
+        prop::BORDER_WIDTH
+        | prop::SCROLL_AXIS
+        | prop::SCROLL_OFFSET
+        | prop::STICK_TO_END
+        | prop::WINDOW_SIZE
+        | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
             .map(|_| false),
@@ -152,6 +158,10 @@ impl layout::Source for Source<'_> {
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.0;
         k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
+    }
+
+    fn scroll_offset(&self, id: u32) -> Option<[f32; 2]> {
+        self.0.scroll_wanted(id)
     }
 }
 
@@ -230,7 +240,10 @@ impl Kernel {
     /// Defers a query that needs the layout of this frame; false if `kind` does not.
     pub(super) fn defer_query(&mut self, kind: u32, node: u32, request: u32, at: [f32; 2]) -> bool {
         // the other layout queries need text and scrolling (steps 10 and later)
-        if kind != query_kind::NODE_RECT && kind != query_kind::HIT_TEST {
+        if !matches!(
+            kind,
+            query_kind::NODE_RECT | query_kind::HIT_TEST | query_kind::SCROLL_STATE
+        ) {
             return false;
         }
         if self.nodes.slot(NodeId(node)).is_none() {
@@ -272,6 +285,15 @@ impl Kernel {
             // spec 09.1: a node destroyed before the answer cancels the query
             e.a = if q.cancelled || self.nodes.slot(NodeId(q.node)).is_none() {
                 query_status::CANCELLED
+            } else if q.kind == query_kind::SCROLL_STATE {
+                // spec 09.3: f32[0..1] position, f32[2..3] maximum
+                match self.scroll_state_of(q.node) {
+                    Some(v) => {
+                        e.v = v;
+                        query_status::OK
+                    }
+                    None => query_status::NOT_FOUND,
+                }
             } else if q.kind == query_kind::HIT_TEST {
                 // spec 09.3: u32[0] topmost interactive node or 0
                 e.v = [self.hit_test(q.node, q.at).unwrap_or(0), 0, 0, 0];
@@ -384,6 +406,7 @@ impl Kernel {
         if let Some(slot) = self.layout.get_mut() {
             *slot = Some(tree);
         }
+        self.scroll_after_layout();
         self.layout_dirty.bits = dirty.bits;
         self.layout_dirty.props = dirty.props;
         self.layout_dirty.count = dirty.count;
