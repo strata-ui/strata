@@ -30,6 +30,11 @@ pub trait Source {
         let _ = id;
         true
     }
+    /// What an `input` node draws at content width `width`; `None` for other nodes.
+    fn input(&self, id: u32, width: f32) -> Option<InputDraw> {
+        let _ = (id, width);
+        None
+    }
     /// A `scroll` node's position and maximum; `None` for other nodes.
     fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
         let _ = id;
@@ -306,6 +311,19 @@ pub enum Item {
     },
 }
 
+/// What an `input` draws over its box (spec 12.7, 14.1 step 8), relative to its content box.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputDraw {
+    /// Text or placeholder, caret and selection, before the horizontal scroll.
+    pub view: crate::text::EditView,
+    /// How far a single-line input is scrolled to keep the caret in view.
+    pub scroll_x: f32,
+    /// `selection_color`.
+    pub selection_color: Color,
+    /// `caret_color`.
+    pub caret_color: Color,
+}
+
 /// The drawing operations of one window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
@@ -493,7 +511,11 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 tint: (tint[3] > 0.0).then_some(tint),
             });
         }
-        if let Some(content) = src.content(id) {
+        if let Some(content) = src.content(id)
+            && let Some(input) = src.input(id, content.width)
+        {
+            items.extend(input_items(content, input));
+        } else if let Some(content) = src.content(id) {
             let runs = src.glyphs(id, content.width);
             if !runs.is_empty() {
                 items.push(Item::Glyphs {
@@ -544,6 +566,45 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         stack.extend(kids.into_iter().rev().map(|(_, c)| Step::Node(c)));
     }
     Scene { items }
+}
+
+/// An input's selection, text and caret, cut to its content box.
+fn input_items(content: Rect, input: InputDraw) -> Vec<Item> {
+    let origin = [content.x - input.scroll_x, content.y];
+    let square = |r: [f32; 4]| Shape {
+        rect: Rect {
+            x: origin[0] + r[0],
+            y: origin[1] + r[1],
+            width: r[2],
+            height: r[3],
+        },
+        radii: [[0.0; 2]; 4],
+    };
+    let mut items = vec![Item::Push {
+        opacity: 1.0,
+        clip: Some(Shape {
+            rect: content,
+            radii: [[0.0; 2]; 4],
+        }),
+    }];
+    if input.selection_color[3] > 0.0 {
+        for r in input.view.selection {
+            items.push(Item::Fill(square(r), input.selection_color));
+        }
+    }
+    if !input.view.runs.is_empty() {
+        items.push(Item::Glyphs {
+            origin,
+            runs: input.view.runs,
+        });
+    }
+    if let Some(r) = input.view.caret
+        && input.caret_color[3] > 0.0
+    {
+        items.push(Item::Fill(square(r), input.caret_color));
+    }
+    items.push(Item::Pop);
+    items
 }
 
 #[cfg(test)]

@@ -842,6 +842,16 @@ impl ApplicationHandler for State {
                         repeat: event.repeat,
                     },
                 ));
+                // the text the press typed; control characters (Backspace, Enter, Ctrl+A)
+                // are keys, not text, and so is a chord with Ctrl or Cmd except AltGr
+                let chord = self.modifiers & (modifiers::CTRL | modifiers::META) != 0
+                    && self.modifiers & modifiers::ALT == 0;
+                if let Some(text) = event.text.as_ref().filter(|_| event.state.is_pressed())
+                    && !chord
+                    && !text.chars().any(char::is_control)
+                {
+                    self.events.push(PlatformEvent::Text(id, text.to_string()));
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let l = position.to_logical::<f64>(native.window.scale_factor());

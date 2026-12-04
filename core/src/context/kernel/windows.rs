@@ -123,7 +123,7 @@ impl Kernel {
         [f32::from_bits(w[0]), f32::from_bits(w[1])]
     }
 
-    fn text(&self, slot: Slot, id: u16) -> String {
+    pub(super) fn text(&self, slot: Slot, id: u16) -> String {
         match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
             Some(Resolved::Set(Value::Data(d))) => String::from_utf8_lossy(d).into_owned(),
             Some(Resolved::Default(DefaultValue::Text(t))) => t.to_owned(),
@@ -304,6 +304,16 @@ impl Kernel {
             }
             return;
         }
+        let ev = match ev {
+            PlatformEvent::Text(window, text) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    let focused = self.focused_in(window);
+                    self.text_input(focused, &text);
+                }
+                return;
+            }
+            other => other,
+        };
         if let PlatformEvent::Pointer(window, p) = ev {
             if self.windows.get(&window).is_some_and(|m| m.open) {
                 self.pointer(super::input::PointerInput {
@@ -349,7 +359,9 @@ impl Kernel {
                 (id, e)
             }
             // handled above
-            PlatformEvent::Pointer(..) | PlatformEvent::Key(..) => return,
+            PlatformEvent::Pointer(..) | PlatformEvent::Key(..) | PlatformEvent::Text(..) => {
+                return;
+            }
         };
         // reports for windows that were closed meanwhile are stale
         if !self.windows.get(&id).is_some_and(|m| m.open) {

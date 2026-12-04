@@ -1,0 +1,238 @@
+{
+  "id": "render/input",
+  "spec": "12-text.md#127-text-input-input",
+  "note": "Input 2 selects 'He' in opaque blue; input 3 (40 px) is focused with the caret after 'j', so it scrolls until the 1 px red caret touches its right edge; input 4 shows its placeholder in green.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            120,
+            64
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "margin_bottom",
+          "value": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "value",
+          "value": "Hello"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "selection_color",
+          "value": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 2,
+          "start": 0,
+          "end": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "margin_bottom",
+          "value": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "value",
+          "value": "abcdefghij"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "caret_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 3,
+          "start": 10,
+          "end": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "margin_bottom",
+          "value": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "placeholder",
+          "value": "Name"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "placeholder_color",
+          "value": [
+            0,
+            0.6,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 3
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "input.png",
+    "pixels": [
+      [
+        1,
+        1,
+        [
+          0,
+          0,
+          255,
+          255
+        ]
+      ],
+      [
+        39,
+        22,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        119,
+        63,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}
