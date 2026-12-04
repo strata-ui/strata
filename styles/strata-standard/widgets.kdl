@@ -1,0 +1,21 @@
+// The standard widgets of Strata Standard (spec 21.4): template name and file. Parameters,
+// their fixed IDs, slots and events are declared in the templates themselves.
+strata-widgets version=1
+
+widget "Button" file="templates/button.kdl"
+widget "ToggleButton" file="templates/toggle-button.kdl"
+widget "Checkbox" file="templates/checkbox.kdl"
+widget "Radio" file="templates/radio.kdl"
+widget "RadioGroup" file="templates/radio-group.kdl"
+widget "Switch" file="templates/switch.kdl"
+widget "Slider" file="templates/slider.kdl"
+widget "ProgressBar" file="templates/progress-bar.kdl"
+widget "TextField" file="templates/text-field.kdl"
+widget "Badge" file="templates/badge.kdl"
+widget "Tag" file="templates/tag.kdl"
+widget "Card" file="templates/card.kdl"
+widget "Divider" file="templates/divider.kdl"
+widget "Link" file="templates/link.kdl"
+widget "Collapsible" file="templates/collapsible.kdl"
+widget "Popover" file="templates/popover.kdl"
+widget "Dialog" file="templates/dialog.kdl"

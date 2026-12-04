@@ -1,0 +1,44 @@
+strata-template version=1
+
+// Checkbox (spec 21.4): label, checked, mixed, disabled
+template "Checkbox" {
+    role "checkbox"
+    param "checked" type="bool" default=#false id=0x8140
+    param "label" type="string" default="" id=0x8141
+    param "disabled" type="bool" default=#false id=0x8142
+    param "mixed" type="bool" default=#false id=0x8143
+    behavior "focusable"
+    behavior "toggle" param="checked"
+
+    root {
+        set flex_direction="row" align_items="center" gap_column="token(spacing/sm)" cursor="pointer"
+        bind disabled="disabled" label="label"
+
+        node "box" part="box" {
+            set width="18px" height="18px" corner_radius="token(radius/sm)" align_items="center" justify_content="center"
+            set background_color="token(bg/surface)" border_width="1px" border_color="token(border/strong)"
+            set border_color="token(accent/default)" when="hover"
+            set background_color="token(accent/default)" border_width="0px" when="checked"
+            set background_color="token(bg/subtle)" border_color="token(border/default)" when="disabled"
+            set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+            bind background_color="disabled ? token(bg/subtle) : (mixed || checked ? token(accent/default) : token(bg/surface))"
+            transition "background_color" duration=100 easing="standard"
+
+            node "path" part="check" {
+                set width="12px" height="12px" view_box="0 0 12 12"
+                set path_data="M2.5 6.2L5 8.5L9.5 3.5"
+                set fill_color="#00000000" stroke_color="token(text/on-accent)" stroke_width="1.8" stroke_cap="round" stroke_join="round"
+                bind display="checked && !mixed ? 'flex' : 'none'"
+            }
+            node "box" part="dash" {
+                set width="10px" height="2px" corner_radius="1px" background_color="token(text/on-accent)"
+                bind display="mixed ? 'flex' : 'none'"
+            }
+        }
+        node "text" part="label" {
+            set style="token(type/body)" color="token(text/primary)"
+            set color="token(text/disabled)" when="disabled"
+            bind text="label"
+        }
+    }
+}

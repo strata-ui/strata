@@ -1,0 +1,21 @@
+strata-template version=1
+
+// Popover (spec 21.4): open, placement, slot content; anchored to the instance, DISMISS
+// closes it and sets `open` false
+template "Popover" {
+    role "group"
+    param "open" type="bool" default=#false id=0x82E0
+    param "placement" type="enum:Placement" default="bottom_start" id=0x82E1
+    slot "content"
+
+    root {
+        overlay part="popover" kind="popover" {
+            set padding_left="token(spacing/md)" padding_right="token(spacing/md)"
+            set padding_top="token(spacing/md)" padding_bottom="token(spacing/md)"
+            set corner_radius="token(radius/md)" background_color="token(bg/raised)"
+            set border_width="1px" border_color="token(border/default)" box_shadow="token(shadow/md)"
+            bind open="open" placement="placement"
+            node "slot" name="content"
+        }
+    }
+}

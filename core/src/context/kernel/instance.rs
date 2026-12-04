@@ -980,6 +980,39 @@ impl Kernel {
             .map(|(_, o)| *o)
     }
 
+    /// A template overlay was dismissed: a parameter its `open` is bound to (`bind
+    /// open="open"`) becomes false, with `VALUE_CHANGED`, so that the binding does not open
+    /// it again (spec 21.2).
+    pub(super) fn template_overlay_dismissed(&mut self, overlay: u32) {
+        let Some(id) = self.overlay_instance(overlay) else {
+            return;
+        };
+        let param = {
+            let Some(inst) = self.instances.map.get(&id) else {
+                return;
+            };
+            let Some(t) = inst
+                .file
+                .as_ref()
+                .and_then(|f| template_of(f, inst.name.as_deref()))
+            else {
+                return;
+            };
+            let Some(i) = inst.nodes.iter().position(|n| *n == overlay) else {
+                return;
+            };
+            preorder(t).get(i).and_then(|(e, _)| {
+                e.binds.iter().find_map(|b| match (&b.expr, b.state) {
+                    (expr::Expr::Ident(name), None) if b.prop == prop::OPEN => Some(name.clone()),
+                    _ => None,
+                })
+            })
+        };
+        if let Some(name) = param {
+            self.behavior_set(id, &name, Fixed::Words([0; 4]));
+        }
+    }
+
     /// The instance a template overlay belongs to.
     pub(super) fn overlay_instance(&self, overlay: u32) -> Option<u32> {
         self.instances.overlays.get(&overlay).copied()

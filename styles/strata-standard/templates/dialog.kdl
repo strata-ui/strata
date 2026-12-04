@@ -1,0 +1,34 @@
+strata-template version=1
+
+// Dialog (spec 21.4): open, title, slots content and actions; modal, Escape closes it with
+// DISMISS and sets `open` false
+template "Dialog" {
+    role "group"
+    param "open" type="bool" default=#false id=0x8300
+    param "title" type="string" default="" id=0x8301
+    slot "content"
+    slot "actions"
+
+    root {
+        overlay part="dialog" kind="dialog" {
+            set scrim_color="#00000066" corner_radius="token(radius/lg)" box_shadow="token(shadow/lg)"
+            bind open="open" label="title"
+
+            node "box" part="surface" {
+                set flex_direction="column" gap_row="token(spacing/lg)" min_width="320px"
+                set padding_left="token(spacing/xl)" padding_right="token(spacing/xl)"
+                set padding_top="token(spacing/xl)" padding_bottom="token(spacing/xl)"
+                set corner_radius="token(radius/lg)" background_color="token(bg/raised)"
+
+                node "text" part="title" {
+                    set style="token(type/title)" color="token(text/primary)" role="heading"
+                    bind text="title"
+                }
+                node "slot" name="content"
+                node "slot" name="actions" {
+                    set flex_direction="row" justify_content="end" gap_column="token(spacing/sm)"
+                }
+            }
+        }
+    }
+}

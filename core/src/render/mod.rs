@@ -18,7 +18,7 @@ use vello_cpu::{
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::scene::{Color, Item, Scene, Shape, inner};
+use crate::scene::{Color, Item, PathDraw, Scene, Shape, inner};
 
 /// Rendered pixels: sRGB, RGBA8, rows top to bottom. Kept premultiplied as the renderer
 /// produces them; presenting over an opaque background needs nothing else, and straight alpha
@@ -170,6 +170,71 @@ pub struct Target {
     pub exact: bool,
 }
 
+/// Path data longer than this is not drawn (rule N6: bounded work per frame).
+const MAX_PATH_DATA: usize = 1 << 20;
+
+/// A `path` node (spec 05.1): its data parsed as SVG path syntax, the view box mapped into
+/// the content box with its aspect ratio kept and centered, filled and then stroked in view
+/// box units. Data that does not parse draws nothing.
+fn draw_path(ctx: &mut RenderContext, p: &PathDraw, outer: Affine) {
+    if p.data.len() > MAX_PATH_DATA {
+        return;
+    }
+    let Ok(path) = kurbo::BezPath::from_svg(&p.data) else {
+        return;
+    };
+    let [vx, vy, vw, vh] = p.view_box.map(f64::from);
+    let (vx, vy, vw, vh) = if vw > 0.0 && vh > 0.0 && [vx, vy, vw, vh].iter().all(|v| v.is_finite())
+    {
+        (vx, vy, vw, vh)
+    } else {
+        use kurbo::Shape as _;
+        let b = path.bounding_box();
+        (b.x0, b.y0, b.width(), b.height())
+    };
+    if !(vw > 0.0 && vh > 0.0) {
+        return;
+    }
+    let d = p.dest;
+    let (dw, dh) = (f64::from(d.width), f64::from(d.height));
+    let k = (dw / vw).min(dh / vh);
+    if !k.is_finite() || k <= 0.0 {
+        return;
+    }
+    let tx = f64::from(d.x) + (dw - vw * k) / 2.0 - vx * k;
+    let ty = f64::from(d.y) + (dh - vh * k) / 2.0 - vy * k;
+    ctx.set_transform(outer * Affine::new([k, 0.0, 0.0, k, tx, ty]));
+    if p.fill[3] > 0.0 {
+        ctx.set_fill_rule(if p.even_odd {
+            Fill::EvenOdd
+        } else {
+            Fill::NonZero
+        });
+        ctx.set_paint(paint(p.fill));
+        ctx.fill_path(&path);
+    }
+    if p.stroke[3] > 0.0 && p.width > 0.0 {
+        use crate::schema::enums::{stroke_cap, stroke_join};
+        let mut stroke = kurbo::Stroke::new(f64::from(p.width))
+            .with_caps(match p.cap {
+                stroke_cap::ROUND => kurbo::Cap::Round,
+                stroke_cap::SQUARE => kurbo::Cap::Square,
+                _ => kurbo::Cap::Butt,
+            })
+            .with_join(match p.join {
+                stroke_join::ROUND => kurbo::Join::Round,
+                stroke_join::BEVEL => kurbo::Join::Bevel,
+                _ => kurbo::Join::Miter,
+            });
+        if let Some((offset, lengths)) = &p.dash {
+            stroke = stroke.with_dashes(f64::from(*offset), lengths.iter().map(|l| f64::from(*l)));
+        }
+        ctx.set_stroke(stroke);
+        ctx.set_paint(paint(p.stroke));
+        ctx.stroke_path(&path);
+    }
+}
+
 /// Renders `scene` into a frame. Images not drawn in this frame leave `cache`.
 pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
     let Target {
@@ -290,6 +355,11 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                     ctx.pop_layer();
                     depth -= 1;
                 }
+            }
+            Item::Path(p) => {
+                let outer = transforms.last().copied().unwrap_or(base);
+                draw_path(&mut ctx, p, outer);
+                ctx.set_transform(outer);
             }
             Item::PushTransform(m) => {
                 let outer = transforms.last().copied().unwrap_or(base);

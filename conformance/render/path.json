@@ -1,0 +1,41 @@
+{
+  "id": "render/path",
+  "spec": "05-data-model.md#51-node-types",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [48, 24] },
+        { "op": "SET", "node": 1, "prop": "background_color", "value": [1, 1, 1, 1] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "path" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 24 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 24 },
+        { "op": "SET", "node": 2, "prop": "view_box", "value": [0, 0, 12, 12] },
+        { "op": "SET_DATA", "node": 2, "prop": "path_data", "value": "M2 2H10V10H2Z" },
+        { "op": "SET", "node": 2, "prop": "fill_color", "value": [1, 0, 0, 1] },
+        { "op": "SET", "node": 2, "prop": "stroke_color", "value": [0, 0, 1, 1] },
+        { "op": "SET", "node": 2, "prop": "stroke_width", "value": 1 },
+        { "op": "CREATE", "node": 3, "type": "path" },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 24 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 24 },
+        { "op": "SET_DATA", "node": 3, "prop": "path_data", "value": "M0 0L4 4 not a path" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "path.png",
+    "pixels": [
+      [12, 12, [255, 0, 0, 255]],
+      [4, 12, [0, 0, 255, 255]],
+      [1, 1, [255, 255, 255, 255]],
+      [36, 12, [255, 255, 255, 255]]
+    ]
+  }
+}

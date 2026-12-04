@@ -254,6 +254,52 @@ impl Kernel {
         Some((name, p.ty, v))
     }
 
+    /// A behavior's settings with `min`, `max` and `step` taken from the instance's
+    /// parameters of the same name where the behavior does not fix them (the `Slider` and
+    /// `NumberField` of spec 21.4 take them as parameters).
+    fn settings_with_params(
+        &self,
+        id: u32,
+        settings: &[(String, String)],
+    ) -> Vec<(String, String)> {
+        let mut out = settings.to_vec();
+        let Some(facts) = self.instance_facts(id) else {
+            return out;
+        };
+        for key in ["min", "max", "step"] {
+            if setting(settings, key).is_some() {
+                continue;
+            }
+            if let Some(n) = facts
+                .params
+                .iter()
+                .find(|(p, _)| p.name == key)
+                .and_then(|(p, v)| as_f64(p.ty, v))
+            {
+                out.push((key.to_owned(), n.to_string()));
+            }
+        }
+        out
+    }
+
+    /// A choice's value: its `value` setting, else the instance's parameter `value` (the
+    /// `Radio` of spec 21.4 takes its value as a parameter).
+    fn choice_value(&self, id: u32, settings: &[(String, String)]) -> String {
+        if let Some(v) = setting(settings, "value") {
+            return v.to_owned();
+        }
+        let Some(facts) = self.instance_facts(id) else {
+            return String::new();
+        };
+        match facts.params.iter().find(|(p, _)| p.name == "value") {
+            Some((_, Fixed::Bytes(b))) => String::from_utf8_lossy(b).into_owned(),
+            Some((p, v @ Fixed::Words(_))) => {
+                as_f64(p.ty, v).map_or_else(String::new, |n| n.to_string())
+            }
+            _ => String::new(),
+        }
+    }
+
     fn choice_selected(&self, id: u32, settings: &[(String, String)]) -> bool {
         let Some(group) = self.choice_group_of(id) else {
             return false;
@@ -261,7 +307,8 @@ impl Kernel {
         let Some((_, ty, value)) = self.group_value(group) else {
             return false;
         };
-        let mine = setting(settings, "value").unwrap_or("");
+        let mine = self.choice_value(id, settings);
+        let mine = mine.as_str();
         match (&value, ty) {
             (Fixed::Bytes(b), _) => b.as_slice() == mine.as_bytes(),
             (Fixed::Words(w), ParamType::Enum(e)) => {
@@ -313,7 +360,8 @@ impl Kernel {
                     let Some((name, ty, _)) = self.group_value(group) else {
                         continue;
                     };
-                    let mine = setting(s, "value").unwrap_or("");
+                    let mine = self.choice_value(id, s);
+                    let mine = mine.as_str();
                     let value = match ty {
                         _ if ty.is_data() => Some(Fixed::Bytes(mine.as_bytes().to_vec())),
                         // an enum takes a value name or number, a bool `true` or `false`
@@ -361,7 +409,7 @@ impl Kernel {
         else {
             return false;
         };
-        let cfg = &block.settings;
+        let cfg = &self.settings_with_params(id, &block.settings);
         let Some(name) = setting(cfg, "param") else {
             return false;
         };
@@ -506,7 +554,7 @@ impl Kernel {
         let Some(block) = facts.behaviors.iter().find(|b| b.name == "split") else {
             return;
         };
-        let cfg = &block.settings;
+        let cfg = &self.settings_with_params(id, &block.settings);
         let Some(rect) = self
             .layout
             .get()
@@ -561,7 +609,7 @@ impl Kernel {
         let Some(block) = facts.behaviors.iter().find(|b| b.name == "drag_value") else {
             return;
         };
-        let cfg = &block.settings;
+        let cfg = &self.settings_with_params(id, &block.settings);
         let Some(track) = self.drag_track(id) else {
             return;
         };

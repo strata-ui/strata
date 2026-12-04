@@ -1,0 +1,37 @@
+strata-template version=1
+
+// Slider (spec 21.4): value within min and max by step, orientation (horizontal, vertical)
+template "Slider" {
+    role "slider"
+    param "value" type="f32" default=0 id=0x81C0
+    param "min" type="f32" default=0 id=0x81C1
+    param "max" type="f32" default=1 id=0x81C2
+    param "step" type="f32" default=0 id=0x81C3
+    param "orientation" type="string" default="horizontal" id=0x81C4
+    param "disabled" type="bool" default=#false id=0x81C5
+    behavior "drag_value" param="value" track="track"
+
+    root {
+        set width="200px" height="20px" align_items="center" cursor="pointer"
+        bind disabled="disabled"
+        bind width="orientation == 'vertical' ? 20 : 200"
+        bind height="orientation == 'vertical' ? 200 : 20"
+
+        node "box" part="track" {
+            set flex_grow=1 height="4px" corner_radius="token(radius/full)" background_color="token(border/default)"
+            set flex_direction="row" align_items="center"
+            set outline_width="2px" outline_offset="6px" outline_color="token(focus/ring)" when="focus_visible"
+
+            node "box" part="fill" {
+                set height="4px" corner_radius="token(radius/full)" background_color="token(accent/default)"
+                bind width="percent(max > min ? clamp((value - min) / (max - min), 0, 1) * 100 : 0)"
+            }
+            node "box" part="thumb" {
+                set width="16px" height="16px" margin_left="-8px" corner_radius="token(radius/full)"
+                set background_color="#FFFFFF" border_width="1px" border_color="token(border/strong)"
+                set box_shadow="token(shadow/sm)"
+                set border_color="token(accent/default)" when="hover"
+            }
+        }
+    }
+}

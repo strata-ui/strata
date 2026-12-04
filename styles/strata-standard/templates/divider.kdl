@@ -1,0 +1,13 @@
+strata-template version=1
+
+// Divider (spec 21.4): orientation (horizontal, vertical)
+template "Divider" {
+    role "separator"
+    param "orientation" type="string" default="horizontal" id=0x8280
+
+    root {
+        set background_color="token(border/default)" align_self="stretch"
+        bind height="orientation == 'vertical' ? 'auto' : 1"
+        bind width="orientation == 'vertical' ? 1 : 'auto'"
+    }
+}

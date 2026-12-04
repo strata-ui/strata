@@ -1,0 +1,48 @@
+strata-template version=1
+
+// TextField (spec 21.4): value, label, placeholder, kind, error, help; slot trailing
+template "TextField" {
+    role "group"
+    param "value" type="string" default="" id=0x8200
+    param "label" type="string" default="" id=0x8201
+    param "placeholder" type="string" default="" id=0x8202
+    param "kind" type="enum:InputKind" default="text" id=0x8203
+    param "error" type="string" default="" id=0x8204
+    param "help" type="string" default="" id=0x8205
+    param "leading_icon" type="resource" default=0 id=0x8206
+    param "disabled" type="bool" default=#false id=0x8207
+    slot "trailing"
+    behavior "text_field" part="input" param="value"
+
+    root {
+        set flex_direction="column" gap_row="token(spacing/xs)" width="240px"
+        bind label="label"
+
+        node "text" part="label" {
+            set style="token(type/label)" color="token(text/primary)"
+            bind text="label"
+            bind visible="len(label) > 0"
+        }
+        node "box" part="frame" {
+            set flex_direction="row" align_items="center" gap_column="token(spacing/xs)"
+            set height="32px" padding_left="token(spacing/sm)" padding_right="token(spacing/sm)"
+            set corner_radius="token(radius/md)" border_width="1px" border_color="token(border/strong)"
+            set background_color="token(bg/surface)"
+            set border_color="token(accent/default)" when="focus_within"
+            bind border_color="len(error) > 0 ? token(danger/fg) : (focus_within ? token(accent/default) : token(border/strong))"
+
+            node "input" part="input" {
+                set flex_grow=1 width="0px" style="token(type/body)" color="token(text/primary)"
+                set placeholder_color="token(text/disabled)"
+                bind placeholder="placeholder" input_kind="kind" read_only="disabled"
+            }
+            node "slot" name="trailing"
+        }
+        node "text" part="message" {
+            set style="token(type/caption)" color="token(text/secondary)"
+            bind text="len(error) > 0 ? error : help"
+            bind color="len(error) > 0 ? token(danger/fg) : token(text/secondary)"
+            bind visible="len(error) > 0 || len(help) > 0"
+        }
+    }
+}
