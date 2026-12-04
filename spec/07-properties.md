@@ -325,7 +325,7 @@ Legend: A = animatable, I = inherited.
 | 0x0602 | `anchor` | `node` | `0` | `overlay` |  | Node the overlay is positioned against. |
 | 0x0603 | `anchor_rect` | `rect` | `0,0,0,0` | `overlay` |  | Alternatively: rectangle in window coordinates (when anchor is 0). |
 | 0x0604 | `placement` | `enum:Placement` | `bottom_start` | `overlay` |  | Preferred position relative to the anchor. |
-| 0x0605 | `placement_offset` | `vec2` | `0,4` | `overlay` |  | Offset along the main and cross axis (px). |
+| 0x0605 | `placement_offset` | `vec2` | `0,4` | `overlay` |  | Offset along the cross and the main axis (px); the default keeps 4 px between anchor and overlay. |
 | 0x0606 | `flip` | `bool` | `true` | `overlay` |  | Switch to the opposite side when space is short and shift inside screen edges. |
 | 0x0607 | `modal` | `bool` | `false` | `overlay` |  | Blocks input in the owner window. |
 | 0x0608 | `dismiss` | `flags:Dismiss` | `outside_pointer\|escape` | `overlay` |  | When the kernel reports DISMISS and closes the overlay. |

@@ -28,9 +28,14 @@ impl a11y::Source for Source<'_> {
 
     fn children(&self, id: u32) -> Vec<u32> {
         let k = self.kernel;
-        k.nodes.slot(NodeId(id)).map_or_else(Vec::new, |s| {
+        let mut out: Vec<u32> = k.nodes.slot(NodeId(id)).map_or_else(Vec::new, |s| {
             k.nodes.children(s).map(|c| k.nodes.id(c).0).collect()
-        })
+        });
+        // spec 16.5: a window's open overlays follow its content in opening order
+        if k.windows.contains_key(&id) {
+            out.extend(k.overlays_of(id));
+        }
+        out
     }
 
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {

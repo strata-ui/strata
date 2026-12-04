@@ -154,7 +154,6 @@ impl Kernel {
     /// The topmost node under `p` in window `window` (spec 13.1): reverse paint order, visible,
     /// not clipped away, `pointer_events` not `none` or `children_only`.
     pub(super) fn hit_test(&self, window: u32, p: [f32; 2]) -> Option<u32> {
-        let layout = self.layout.get()?.as_ref()?;
         if self
             .nodes
             .slot(NodeId(window))
@@ -163,6 +162,26 @@ impl Kernel {
         {
             return None;
         }
+        // spec 16.5: overlays lie above the window, the last opened on top; tooltips take no
+        // pointer events; a modal overlay blocks everything below it (spec 13.1)
+        for o in self.overlays_of(window).into_iter().rev() {
+            let tooltip = self.nodes.slot(NodeId(o)).is_some_and(|s| {
+                self.words(s, prop::OVERLAY_KIND)[0] == crate::schema::enums::overlay_kind::TOOLTIP
+            });
+            if !tooltip && let Some(hit) = self.hit_in(o, p) {
+                return Some(hit);
+            }
+            if self.overlay_modal(o) {
+                return None;
+            }
+        }
+        self.hit_in(window, p)
+    }
+
+    /// The topmost node under `p` in the tree of `root`.
+    fn hit_in(&self, root: u32, p: [f32; 2]) -> Option<u32> {
+        let layout = self.layout.get()?.as_ref()?;
+        let window = root;
         let mut hit = None;
         let mut kids: Vec<(i32, u32)> = Vec::new();
         // walked in paint order, the last hit is topmost; each node gets the point in the
@@ -483,6 +502,10 @@ impl Kernel {
         } else {
             self.hit_test(input.window, input.position)
         };
+        // spec 16.5: a press outside closes the overlays above that ask for it
+        if input.kind == host_pointer_kind::DOWN {
+            self.overlays_pressed(input.window, hit);
+        }
         let path = self.path(hit);
         // disabled nodes are hit but trigger nothing (spec 13.1)
         let blocked = hit
