@@ -4,6 +4,7 @@
 //! The store is indexed by node slot but knows nothing about the tree; resolution takes the
 //! parent relation as a function, so `nodes` and `style` stay independent.
 
+pub mod anim;
 pub mod value;
 
 use std::sync::Arc;
