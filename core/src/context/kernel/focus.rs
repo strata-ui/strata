@@ -367,6 +367,7 @@ impl Kernel {
     pub fn tick_input(&mut self) {
         self.validate_focus();
         self.tick_caret();
+        self.tick_tooltips();
         if self.focus.key_pressed.is_empty() {
             return;
         }
