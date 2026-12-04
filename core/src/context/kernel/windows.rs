@@ -107,6 +107,7 @@ impl Kernel {
         if d.node_type != NodeType::Window {
             return;
         }
+        self.debug_window_closed(d.id.0);
         // a close earlier in this batch already queued WINDOW_CLOSED; it must outlive the node
         self.events.unbind(d.id.0, event_type::WINDOW_CLOSED);
         self.frames.remove(&d.id.0);

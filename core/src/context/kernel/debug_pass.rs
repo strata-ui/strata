@@ -37,8 +37,6 @@ const TOO_SLOW: Color = [0.9, 0.2, 0.2, 1.0];
 /// The focus path: ancestors and the focused node.
 const PATH: Color = [1.0, 0.55, 0.0, 0.9];
 const FOCUSED: Color = [1.0, 0.0, 0.0, 1.0];
-/// Nodes outlined per window at most, so a huge tree stays drawable (rule N6).
-const MAX_OUTLINES: usize = 20_000;
 /// A frame stage of one display interval at 60 Hz fills a bar.
 const BUDGET_MS: f32 = 16.0;
 
@@ -46,6 +44,31 @@ fn square(r: Rect) -> Shape {
     Shape {
         rect: r,
         radii: [[0.0; 2]; 4],
+    }
+}
+
+/// The outlines a scene draws with its nodes (`DEBUG_SET` bits 0 and 4).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Outlines {
+    /// Bit 0: every laid-out node, colored by depth.
+    all: bool,
+    /// Bit 4: the focused node first, then its ancestors.
+    path: Vec<u32>,
+}
+
+impl Outlines {
+    /// The outlines of one node: its depth color, then its place on the focus path.
+    pub(super) fn of(&self, id: u32, depth: usize) -> Vec<(Color, f32)> {
+        let mut out = Vec::new();
+        if self.all {
+            out.push((DEPTH_COLORS[depth % DEPTH_COLORS.len()], 1.0));
+        }
+        match self.path.iter().position(|n| *n == id) {
+            Some(0) => out.push((FOCUSED, 2.0)),
+            Some(_) => out.push((PATH, 1.0)),
+            None => {}
+        }
+        out
     }
 }
 
@@ -65,8 +88,15 @@ impl Kernel {
         self.debug_flags & PERFORMANCE != 0
     }
 
-    /// The time of each frame stage of the last frame, for the performance overlay.
-    pub fn set_stage_times(&mut self, stages: Vec<(String, f32)>) {
+    /// The time of each frame stage, for the performance overlay. The stages up to layout
+    /// are this frame's, scene and render the frame before's. With the manual clock (bit 5)
+    /// they count as 0 ms, so headless frames stay the same from run to run.
+    pub fn set_stage_times(&mut self, mut stages: Vec<(String, f32)>) {
+        if self.debug_flags & super::MANUAL_CLOCK != 0 {
+            for (_, ms) in &mut stages {
+                *ms = 0.0;
+            }
+        }
         self.debug.stages = stages;
     }
 
@@ -79,16 +109,12 @@ impl Kernel {
         self.debug_flags = flags;
     }
 
-    /// The debug aids of one window, drawn above its content and overlays.
+    /// The debug aids of one window drawn above its content and overlays: the repaint tint
+    /// and the performance panel. Outlines and the focus path come with each node instead
+    /// ([`Outlines`]), inside its transform and clip.
     pub(super) fn debug_items(&mut self, window: u32, layout: &Layout) -> Vec<Item> {
         let flags = self.debug_flags;
         let mut items = Vec::new();
-        if flags & OUTLINES != 0 {
-            self.outline_items(window, layout, &mut items);
-        }
-        if flags & FOCUS_PATH != 0 {
-            self.focus_path_items(window, layout, &mut items);
-        }
         if flags & REPAINTS != 0
             && let Some(rect) = layout.rect(window)
         {
@@ -102,49 +128,39 @@ impl Kernel {
         items
     }
 
-    /// A 1 px outline per laid-out node, colored by depth.
-    fn outline_items(&self, window: u32, layout: &Layout, items: &mut Vec<Item>) {
-        let mut stack = vec![(window, 0usize)];
-        let mut drawn = 0;
-        while let Some((id, depth)) = stack.pop() {
-            if drawn >= MAX_OUTLINES {
-                break;
+    /// What the outlines of one window's scene mark.
+    pub(super) fn debug_outlines_of(&self, window: u32) -> Outlines {
+        let mut path = Vec::new();
+        if self.debug_flags & FOCUS_PATH != 0 {
+            let mut cur = self
+                .focus_of_window(window)
+                .and_then(|f| self.nodes.slot(NodeId(f)));
+            while let Some(slot) = cur {
+                path.push(self.nodes.id(slot).0);
+                cur = self.nodes.parent(slot);
             }
-            if let Some(rect) = layout.rect(id) {
-                let color = DEPTH_COLORS[depth % DEPTH_COLORS.len()];
-                items.push(Item::Border(square(rect), [1.0; 4], color));
-                drawn += 1;
-            }
-            if let Some(slot) = self.nodes.slot(NodeId(id)) {
-                let children: Vec<u32> = self
-                    .nodes
-                    .children(slot)
-                    .map(|c| self.nodes.id(c).0)
-                    .collect();
-                stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
-            }
-            if depth == 0 {
-                stack.extend(self.overlays_of(id).into_iter().map(|o| (o, 1)));
-            }
+        }
+        Outlines {
+            all: self.debug_flags & OUTLINES != 0,
+            path,
         }
     }
 
-    /// The node the window keeps focus on in red (active or not), its ancestors in orange.
-    fn focus_path_items(&self, window: u32, layout: &Layout, items: &mut Vec<Item>) {
-        let Some(focused) = self.focus_of_window(window) else {
-            return;
-        };
-        let mut cur = self.nodes.slot(NodeId(focused));
-        let mut first = true;
-        while let Some(slot) = cur {
-            let id = self.nodes.id(slot).0;
-            if let Some(rect) = layout.rect(id) {
-                let (color, width) = if first { (FOCUSED, 2.0) } else { (PATH, 1.0) };
-                items.push(Item::Border(square(rect), [width; 4], color));
-            }
-            first = false;
-            cur = self.nodes.parent(slot);
+    /// While the performance overlay is on, every window draws every frame.
+    pub(super) fn debug_keep_drawing(&mut self) {
+        if self.debug_flags & PERFORMANCE != 0 {
+            self.repaint.extend(self.windows.keys().copied());
         }
+    }
+
+    /// Whether the debug aids need frames without other changes (the performance overlay).
+    pub(super) fn debug_animating(&self) -> bool {
+        self.debug_flags & PERFORMANCE != 0
+    }
+
+    /// A window is gone: its repaint count too.
+    pub(super) fn debug_window_closed(&mut self, window: u32) {
+        self.debug.repaints.remove(&window);
     }
 
     /// A panel at the top left with one bar per frame stage, as long as its share of 16 ms.

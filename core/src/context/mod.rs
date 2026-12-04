@@ -358,9 +358,17 @@ impl Context {
             }
             #[cfg(not(target_family = "wasm"))]
             self.serve_agents(&mut kernel);
-            self.shared
-                .timing
-                .store(kernel.wants_stage_times(), Ordering::Relaxed);
+            let timing = kernel.wants_stage_times();
+            if timing && !self.shared.timing.swap(true, Ordering::Relaxed) {
+                // the overlay starts again: no times from an earlier run
+                self.shared
+                    .stage_times
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clear();
+            } else if !timing {
+                self.shared.timing.store(false, Ordering::Relaxed);
+            }
             // spec 05.6: loads start now, results arrive in this or a later frame
             let mut done = Vec::new();
             let mut jobs = kernel.take_load_jobs();
@@ -541,8 +549,8 @@ impl Context {
         }
     }
 
-    /// The start of a stage, only while a trace runs: no clock read on the frame path
-    /// otherwise.
+    /// The start of a stage, only while a trace runs or the performance overlay is on: no
+    /// clock read on the frame path otherwise.
     fn trace_now(&self) -> Option<Instant> {
         (self.shared.tracing.load(Ordering::Relaxed) || self.shared.timing.load(Ordering::Relaxed))
             .then(Instant::now)
