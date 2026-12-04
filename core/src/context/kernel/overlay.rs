@@ -15,12 +15,14 @@ use crate::schema::{NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event
 use crate::style::{Resolved, Value};
 
 /// The overlays of a context.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Overlays {
     /// Every overlay node.
     all: IdSet<u32>,
     /// The open ones in opening order; the last is on top.
     open: Vec<u32>,
+    /// The window each open overlay was opened in.
+    owners: IdMap<u32, u32>,
     /// Where focus goes back when an overlay closes: the node focused before it opened.
     returns: IdMap<u32, Option<u32>>,
     /// The pointer position at opening, for `placement cursor`.
@@ -35,11 +37,20 @@ impl Kernel {
         self.overlays.all.insert(id);
     }
 
-    /// A destroyed overlay closes without `DISMISS`.
+    /// An overlay about to be destroyed closes without `DISMISS`, while its node still says
+    /// where focus goes back to.
+    pub(super) fn overlay_destroying(&mut self, id: u32) {
+        self.overlay_close(id, None);
+    }
+
+    /// A destroyed overlay is forgotten.
     pub(super) fn overlay_destroyed(&mut self, id: u32) {
-        if self.overlays.all.remove(&id) {
-            self.overlay_close(id, None);
-        }
+        self.overlays.all.remove(&id);
+        self.overlays.open.retain(|&o| o != id);
+        self.overlays.owners.remove(&id);
+        self.overlays.returns.remove(&id);
+        self.overlays.cursor.remove(&id);
+        self.overlays.focused.remove(&id);
     }
 
     fn overlay_set(&self, slot: Slot, p: u16) -> bool {
@@ -91,13 +102,9 @@ impl Kernel {
             })
     }
 
-    /// The window an open overlay belongs to.
+    /// The window an open overlay belongs to: the one it opened in, while that exists.
     pub(super) fn overlay_owner(&self, id: u32) -> Option<u32> {
-        if !self.overlays.open.contains(&id) {
-            return None;
-        }
-        let slot = self.nodes.slot(NodeId(id))?;
-        let owner = self.words(slot, prop::OWNER_WINDOW)[0];
+        let owner = *self.overlays.owners.get(&id)?;
         self.windows.contains_key(&owner).then_some(owner)
     }
 
@@ -128,7 +135,7 @@ impl Kernel {
             return None;
         }
         self.root_of(anchor)
-            .filter(|&r| r != id && self.overlays.open.contains(&r))
+            .filter(|&r| r != id && self.overlays.owners.contains_key(&r))
     }
 
     /// Whether `node` lies in `overlay` or in an overlay anchored in it.
@@ -159,8 +166,12 @@ impl Kernel {
 
     /// Before layout: overlays opened or closed by their properties, and `focus_loss`.
     pub(super) fn overlays_sync(&mut self) {
+        // closed by the app, or moved to another window (it opens again there)
         for id in self.overlays.open.clone() {
-            if self.overlays.open.contains(&id) && !self.should_be_open(id) {
+            let moved = self.nodes.slot(NodeId(id)).is_some_and(|s| {
+                Some(self.words(s, prop::OWNER_WINDOW)[0]) != self.overlays.owners.get(&id).copied()
+            });
+            if self.overlays.owners.contains_key(&id) && (moved || !self.should_be_open(id)) {
                 self.overlay_close(id, None);
             }
         }
@@ -169,7 +180,7 @@ impl Kernel {
             .all
             .iter()
             .copied()
-            .filter(|id| !self.overlays.open.contains(id) && self.should_be_open(*id))
+            .filter(|id| !self.overlays.owners.contains_key(id) && self.should_be_open(*id))
             .collect();
         opening.sort_unstable();
         for id in opening {
@@ -204,6 +215,7 @@ impl Kernel {
         };
         let owner = self.words(slot, prop::OWNER_WINDOW)[0];
         self.overlays.open.push(id);
+        self.overlays.owners.insert(id, owner);
         let at = self.cursor_at.get(&owner).copied().unwrap_or([0.0; 2]);
         self.overlays.cursor.insert(id, at);
         self.layout_touch(slot, None);
@@ -248,45 +260,62 @@ impl Kernel {
         None
     }
 
-    /// Closes an overlay; `reason` closes the overlays anchored in it with `DISMISS` too.
+    /// Closes an overlay and, with `DISMISS`, the overlays anchored in it directly or through
+    /// others (spec 16.5: submenus), topmost first; iterative, so long chains cannot exhaust
+    /// the stack (rule N6).
     fn overlay_close(&mut self, id: u32, reason: Option<u32>) {
-        let owner = self.overlay_owner(id).or_else(|| {
-            self.nodes
-                .slot(NodeId(id))
-                .map(|s| self.words(s, prop::OWNER_WINDOW)[0])
-        });
         let Some(at) = self.overlays.open.iter().position(|&o| o == id) else {
             return;
         };
-        // overlays anchored inside close with it (spec 16.5: submenus)
-        let children: Vec<u32> = self.overlays.open[at + 1..]
-            .iter()
-            .copied()
-            .filter(|&o| self.overlay_parent(o) == Some(id))
-            .collect();
-        for child in children {
-            self.overlay_dismiss_now(child, reason.unwrap_or(dismiss_reason::PROGRAMMATIC));
+        let mut chain: IdSet<u32> = IdSet::default();
+        chain.insert(id);
+        let mut inside = Vec::new();
+        for &o in &self.overlays.open[at + 1..] {
+            if self.overlay_parent(o).is_some_and(|p| chain.contains(&p)) {
+                chain.insert(o);
+                inside.push(o);
+            }
         }
+        let why = reason.unwrap_or(dismiss_reason::PROGRAMMATIC);
+        for o in inside.into_iter().rev() {
+            self.overlay_mark_dismissed(o, why);
+            self.overlay_close_one(o);
+        }
+        self.overlay_close_one(id);
+    }
+
+    fn overlay_close_one(&mut self, id: u32) {
+        let owner = self.overlays.owners.get(&id).copied();
         let focus_inside = owner
             .and_then(|w| self.focused_node(w))
             .map_or(self.overlays.returns.contains_key(&id), |f| {
                 self.in_overlay(f, id)
             });
         self.overlays.open.retain(|&o| o != id);
+        self.overlays.owners.remove(&id);
         self.overlays.cursor.remove(&id);
         self.overlays.focused.remove(&id);
         let back = self.overlays.returns.remove(&id).flatten();
+        // off the UI thread the next pass takes its rectangles (`Layout::pass_with`)
         if let Some(layout) = self.layout.get_mut().and_then(Option::as_mut) {
             layout.unplace_root(id);
         }
-        let Some(owner) = owner else {
+        let Some(owner) = owner.filter(|w| self.windows.contains_key(w)) else {
             return;
         };
         self.repaint.insert(owner);
+        self.layout_repaint(owner);
         self.cursor_dirty = true;
-        // spec 13.3: focus goes back to the node focused before
+        // spec 13.3: focus goes back to the node focused before, if it is still in the window
         if focus_inside {
-            match back.filter(|&b| self.can_focus(b)) {
+            let back = back.filter(|&b| {
+                self.can_focus(b)
+                    && self
+                        .nodes
+                        .slot(NodeId(b))
+                        .is_some_and(|s| self.window_of_slot(s) == Some(owner))
+            });
+            match back {
                 Some(b) => self.focus_programmatic(owner, b, focus_reason::PROGRAMMATIC),
                 None => self.blur_window(owner, true),
             }
@@ -296,12 +325,18 @@ impl Kernel {
     /// Closes an overlay for a `dismiss` reason: `open` becomes false and `DISMISS` goes out
     /// (spec 16.5).
     pub(super) fn overlay_dismiss_now(&mut self, id: u32, reason: u32) {
+        if !self.overlays.owners.contains_key(&id) {
+            return;
+        }
+        self.overlay_mark_dismissed(id, reason);
+        self.overlay_close(id, Some(reason));
+    }
+
+    /// `open` becomes false and `DISMISS` goes out.
+    fn overlay_mark_dismissed(&mut self, id: u32, reason: u32) {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return;
         };
-        if !self.overlays.open.contains(&id) {
-            return;
-        }
         self.store.set(
             slot,
             PropertyId(prop::OPEN),
@@ -313,7 +348,6 @@ impl Kernel {
         e.node_bound = true;
         e.a = reason;
         self.events.push(e);
-        self.overlay_close(id, Some(reason));
     }
 
     /// A press in a window: overlays above the hit that close on outside presses close
@@ -338,20 +372,37 @@ impl Kernel {
         }
     }
 
-    /// Keyboard stage 6: Escape closes the topmost overlay of the window if its `dismiss` has
-    /// `escape` (spec 08.5).
+    /// Keyboard stage 6: Escape closes the topmost overlay of the window whose `dismiss` has
+    /// `escape` (spec 08.5); overlays without it (toasts) are passed, a modal one without it
+    /// ends the search.
     pub(super) fn overlays_escape(&mut self, window: u32) -> bool {
-        let Some(&top) = self.overlays_of(window).last() else {
-            return false;
-        };
-        let wants = self
-            .nodes
-            .slot(NodeId(top))
-            .is_some_and(|s| self.overlay_dismiss(s) & dismiss::ESCAPE != 0);
-        if wants {
-            self.overlay_dismiss_now(top, dismiss_reason::ESCAPE);
+        for id in self.overlays_of(window).into_iter().rev() {
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::ESCAPE != 0);
+            if wants {
+                self.overlay_dismiss_now(id, dismiss_reason::ESCAPE);
+                return true;
+            }
+            if self.overlay_modal(id) {
+                return false;
+            }
         }
-        wants
+        false
+    }
+
+    /// Whether the pointer at `p` is over an open overlay of the window or held by a modal one:
+    /// then the overlay, not the title bar buttons the core draws, gets it (spec 16.5).
+    pub(super) fn overlay_covers(&self, window: u32, p: [f32; 2]) -> bool {
+        self.overlays_of(window).into_iter().any(|o| {
+            self.overlay_modal(o)
+                || (self
+                    .nodes
+                    .slot(NodeId(o))
+                    .is_some_and(|s| self.words(s, prop::OVERLAY_KIND)[0] != overlay_kind::TOOLTIP)
+                    && self.hit_in(o, p).is_some())
+        })
     }
 
     /// The window lost activation: overlays with `window_blur` close.
@@ -388,6 +439,14 @@ impl Kernel {
             Some(r) => rank(r).is_none_or(|i| rank(modal).is_some_and(|m| i < m)),
             None => true,
         }
+    }
+
+    /// Whether a toast's live region is set by the app (spec 16.5: set properties override
+    /// the defaults of the kind).
+    pub(super) fn overlay_live_set(&self, id: u32) -> bool {
+        self.nodes
+            .slot(NodeId(id))
+            .is_some_and(|s| self.overlay_set(s, prop::LIVE_REGION))
     }
 
     /// Layout input for the open overlays, in opening order.

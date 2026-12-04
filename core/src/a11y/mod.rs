@@ -36,6 +36,11 @@ pub trait Source {
     fn states(&self, id: u32) -> u32;
     /// Whether the node can take focus.
     fn focusable(&self, id: u32) -> bool;
+    /// Whether the app set `live_region` on the node (a toast's default yields to it).
+    fn live_set(&self, _id: u32) -> bool {
+        false
+    }
+
     /// The role a template instance has from its template; `None` for other nodes.
     fn template_role(&self, id: u32) -> Option<u32>;
     /// Whether the node is internal to a template (not exposed, spec 18.1).
@@ -324,7 +329,8 @@ fn describe(src: &dyn Source, id: u32) -> SemNode {
         // spec 16.5: a toast is a polite live region unless it says otherwise
         live: match src.fixed(id, prop::LIVE_REGION)[0] {
             live_region::OFF
-                if src.node_type(id) == Some(NodeType::Overlay)
+                if !src.live_set(id)
+                    && src.node_type(id) == Some(NodeType::Overlay)
                     && src.fixed(id, prop::OVERLAY_KIND)[0] == overlay_kind::TOAST =>
             {
                 live_region::POLITE
