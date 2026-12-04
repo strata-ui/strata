@@ -179,6 +179,10 @@ pub struct Kernel {
     cursors: crate::nodes::IdMap<u32, u32>,
     /// Scroll positions and smooth scrolls (spec 11, 06).
     scroll: scroll::ScrollState,
+    /// The last mouse or pen position per window, to find the cursor again.
+    cursor_at: crate::nodes::IdMap<u32, [f32; 2]>,
+    /// Layout, the tree or a `cursor` changed since the cursor was found.
+    cursor_dirty: bool,
 }
 
 impl Kernel {
@@ -216,6 +220,8 @@ impl Kernel {
             focus: focus::FocusState::default(),
             cursors: crate::nodes::IdMap::default(),
             scroll: scroll::ScrollState::default(),
+            cursor_at: crate::nodes::IdMap::default(),
+            cursor_dirty: false,
         }
     }
 
@@ -312,6 +318,7 @@ impl Kernel {
                     self.animation_snapshot(),
                     self.focus_snapshot(),
                     self.scroll_snapshot(),
+                    (self.cursors.clone(), self.cursor_at.clone()),
                 ),
             )
         });
@@ -344,6 +351,8 @@ impl Kernel {
             self.animation_restore(queries.4);
             self.focus_restore(queries.5);
             self.scroll_restore(queries.6);
+            (self.cursors, self.cursor_at) = queries.7;
+            self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -689,6 +698,9 @@ impl Kernel {
         self.transitions_after_set(node, Some(prop_id));
         if prop_id == prop::SCROLL_OFFSET {
             self.scroll_offset_set(slot, value);
+        }
+        if prop_id == prop::CURSOR {
+            self.cursor_dirty = true;
         }
         Ok(dropped)
     }
