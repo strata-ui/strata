@@ -900,3 +900,57 @@ fn hex(text: &str) -> Vec<u8> {
         .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
         .collect()
 }
+
+// --- Fuzz seeds ------------------------------------------------------------------------------
+
+/// Writes the seed corpus of the cargo-fuzz targets into `core/fuzz/seeds/<target>`: the
+/// batches of every case as one input of `buffer`, the bytes of `reader` and `writer` cases, the
+/// reference images for `resource` and the bundled font for `font`. CI runs it before fuzzing:
+/// `cargo test --test conformance -- --ignored fuzz_seeds`.
+#[test]
+#[ignore = "writes files; run by the fuzz job"]
+fn fuzz_seeds() {
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds");
+    let dir = |target: &str| {
+        let d = seeds.join(target);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    };
+    let (buffer, resource, font) = (dir("buffer"), dir("resource"), dir("font"));
+    for part in ["kernel", "layout", "render", "interaction"] {
+        for (path, case) in cases(part) {
+            let mut bytes = Vec::new();
+            for batch in case["batches"].as_array().unwrap() {
+                bytes.extend(match batch.get("hex") {
+                    Some(h) => hex(h.as_str().unwrap()),
+                    None => encode(batch),
+                });
+            }
+            let name = path.file_stem().unwrap().to_string_lossy();
+            std::fs::write(buffer.join(format!("{part}-{name}.bin")), bytes).unwrap();
+        }
+    }
+    for part in ["reader", "writer", "render"] {
+        for entry in std::fs::read_dir(root().join(part)).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let bytes = std::fs::read(&path).unwrap();
+            match path.extension().and_then(|x| x.to_str()) {
+                Some("bin") => std::fs::write(buffer.join(format!("{part}-{name}")), bytes),
+                // the first byte of a `resource` input picks the kind
+                Some("png") => std::fs::write(
+                    resource.join(format!("{part}-{name}")),
+                    [
+                        &[u8::try_from(enums::resource_kind::IMAGE).unwrap()],
+                        &bytes[..],
+                    ]
+                    .concat(),
+                ),
+                _ => Ok(()),
+            }
+            .unwrap();
+        }
+    }
+    let noto = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/NotoSans-Regular.ttf");
+    std::fs::copy(noto, font.join("noto-sans.ttf")).unwrap();
+}
