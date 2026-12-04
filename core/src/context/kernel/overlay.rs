@@ -46,6 +46,23 @@ struct Tip {
     suppressed: bool,
     /// The anchor had keyboard focus when it was last wanted (losing it closes at once).
     by_focus: bool,
+    /// The anchor this state belongs to; another anchor starts over.
+    anchor: u32,
+    /// The core opened it: only then does the core close it again.
+    core_open: bool,
+}
+
+/// Tooltip delays are held within this many ms (rule N6: the frame loop turns them into a
+/// `Duration`).
+const MAX_TIP_DELAY: f64 = 1.0e7;
+
+/// A `hover_delay` value in ms: finite, within 0 and [`MAX_TIP_DELAY`].
+fn tip_ms(v: f32) -> f64 {
+    if v.is_finite() {
+        f64::from(v).clamp(0.0, MAX_TIP_DELAY)
+    } else {
+        0.0
+    }
 }
 
 impl Kernel {
@@ -63,6 +80,7 @@ impl Kernel {
     /// A destroyed overlay is forgotten.
     pub(super) fn overlay_destroyed(&mut self, id: u32) {
         self.overlays.all.remove(&id);
+        self.overlays.tips.remove(&id);
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
         self.overlays.returns.remove(&id);
@@ -489,52 +507,66 @@ impl Kernel {
     /// once on focus loss (spec 16.5).
     pub(super) fn tick_tooltips(&mut self) {
         let now = self.now_ms();
+        let all = &self.overlays.all;
+        self.overlays.tips.retain(|id, _| all.contains(id));
         let mut ids: Vec<u32> = self.overlays.all.iter().copied().collect();
         ids.sort_unstable();
-        self.overlays.tips.retain(|id, _| ids.contains(id));
         for id in ids {
-            let Some(anchor) = self.core_tooltip(id) else {
+            let Some(slot) = self.nodes.slot(NodeId(id)) else {
+                continue;
+            };
+            let open = self.overlay_is_open(id);
+            let mut tip = self.overlays.tips.get(&id).copied().unwrap_or_default();
+            let anchor = self.core_tooltip(id);
+            // no longer run by the core (anchor gone or changed, another kind): what the core
+            // opened it closes, then it starts over
+            if tip.anchor != 0 && anchor != Some(tip.anchor) {
+                if tip.core_open && open {
+                    let window = self.words(slot, prop::OWNER_WINDOW)[0];
+                    self.tooltip_set(slot, window, false);
+                }
+                tip = Tip::default();
+            }
+            let Some(anchor) = anchor else {
                 self.overlays.tips.remove(&id);
                 continue;
             };
-            let (Some(slot), Some(aslot)) =
-                (self.nodes.slot(NodeId(id)), self.nodes.slot(NodeId(anchor)))
-            else {
+            let Some(aslot) = self.nodes.slot(NodeId(anchor)) else {
                 continue;
             };
+            tip.anchor = anchor;
+            // the app or a dismiss closed what the core opened: closed until the anchor is left
+            if tip.core_open && !open {
+                tip.core_open = false;
+                tip.suppressed = true;
+            }
             let states = self.state(aslot).0;
+            let window = self.window_of_slot(aslot);
             let hovered = states & state_mask::HOVER != 0;
             let focused = states & state_mask::FOCUS_VISIBLE != 0;
-            let wanted = hovered || focused;
+            // an anchor in no window (closed popover, detached) wants nothing
+            let wanted = (hovered || focused) && window.is_some();
             let delay = self.words(slot, prop::HOVER_DELAY).map(f32::from_bits);
-            let ms = |v: f32| {
-                if v.is_finite() {
-                    f64::from(v.max(0.0))
-                } else {
-                    0.0
-                }
-            };
-            let (open_after, close_after) = (ms(delay[0]), ms(delay[1]));
-            let open = self.overlay_is_open(id);
-            let mut tip = self.overlays.tips.get(&id).copied().unwrap_or_default();
+            let (open_after, close_after) = (tip_ms(delay[0]), tip_ms(delay[1]));
             if wanted {
                 tip.unwanted_since = None;
                 tip.by_focus = focused;
                 let since = *tip.wanted_since.get_or_insert(now);
                 if !open && !tip.suppressed && now - since >= open_after {
-                    let window = self.window_of_slot(aslot).unwrap_or(0);
-                    self.tooltip_set(slot, window, true);
+                    self.tooltip_set(slot, window.unwrap_or(0), true);
+                    tip.core_open = true;
                 }
             } else {
                 tip.wanted_since = None;
                 tip.suppressed = false;
-                if open {
+                if open && tip.core_open {
                     // focus loss closes at once; leaving the anchor after the delay
                     let since = *tip.unwanted_since.get_or_insert(now);
                     if now - since >= close_after || tip.by_focus {
                         tip.unwanted_since = None;
-                        let window = self.words(slot, prop::OWNER_WINDOW)[0];
-                        self.tooltip_set(slot, window, false);
+                        tip.core_open = false;
+                        let owner = self.words(slot, prop::OWNER_WINDOW)[0];
+                        self.tooltip_set(slot, owner, false);
                     }
                 }
             }
@@ -563,17 +595,10 @@ impl Kernel {
             .filter_map(|(&id, tip)| {
                 let slot = self.nodes.slot(NodeId(id))?;
                 let delay = self.words(slot, prop::HOVER_DELAY).map(f32::from_bits);
-                let ms = |v: f32| {
-                    if v.is_finite() {
-                        f64::from(v.max(0.0))
-                    } else {
-                        0.0
-                    }
-                };
                 let open = self.overlay_is_open(id);
                 match (tip.wanted_since, tip.unwanted_since) {
-                    (Some(s), _) if !open && !tip.suppressed => Some(s + ms(delay[0]) - now),
-                    (_, Some(s)) if open => Some(s + ms(delay[1]) - now),
+                    (Some(s), _) if !open && !tip.suppressed => Some(s + tip_ms(delay[0]) - now),
+                    (_, Some(s)) if open && tip.core_open => Some(s + tip_ms(delay[1]) - now),
                     _ => None,
                 }
             })
