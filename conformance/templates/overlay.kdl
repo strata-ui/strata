@@ -1,0 +1,15 @@
+strata-template version=1
+
+// an overlay before a node: the node's values stay its own
+template "WithOverlay" {
+    root {
+        overlay part="menu" kind="menu" {
+            node "box" part="item" {
+                set width="77px" height="5px"
+            }
+        }
+        node "box" part="body" {
+            set width="33px" height="5px"
+        }
+    }
+}

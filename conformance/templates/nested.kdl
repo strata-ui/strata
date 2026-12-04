@@ -1,0 +1,18 @@
+strata-template version=1
+
+// the outer template's values on the nested instance win over the inner template's own
+template "Outer" {
+    param "on" type="bool" default=#true
+    root {
+        node "template" use="Inner" part="inner" {
+            set width="50px"
+            bind checked="on"
+        }
+    }
+}
+
+template "Inner" {
+    root {
+        set width="10px" height="10px"
+    }
+}
