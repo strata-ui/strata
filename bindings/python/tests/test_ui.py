@@ -298,3 +298,18 @@ def test_the_app_quits_when_its_windows_go_and_kept_events_do_not_wait() -> None
         app.context.submit(closing)
         app.run()
         assert app.find("window") is None
+
+
+def test_big_events_grow_the_buffer_and_quit_before_run_returns() -> None:
+    """A snapshot over 1 MiB arrives (spec 02.2); `run` after `quit` returns at once."""
+    _needs_core()
+
+    def describe() -> Element:
+        return h(ids.NodeType.WINDOW, key="window")([label(f"label {i:05}") for i in range(20_000)])
+
+    with App(APP_ID, "UI test", describe, headless=True) as app:
+        window = app.find("window")
+        assert window
+        assert len(_names(_snapshot(app, window))) == 20_000
+        app.quit()
+        app.run()
