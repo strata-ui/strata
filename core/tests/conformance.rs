@@ -99,6 +99,8 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "AnimationFlags" => enums::animation_flags::from_name(value),
         "PointerEvents" => enums::pointer_events::from_name(value),
         "Focusable" => enums::focusable::from_name(value),
+        "ScrollBehavior" => enums::scroll_behavior::from_name(value),
+        "ScrollAlign" => enums::scroll_align::from_name(value),
         "Severity" => enums::severity::from_name(value),
         "FocusScope" => enums::focus_scope::from_name(value),
         "LayoutDirection" => enums::layout_direction::from_name(value),
@@ -401,6 +403,16 @@ impl Writer {
                 let b = mods | if pressed { 1 << 31 } else { 0 };
                 let v = [u(op, "code"), u(op, "location"), 0, 0];
                 self.rec(opcode::HOST_KEY, 0, node, logical_key(&op["key"]), b, v);
+            }
+            "SCROLL_TO" => {
+                let behavior = enum_value("ScrollBehavior", &op["behavior"]);
+                let v = [f(&op["x"]), f(&op["y"]), 0, 0];
+                self.rec(opcode::SCROLL_TO, 0, node, behavior, 0, v);
+            }
+            "SCROLL_INTO_VIEW" => {
+                let behavior = enum_value("ScrollBehavior", &op["behavior"]);
+                let align = enum_value("ScrollAlign", &op["align"]);
+                self.rec(opcode::SCROLL_INTO_VIEW, 0, node, behavior, align, [0; 4]);
             }
             "FOCUS" => {
                 let ring = u32::from(op.get("ring").and_then(Json::as_bool).unwrap_or(false));

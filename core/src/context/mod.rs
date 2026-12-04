@@ -330,6 +330,7 @@ impl Context {
             // spec 15.5: animations advance to the time of this frame, before layout reads them
             kernel.tick_animations();
             kernel.tick_input();
+            kernel.tick_scroll();
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
             kernel.layout();
             let drawings = kernel.scenes();

@@ -177,6 +177,8 @@ pub struct Kernel {
     focus: focus::FocusState,
     /// The mouse cursor last shown per window (spec 13.6).
     cursors: crate::nodes::IdMap<u32, u32>,
+    /// Scroll positions and smooth scrolls (spec 11, 06).
+    scroll: scroll::ScrollState,
 }
 
 impl Kernel {
@@ -213,6 +215,7 @@ impl Kernel {
             reduce_motion: false,
             focus: focus::FocusState::default(),
             cursors: crate::nodes::IdMap::default(),
+            scroll: scroll::ScrollState::default(),
         }
     }
 
@@ -308,6 +311,7 @@ impl Kernel {
                     self.pointers.clone(),
                     self.animation_snapshot(),
                     self.focus_snapshot(),
+                    self.scroll_snapshot(),
                 ),
             )
         });
@@ -339,6 +343,7 @@ impl Kernel {
             self.pointers = queries.3;
             self.animation_restore(queries.4);
             self.focus_restore(queries.5);
+            self.scroll_restore(queries.6);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -454,6 +459,8 @@ impl Kernel {
             opcode::ANIMATE_KEYFRAMES => self.animate_keyframes(r),
             opcode::FOCUS => self.focus_command(r),
             opcode::HOST_KEY => self.host_key(batch, r),
+            opcode::SCROLL_TO => self.scroll_to(r),
+            opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -548,6 +555,7 @@ impl Kernel {
             self.forget_window(d);
             self.animations_removed(d.id.0);
             self.focus_removed(d.id.0);
+            self.scroll_removed(d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
                 p.forget(d.id.0);
@@ -679,6 +687,9 @@ impl Kernel {
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         self.transitions_after_set(node, Some(prop_id));
+        if prop_id == prop::SCROLL_OFFSET {
+            self.scroll_offset_set(slot, value);
+        }
         Ok(dropped)
     }
 
@@ -892,6 +903,7 @@ mod input;
 mod layout_pass;
 mod render_pass;
 pub(super) mod resources;
+mod scroll;
 mod text_pass;
 mod windows;
 

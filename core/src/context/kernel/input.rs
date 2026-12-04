@@ -203,7 +203,10 @@ impl Kernel {
             }
             // spec 14.1 step 9: `overflow clip` cuts children at the inner border edge, with
             // radii; a point outside it cannot hit any descendant
-            if self.words(slot, prop::OVERFLOW)[0] == overflow::CLIP {
+            // a scroll node always clips its content
+            if self.words(slot, prop::OVERFLOW)[0] == overflow::CLIP
+                || self.nodes.node_type(slot) == Some(crate::schema::NodeType::Scroll)
+            {
                 let widths = non_negative(self.words(slot, prop::BORDER_WIDTH));
                 if !inside(p, inner(shape, widths), [0.0; 4]) {
                     continue;
@@ -490,6 +493,10 @@ impl Kernel {
                 }
             }
             host_pointer_kind::WHEEL => {
+                // a scroll node that can still move that way consumes the wheel (spec 08)
+                if !blocked && capture.is_none() && self.scroll_wheel(&path, input.wheel) {
+                    return;
+                }
                 if let Some(t) = target(self, event_mask::WHEEL) {
                     let [lx, ly] = self.local(t.0, input.position);
                     let mut e = Event::new(event_type::WHEEL);
