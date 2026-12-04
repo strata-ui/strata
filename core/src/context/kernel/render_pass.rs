@@ -50,6 +50,8 @@ impl Drawing {
 struct Source<'a> {
     kernel: &'a Kernel,
     layout: &'a Layout,
+    /// What the debug aids outline (`DEBUG_SET` bits 0 and 4).
+    debug: super::debug_pass::Outlines,
 }
 
 impl scene::Source for Source<'_> {
@@ -87,6 +89,10 @@ impl scene::Source for Source<'_> {
 
     fn stretch(&self, id: u32) -> [f32; 2] {
         self.kernel.stretch_of(id)
+    }
+
+    fn debug_outlines(&self, id: u32, depth: usize) -> Vec<(scene::Color, f32)> {
+        self.debug.of(id, depth)
     }
 
     fn input(&self, id: u32, width: f32) -> Option<scene::InputDraw> {
@@ -160,6 +166,8 @@ impl Kernel {
             return Vec::new();
         };
         let exact = self.info.platform == platform::HEADLESS;
+        // the performance overlay shows every frame's times
+        self.debug_keep_drawing();
         let mut out = Vec::new();
         for id in std::mem::take(&mut self.repaint) {
             if !self.is_shown(id) {
@@ -172,10 +180,12 @@ impl Kernel {
                 let w = self.words(slot, prop::WINDOW_SIZE);
                 ([f32::from_bits(w[0]), f32::from_bits(w[1])], 1.0)
             });
+            let debug = self.debug_outlines_of(id);
             let mut scene = scene::build(
                 &Source {
                     kernel: self,
                     layout: &layout,
+                    debug: debug.clone(),
                 },
                 id,
             );
@@ -189,12 +199,13 @@ impl Kernel {
                     &Source {
                         kernel: self,
                         layout: &layout,
+                        debug: debug.clone(),
                     },
                     o,
                 );
                 scene.items.extend(layer.items);
             }
-            // spec 06 DEBUG_SET: outlines, focus path, repaint tint and timings on top
+            // spec 06 DEBUG_SET: repaint tint and timings on top
             scene.items.extend(self.debug_items(id, &layout));
             // spec 18.4: the semantics tree goes with the frame that shows the change
             self.semantics_for(id, &layout);

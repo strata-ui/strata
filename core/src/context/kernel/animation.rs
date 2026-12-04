@@ -592,6 +592,7 @@ impl Kernel {
     /// Whether frames must keep coming for running animations.
     pub fn animating(&self) -> bool {
         self.animations.active()
+            || self.debug_animating()
             || self.focus.timed()
             || self.scroll.active()
             || self.scroll_input.active()

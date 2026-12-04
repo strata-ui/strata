@@ -22,7 +22,7 @@ use crate::style::{Resolved, Store, Value, ValueError, validate_fixed};
 use crate::text::TextEngine;
 
 /// `DEBUG_SET` bit 5: the clock only advances with `DEBUG_ADVANCE_TIME` (spec 06.10).
-const MANUAL_CLOCK: u32 = 1 << 5;
+pub(super) const MANUAL_CLOCK: u32 = 1 << 5;
 
 /// How many diagnostics of one code a batch reports in full before merging (spec 24.2).
 const DIAGNOSTICS_PER_CODE: u32 = 16;
@@ -485,6 +485,7 @@ impl Kernel {
                         self.overlays.clone(),
                         self.menus.clone(),
                         self.lints.clone(),
+                        self.debug_flags,
                     ),
                 ),
             )
@@ -541,6 +542,7 @@ impl Kernel {
             self.overlays = queries.10.1;
             self.menus = queries.10.2;
             self.lints = queries.10.3;
+            self.debug_flags = queries.10.4;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
