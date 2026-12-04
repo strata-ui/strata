@@ -1,0 +1,15 @@
+strata-template version=1
+
+// NavigationList (spec 21.4): value, the entries (Tab or other choices) in slot `items`
+template "NavigationList" {
+    role "navigation"
+    param "value" type="string" default="" id=0x8460
+    behavior "choice_group" param="value"
+    slot "items"
+
+    root {
+        node "slot" name="items" {
+            set flex_direction="column" gap_row="token(spacing/2xs)" padding_top="token(spacing/xs)" padding_bottom="token(spacing/xs)"
+        }
+    }
+}

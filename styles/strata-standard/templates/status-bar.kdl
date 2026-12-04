@@ -1,0 +1,20 @@
+strata-template version=1
+
+// StatusBar (spec 21.4): slots `leading` and `trailing` at the bottom of a window
+template "StatusBar" {
+    role "status"
+    slot "leading"
+    slot "trailing"
+
+    root {
+        set flex_direction="row" align_items="center" justify_content="space_between" align_self="stretch"
+        set height="24px" padding_left="token(spacing/sm)" padding_right="token(spacing/sm)"
+        set background_color="token(bg/subtle)" border_color="token(border/default)" border_width="1px 0 0 0"
+        node "slot" name="leading" {
+            set flex_direction="row" gap_column="token(spacing/md)"
+        }
+        node "slot" name="trailing" {
+            set flex_direction="row" gap_column="token(spacing/md)"
+        }
+    }
+}

@@ -1,0 +1,47 @@
+strata-template version=1
+
+// Toast (spec 21.4): message, tone, action_label, duration_ms; shown while `open`, the action
+// button produces ACTIVATE; the app closes it (after duration_ms)
+template "Toast" {
+    role "group"
+    param "message" type="string" default="" id=0x8340
+    param "tone" type="string" default="neutral" id=0x8341
+    param "action_label" type="string" default="" id=0x8342
+    param "duration_ms" type="u32" default=5000 id=0x8343
+    param "open" type="bool" default=#false id=0xC010
+
+    root {
+        overlay part="toast" kind="toast" {
+            bind open="open"
+            node "box" part="surface" {
+                set flex_direction="row" align_items="center" gap_column="token(spacing/md)"
+                set padding_left="token(spacing/lg)" padding_right="token(spacing/sm)" min_height="40px"
+                set corner_radius="token(radius/md)" background_color="token(text/primary)" box_shadow="token(shadow/md)"
+                bind border_width="tone == 'neutral' ? 0 : 1"
+                bind border_color="tone == 'success' ? token(success/fg) : (tone == 'warning' ? token(warning/fg) : (tone == 'danger' ? token(danger/fg) : token(accent/default)))"
+                node "text" part="message" {
+                    set style="token(type/body)" color="token(bg/surface)"
+                    bind text="message"
+                }
+                node "template" use="ToastAction" part="action" {
+                    bind display="len(action_label) > 0 ? 'flex' : 'none'"
+                    bind label="action_label"
+                }
+            }
+        }
+    }
+}
+
+template "ToastAction" {
+    role "button"
+    behavior "focusable"
+    behavior "press"
+    root {
+        set padding_left="token(spacing/sm)" padding_right="token(spacing/sm)" height="28px" align_items="center"
+        set corner_radius="token(radius/sm)" cursor="pointer"
+        set background_color="#FFFFFF1F" when="hover"
+        node "text" part="label" {
+            set style="token(type/body-strong)" color="token(accent/subtle)"
+        }
+    }
+}

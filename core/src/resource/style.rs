@@ -633,6 +633,16 @@ tokens {
                 "Popover" => &["open", "placement"],
                 "Dialog" => &["open", "title"],
                 "Tooltip" => &["text", "placement"],
+                "Toast" => &["message", "tone", "action_label", "duration_ms"],
+                "TextArea" => &["value", "label", "placeholder", "error", "help", "rows"],
+                "SearchField" => &["value", "placeholder"],
+                "NumberField" => &["value", "min", "max", "step", "decimals"],
+                "Tabs" | "NavigationList" => &["value"],
+                "Tab" => &["label", "value", "icon"],
+                "Avatar" => &["image", "initials"],
+                "Image" => &["source", "fit", "alt"],
+                "Splitter" => &["ratio", "orientation", "min", "max"],
+                "Spinner" => &["size"],
                 _ => &[],
             };
             for m in main {

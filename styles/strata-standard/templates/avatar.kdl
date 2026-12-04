@@ -1,0 +1,24 @@
+strata-template version=1
+
+// Avatar (spec 21.4): image, else initials
+template "Avatar" {
+    role "image"
+    param "image" type="resource" default=0 id=0x8400
+    param "initials" type="string" default="" id=0x8401
+
+    root {
+        set width="32px" height="32px" corner_radius="token(radius/full)" overflow="clip"
+        set align_items="center" justify_content="center" background_color="token(accent/subtle)"
+        bind label="initials"
+        node "image" part="picture" {
+            set width="32px" height="32px" object_fit="cover"
+            bind image="image"
+            bind display="image != 0 ? 'flex' : 'none'"
+        }
+        node "text" part="initials" {
+            set style="token(type/label)" color="token(accent/text)"
+            bind text="initials"
+            bind display="image == 0 ? 'flex' : 'none'"
+        }
+    }
+}
