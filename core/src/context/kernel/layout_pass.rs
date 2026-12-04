@@ -327,7 +327,8 @@ impl Kernel {
                 }
             } else if q.kind == query_kind::HIT_TEST {
                 // spec 09.3: u32[0] topmost interactive node or 0
-                e.v = [self.hit_test(q.node, q.at).unwrap_or(0), 0, 0, 0];
+                let hit = self.hit_test(q.node, q.at).unwrap_or(0);
+                e.v = [super::instance::public_node(&self.nodes, hit), 0, 0, 0];
                 query_status::OK
             } else if let Some(rect) = self
                 .layout

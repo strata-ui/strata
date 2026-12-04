@@ -376,6 +376,7 @@ impl Kernel {
         if let Some(entry) = self.resources.entries.get_mut(&id) {
             entry.state = State::Failed;
         }
+        self.template_failed(id);
         {
             {
                 let (code, message) = match err {
@@ -397,7 +398,7 @@ impl Kernel {
         }
     }
 
-    fn push_load_diag(&mut self, d: &Diagnostic) {
+    pub(super) fn push_load_diag(&mut self, d: &Diagnostic) {
         let mut e = Event::new(event_type::DIAGNOSTIC);
         e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
         e.node = d.node;

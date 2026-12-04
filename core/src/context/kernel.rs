@@ -256,6 +256,7 @@ impl Kernel {
 
     /// Whether events are waiting; events of destroyed nodes do not count (spec 08.1).
     pub fn has_events(&mut self) -> bool {
+        self.retarget_events();
         let nodes = &self.nodes;
         self.events.prune(|id| nodes.slot(NodeId(id)).is_some());
         !self.events.is_empty()
@@ -263,9 +264,17 @@ impl Kernel {
 
     /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
     pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
+        self.retarget_events();
         let nodes = &self.nodes;
         self.events
             .write(out, |id| nodes.slot(NodeId(id)).is_some())
+    }
+
+    /// Events of a template's internal nodes name the instance instead (spec 05.2: the app
+    /// cannot address internal nodes).
+    fn retarget_events(&mut self) {
+        let nodes = &self.nodes;
+        self.events.map_nodes(|id| instance::public_node(nodes, id));
     }
 
     /// The node table.
@@ -641,10 +650,19 @@ impl Kernel {
         let parent = self.slot(r.node)?;
         let child = self.slot(r.a)?;
         let old = self.nodes.parent(child);
-        // spec 21.2: b selects the slot of a template instance
-        let (parent, b) = match self.slot_node(r.node, r.b) {
-            Some(n) => (self.nodes.slot(NodeId(n)).unwrap_or(parent), 0),
-            None => (parent, r.b),
+        // spec 21.2: b selects the slot of a template instance; the instance's own nodes are
+        // the template's
+        let (parent, b) = if self.instance_built(r.node) {
+            let n = self.slot_node(r.node, r.b).ok_or_else(|| {
+                diag(
+                    D::InvalidValue,
+                    r.node,
+                    format!("node {}: the template has no slot {}", r.node, r.b),
+                )
+            })?;
+            (self.nodes.slot(NodeId(n)).unwrap_or(parent), 0)
+        } else {
+            (parent, r.b)
         };
         self.nodes
             .append(parent, child, b)
@@ -663,6 +681,24 @@ impl Kernel {
             None
         } else {
             Some(self.slot(r.b)?)
+        };
+        // into a template instance: the slot of `before`, else slot 0
+        let parent = if self.instance_built(r.node) {
+            let target = match before {
+                Some(b) => self.nodes.parent(b),
+                None => self
+                    .slot_node(r.node, 0)
+                    .and_then(|n| self.nodes.slot(NodeId(n))),
+            };
+            target.ok_or_else(|| {
+                diag(
+                    D::InvalidValue,
+                    r.node,
+                    format!("node {}: the template has no slot for this child", r.node),
+                )
+            })?
+        } else {
+            parent
         };
         let old = self.nodes.parent(child);
         self.nodes
@@ -684,14 +720,29 @@ impl Kernel {
 
     fn destroy_children(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
-        // the children of a template's slot live in its placeholder
-        let (slot, r) = match self.slot_node(r.node, r.b) {
-            Some(n) => (
-                self.nodes.slot(NodeId(n)).unwrap_or(slot),
-                Record { b: 0, ..r },
-            ),
-            None => (slot, r),
-        };
+        // the children of a template's slots live in their placeholders; the template's own
+        // nodes are not the app's to destroy
+        if self.instance_built(r.node) {
+            let placeholders = if r.b == crate::nodes::ALL_SLOTS {
+                self.slot_nodes(r.node).unwrap_or_default()
+            } else {
+                vec![self.slot_node(r.node, r.b).ok_or_else(|| {
+                    diag(
+                        D::InvalidValue,
+                        r.node,
+                        format!("node {}: the template has no slot {}", r.node, r.b),
+                    )
+                })?]
+            };
+            for p in placeholders {
+                if let Some(ps) = self.nodes.slot(NodeId(p)) {
+                    self.layout_rechild(Some(ps));
+                    let gone = self.nodes.destroy_children(ps, crate::nodes::ALL_SLOTS);
+                    self.forget(&gone);
+                }
+            }
+            return Ok(());
+        }
         self.layout_rechild(Some(slot));
         let gone = self.nodes.destroy_children(slot, r.b);
         self.forget(&gone);
@@ -808,8 +859,10 @@ impl Kernel {
         if prop_id == prop::CURSOR {
             self.cursor_dirty = true;
         }
-        // the app's own value on an instance wins over the template's
-        let _ = self.instance_set(node, prop_id, &Value::Fixed(value));
+        // the app's own value on an instance wins over the template's (its BASE value)
+        if mask == StateMask::BASE {
+            let _ = self.instance_set(node, prop_id, &Value::Fixed(value));
+        }
         if prop_id == prop::INPUT_KIND {
             self.input_kind_set(slot);
         }
@@ -861,7 +914,9 @@ impl Kernel {
         if r.prop == prop::VALUE {
             self.input_value_set(slot);
         }
-        let _ = self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)));
+        if mask == StateMask::BASE {
+            let _ = self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)));
+        }
         Ok(())
     }
 

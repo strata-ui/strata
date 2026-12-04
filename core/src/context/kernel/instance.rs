@@ -24,7 +24,7 @@ const KERNEL_FIRST: u32 = 0x8000_0000;
 const KERNEL_LAST: u32 = 0xFFFF_FFFE;
 
 /// Per element node: the values it wants and the states its bindings drive.
-type Wanted = Vec<(u32, HashMap<u16, Value>, Vec<(u32, bool)>)>;
+type Wanted = Vec<(usize, u32, HashMap<u16, Value>, Vec<(u32, bool)>)>;
 
 /// One instance of a template.
 #[derive(Clone, Debug)]
@@ -175,6 +175,19 @@ fn fixed_value(info: &PropertyInfo, v: &Fixed) -> Option<Value> {
     }
 }
 
+/// The elements of a template in pre-order with the index of their parent (the root's is
+/// its own).
+fn preorder(t: &Template) -> Vec<(&Element, usize)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(&t.root, 0usize)];
+    while let Some((e, parent)) = stack.pop() {
+        let me = out.len();
+        out.push((e, parent));
+        stack.extend(e.children.iter().rev().map(|c| (c, me)));
+    }
+    out
+}
+
 /// The template of `name` in `file` (the first without a name).
 fn template_of<'a>(file: &'a TemplateFile, name: Option<&str>) -> Option<&'a Template> {
     match name {
@@ -279,7 +292,6 @@ impl Kernel {
         let Some(t) = template_of(file, name.as_deref()) else {
             return;
         };
-        let t = t.clone();
         // children the app attached before the build move into their slots afterwards
         let early: Vec<(Slot, u32)> = self
             .nodes
@@ -291,13 +303,16 @@ impl Kernel {
                     .collect()
             })
             .unwrap_or_default();
-        let mut nodes = vec![id];
+        // one node per element in the pre-order `evaluate` walks; a skipped element
+        // (overlay, limit) skips its whole subtree
+        let order = preorder(t);
+        let mut nodes = vec![0u32; order.len()];
+        nodes[0] = id;
         let mut slots = vec![0u32; t.slots.len()];
         let mut nested = Vec::new();
-        // pre-order: (element, parent node)
-        let mut stack: Vec<(&Element, u32)> =
-            t.root.children.iter().rev().map(|c| (c, id)).collect();
-        while let Some((e, parent)) = stack.pop() {
+        let mut exhausted = false;
+        for (i, (e, parent)) in order.iter().enumerate().skip(1) {
+            let parent_node = nodes[*parent];
             let node_type = match &e.kind {
                 Kind::Node(nt) => Some(*nt),
                 Kind::Slot(_) => Some(NodeType::Box),
@@ -305,45 +320,51 @@ impl Kernel {
                 // overlays open as OS windows or overlay nodes (spec 16): later
                 Kind::Overlay { .. } | Kind::Root => None,
             };
-            let Some(node_type) = node_type else {
-                nodes.push(0);
+            let (Some(node_type), true) = (node_type, parent_node != 0) else {
                 continue;
             };
             let Some(node) = self.alloc_internal() else {
-                nodes.push(0);
+                exhausted = true;
                 continue;
             };
             let (Ok(child), Some(parent_slot)) = (
                 self.new_node(node, node_type),
-                self.nodes.slot(NodeId(parent)),
+                self.nodes.slot(NodeId(parent_node)),
             ) else {
-                nodes.push(0);
+                exhausted = true;
                 continue;
             };
             if self.nodes.append(parent_slot, child, 0).is_err() {
-                nodes.push(0);
+                exhausted = true;
                 continue;
             }
             self.layout_rechild(Some(parent_slot));
-            nodes.push(node);
+            nodes[i] = node;
             match &e.kind {
-                Kind::Slot(i) => {
-                    if let Some(s) = slots.get_mut(*i) {
+                Kind::Slot(k) => {
+                    if let Some(s) = slots.get_mut(*k) {
                         *s = node;
                     }
                 }
                 Kind::Use(name) => nested.push((node, name.clone())),
                 _ => {}
             }
-            stack.extend(e.children.iter().rev().map(|c| (c, node)));
         }
+        if exhausted {
+            self.instance_diag(
+                D::LimitExceeded,
+                id,
+                format!("node {id}: the template's nodes exceed the node limits (spec 05.7)"),
+            );
+        }
+        let defaults: Vec<Fixed> = t.params.iter().map(|p| p.default.clone()).collect();
         if let Some(inst) = self.instances.map.get_mut(&id) {
             inst.file = Some(Arc::clone(file));
             inst.applied = vec![Vec::new(); nodes.len()];
             inst.nodes = nodes;
             inst.slots = slots;
             // parameters the app set before the build keep their values
-            let mut params: Vec<Fixed> = t.params.iter().map(|p| p.default.clone()).collect();
+            let mut params = defaults;
             for (i, v) in std::mem::take(&mut inst.params).into_iter().enumerate() {
                 if let Some(slot) = params.get_mut(i) {
                     *slot = v;
@@ -360,7 +381,9 @@ impl Kernel {
             .map(|i| std::mem::take(&mut i.pending))
             .unwrap_or_default();
         for (prop_id, value) in pending {
-            let _ = self.instance_set(id, prop_id, &value);
+            if let Err(d) = self.instance_set(id, prop_id, &value) {
+                self.instance_diag(d.code, id, d.message);
+            }
         }
         for (child, index) in early {
             if let Some(target) = self
@@ -419,13 +442,8 @@ impl Kernel {
             states,
             platform,
         };
-        // the wanted values per element node, in pre-order like `nodes`
-        let mut elements: Vec<&Element> = Vec::new();
-        let mut stack = vec![&t.root];
-        while let Some(e) = stack.pop() {
-            elements.push(e);
-            stack.extend(e.children.iter().rev());
-        }
+        // the wanted values per element node, in the pre-order of `nodes`
+        let elements: Vec<&Element> = preorder(t).into_iter().map(|(e, _)| e).collect();
         let mut wanted: Wanted = Vec::new();
         for (i, e) in elements.iter().enumerate() {
             let node = inst.nodes.get(i).copied().unwrap_or(0);
@@ -459,22 +477,17 @@ impl Kernel {
                     values.insert(b.prop, value);
                 }
             }
-            wanted.push((node, values, bits));
+            wanted.push((i, node, values, bits));
         }
         let app_props = inst.app_props.clone();
         let applied_before = inst.applied.clone();
-        let index_of: HashMap<u32, usize> = inst
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (*n, i))
-            .collect();
         let mut applied_now = vec![Vec::new(); applied_before.len()];
-        for (node, values, bits) in wanted {
+        for (i, node, values, bits) in wanted {
             let Some(nslot) = self.nodes.slot(NodeId(node)) else {
                 continue;
             };
-            let i = index_of.get(&node).copied().unwrap_or(0);
+            // the outer template's values on a nested instance win over its own
+            let nested = node != id && self.instances.map.contains_key(&node);
             for (bit, on) in bits {
                 self.instance_state_bit(nslot, bit, on);
             }
@@ -488,7 +501,20 @@ impl Kernel {
                 if let Some(list) = applied_now.get_mut(i) {
                     list.push(p);
                 }
+                if nested
+                    && let Some(inner) = self.instances.map.get_mut(&node)
+                    && !inner.app_props.contains(&p)
+                {
+                    inner.app_props.push(p);
+                }
                 if self.store.own(nslot, PropertyId(p), StateMask::BASE) != Some(&v) {
+                    // what setting the property does besides storing it
+                    if let (Some(info), Value::Fixed(w)) = (PropertyInfo::get(p), &v) {
+                        if p == crate::schema::prop::IMAGE {
+                            self.resource_used(node, w[0]);
+                        }
+                        self.note_transform(node, info);
+                    }
                     self.store.set(nslot, PropertyId(p), StateMask::BASE, v);
                     self.touch(nslot, p);
                     self.layout_touch(nslot, Some(p));
@@ -499,6 +525,9 @@ impl Kernel {
             for p in applied_before.get(i).map(Vec::as_slice).unwrap_or_default() {
                 let still = applied_now.get(i).is_some_and(|l| l.contains(p));
                 if !(still || (node == id && app_props.contains(p))) {
+                    if nested && let Some(inner) = self.instances.map.get_mut(&node) {
+                        inner.app_props.retain(|q| q != p);
+                    }
                     self.store
                         .reset(nslot, Some(PropertyId(*p)), Some(StateMask::BASE));
                     self.layout_touch(nslot, Some(*p));
@@ -615,9 +644,26 @@ impl Kernel {
 
     /// `RESET` of an instance's parameter (`prop`) or of all (`None`): the defaults return.
     pub(super) fn instance_reset(&mut self, node: u32, prop_id: Option<u16>) {
+        // the app's own value counts only while its BASE value exists
+        let base_left = |k: &Self, p: u16| {
+            k.nodes
+                .slot(NodeId(node))
+                .is_some_and(|s| k.store.own(s, PropertyId(p), StateMask::BASE).is_some())
+        };
+        let gone: Vec<u16> = self.instances.map.get(&node).map_or_else(Vec::new, |inst| {
+            inst.app_props
+                .iter()
+                .copied()
+                .filter(|p| !base_left(self, *p))
+                .collect()
+        });
         let Some(inst) = self.instances.map.get_mut(&node) else {
             return;
         };
+        inst.app_props.retain(|p| !gone.contains(p));
+        // before the build: forget what was set meanwhile
+        inst.pending
+            .retain(|(id, _)| prop_id.is_some_and(|p| p != *id));
         let Some(file) = inst.file.clone() else {
             return;
         };
@@ -631,14 +677,38 @@ impl Kernel {
                 *slot = p.default.clone();
             }
         }
-        match prop_id {
-            Some(id) if id < crate::resource::template::DYNAMIC_FIRST => {
-                inst.app_props.retain(|p| *p != id);
-            }
-            None => inst.app_props.clear(),
-            Some(_) => {}
-        }
         self.evaluate(node);
+    }
+
+    /// A diagnostic outside a batch (an instance built at its template's registration).
+    pub(super) fn instance_diag(&mut self, code: D, node: u32, message: String) {
+        self.push_load_diag(&diag(code, node, message));
+    }
+
+    /// A template resource failed: instances waiting for it stay empty and say so.
+    pub(super) fn template_failed(&mut self, resource: u32) {
+        let mut waiting: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(_, i)| i.resource == resource && i.file.is_none())
+            .map(|(id, _)| *id)
+            .collect();
+        waiting.sort_unstable();
+        for id in waiting {
+            self.instance_diag(
+                D::TemplateError,
+                id,
+                format!("node {id}: resource {resource} is no usable template"),
+            );
+        }
+    }
+
+    /// The slots of an instance that has them.
+    pub(super) fn slot_nodes(&self, instance: u32) -> Option<Vec<u32>> {
+        let inst = self.instances.map.get(&instance)?;
+        inst.file.as_ref()?;
+        Some(inst.slots.clone())
     }
 
     /// The node the app's children of slot `index` attach to (spec 21.2, `APPEND` b).
@@ -648,6 +718,15 @@ impl Kernel {
             .get(usize::try_from(index).ok()?)
             .copied()
             .filter(|n| *n != 0)
+    }
+
+    /// Whether `id` is an instance whose template is built (before that, children wait with
+    /// their slot index and move into the slots at the build).
+    pub(super) fn instance_built(&self, id: u32) -> bool {
+        self.instances
+            .map
+            .get(&id)
+            .is_some_and(|i| i.file.is_some())
     }
 
     /// Whether `id` names an instance's parameter (dynamic property range).
@@ -674,4 +753,21 @@ impl Kernel {
 /// Whether `id` lies in the kernel's node ID range: the app cannot address it (spec 05.2).
 pub(super) fn is_internal(id: u32) -> bool {
     (KERNEL_FIRST..=KERNEL_LAST).contains(&id)
+}
+
+/// The node the app knows for `id`: an internal node is reported as its nearest ancestor
+/// outside the kernel range, its template instance.
+pub(super) fn public_node(nodes: &crate::nodes::NodeTable, id: u32) -> u32 {
+    if !is_internal(id) {
+        return id;
+    }
+    let mut cur = nodes.slot(NodeId(id));
+    while let Some(slot) = cur {
+        let n = nodes.id(slot).0;
+        if !is_internal(n) {
+            return n;
+        }
+        cur = nodes.parent(slot);
+    }
+    id
 }

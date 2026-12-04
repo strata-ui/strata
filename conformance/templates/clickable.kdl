@@ -1,0 +1,10 @@
+strata-template version=1
+
+// an internal node that takes clicks: events and hit tests name the instance
+template "Clickable" {
+    root {
+        node "box" part="face" {
+            set width="20px" height="20px" events="click" activatable=#true
+        }
+    }
+}
