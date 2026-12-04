@@ -37,6 +37,8 @@ const TOO_SLOW: Color = [0.9, 0.2, 0.2, 1.0];
 /// The focus path: ancestors and the focused node.
 const PATH: Color = [1.0, 0.55, 0.0, 0.9];
 const FOCUSED: Color = [1.0, 0.0, 0.0, 1.0];
+/// The node the Inspector selected.
+const SELECTED: Color = [0.0, 0.75, 0.9, 1.0];
 /// A frame stage of one display interval at 60 Hz fills a bar.
 const BUDGET_MS: f32 = 16.0;
 
@@ -54,6 +56,8 @@ pub(super) struct Outlines {
     all: bool,
     /// Bit 4: the focused node first, then its ancestors.
     path: Vec<u32>,
+    /// The node the Inspector selected (spec 27.4 layout overlay).
+    selected: Option<u32>,
 }
 
 impl Outlines {
@@ -67,6 +71,9 @@ impl Outlines {
             Some(0) => out.push((FOCUSED, 2.0)),
             Some(_) => out.push((PATH, 1.0)),
             None => {}
+        }
+        if self.selected == Some(id) {
+            out.push((SELECTED, 2.0));
         }
         out
     }
@@ -85,7 +92,7 @@ impl Kernel {
     /// Whether the performance overlay wants the frame stages timed.
     #[must_use]
     pub fn wants_stage_times(&self) -> bool {
-        self.debug_flags & PERFORMANCE != 0
+        self.debug_flags & PERFORMANCE != 0 || self.inspector.wanted
     }
 
     /// The time of each frame stage, for the performance overlay. The stages up to layout
@@ -143,6 +150,7 @@ impl Kernel {
         Outlines {
             all: self.debug_flags & OUTLINES != 0,
             path,
+            selected: self.inspector.selected,
         }
     }
 
@@ -155,7 +163,7 @@ impl Kernel {
 
     /// Whether the debug aids need frames without other changes (the performance overlay).
     pub(super) fn debug_animating(&self) -> bool {
-        self.debug_flags & PERFORMANCE != 0
+        self.debug_flags & PERFORMANCE != 0 || self.inspector_waiting()
     }
 
     /// A window is gone: its repaint count too.

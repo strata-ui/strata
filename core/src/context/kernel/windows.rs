@@ -215,6 +215,40 @@ impl Kernel {
         self.events.push(e);
     }
 
+    /// Shows or hides a window (`WINDOW_ACTION` show and hide, spec 06.6); the core's own
+    /// windows (the Inspector) are shown this way too.
+    pub(super) fn show_window(&mut self, id: u32, show: bool) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        let created_titlebar = (
+            self.words(slot, prop::TITLEBAR)[0],
+            self.words(slot, prop::CAPTION_BUTTONS)[0]
+                == crate::schema::enums::caption_buttons::SYSTEM,
+        );
+        let Some(model) = self.windows.get_mut(&id) else {
+            return;
+        };
+        // spec 16.1: the native window is created on the first show
+        let first = show && !model.open;
+        if first {
+            // the native window is created with every property
+            model.changed = field::ALL;
+            model.created_titlebar = Some(created_titlebar);
+        } else if model.open {
+            model.changed |= field::VISIBLE;
+        }
+        if show || model.open {
+            model.open = true;
+            model.visible = show;
+            self.repaint.insert(id);
+        }
+        // spec 19.1: `host_surface` connects the window to the host's surface
+        if first {
+            self.connect_surface(id);
+        }
+    }
+
     /// `WINDOW_ACTION` (spec 06.6).
     pub(super) fn window_action(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
@@ -225,37 +259,14 @@ impl Kernel {
                 format!("node {}: WINDOW_ACTION needs a window", r.node),
             ));
         }
-        let created_titlebar = (
-            self.words(slot, prop::TITLEBAR)[0],
-            self.words(slot, prop::CAPTION_BUTTONS)[0]
-                == crate::schema::enums::caption_buttons::SYSTEM,
-        );
+        if matches!(r.a, action::SHOW | action::HIDE) {
+            self.show_window(r.node, r.a == action::SHOW);
+            return Ok(());
+        }
         let Some(model) = self.windows.get_mut(&r.node) else {
             return Ok(());
         };
         let request = match r.a {
-            action::SHOW | action::HIDE => {
-                // spec 16.1: the native window is created on the first show
-                let show = r.a == action::SHOW;
-                let first = show && !model.open;
-                if first {
-                    // the native window is created with every property
-                    model.changed = field::ALL;
-                    model.created_titlebar = Some(created_titlebar);
-                } else if model.open {
-                    model.changed |= field::VISIBLE;
-                }
-                if show || model.open {
-                    model.open = true;
-                    model.visible = show;
-                    self.repaint.insert(r.node);
-                }
-                // spec 19.1: `host_surface` connects the window to the host's surface
-                if first {
-                    self.connect_surface(r.node);
-                }
-                return Ok(());
-            }
             // spec 06.6: close behaves like a close by the user but ignores prevent_close
             action::CLOSE => {
                 self.close_window(r.node);
