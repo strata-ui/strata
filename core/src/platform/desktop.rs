@@ -141,6 +141,8 @@ struct State {
     a11y_queue: a11y_bridge::Requests,
     /// Wakes the loop when assistive technology asks for something.
     proxy: Option<Arc<Mutex<EventLoopProxy<()>>>>,
+    /// Results of dialogs running on their own threads (spec 17.5).
+    services: super::services::Results,
 }
 
 /// Native windows on winit.
@@ -232,6 +234,8 @@ impl Backend for Desktop {
             }
         }
         out.append(&mut self.state.events);
+        // spec 17.5: dialogs that ended on their threads
+        self.state.services.drain_into(out);
         // spec 18.3: what assistive technology asked for since the last pump
         let requests = std::mem::take(
             &mut *self
@@ -855,6 +859,31 @@ impl State {
         }
     }
 
+    /// A platform service (spec 17.5), owned by the window it names.
+    fn service(&mut self, op: super::services::ServiceOp) {
+        use super::services::ServiceOp;
+        let window = match &op {
+            ServiceOp::TaskbarProgress(w, ..)
+            | ServiceOp::MessageBox(_, w, ..)
+            | ServiceOp::FileDialog(_, w, ..) => *w,
+            ServiceOp::OpenUri(_) | ServiceOp::Reveal(_) => 0,
+        };
+        let hwnd = self.windows.get(&window).and_then(|native| {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            match native.window.window_handle().ok()?.as_raw() {
+                RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+                _ => None,
+            }
+        });
+        let proxy = self.proxy.clone();
+        let wake = move || {
+            if let Some(Ok(p)) = proxy.as_ref().map(|p| p.lock()) {
+                let _ = p.send_event(());
+            }
+        };
+        super::services::run(op, hwnd, &self.services, wake);
+    }
+
     fn run_queued(&mut self, el: &ActiveEventLoop) {
         for op in std::mem::take(&mut self.queued) {
             match op {
@@ -867,6 +896,7 @@ impl State {
                 }
                 // embedded surfaces belong to the embedded backend
                 WindowOp::Attach(..) | WindowOp::Detach(_) => {}
+                WindowOp::Service(service) => self.service(service),
                 WindowOp::Semantics(id, tree) => {
                     if let Some(native) = self.windows.get_mut(&id) {
                         let update = a11y_bridge::update(&tree, native.window.scale_factor());
