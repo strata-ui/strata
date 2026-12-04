@@ -198,10 +198,26 @@ fn uia(host: Host, sink: A11ySink) -> Option<Uia> {
         return None;
     }
     let latest = Latest::default();
+    // spec 19.1: the host drives the frames; it frames when its surface needs a repaint, so
+    // an action of assistive technology invalidates the surface besides waking the loop
+    let raw = hwnd.0 as isize;
+    let wake = sink.waker;
+    let waker: super::Waker = std::sync::Arc::new(move || {
+        wake();
+        // SAFETY: InvalidateRect accepts any handle (it fails for one that is gone) and may
+        // be called from any thread; it only marks the window for a WM_PAINT.
+        let _ = unsafe {
+            windows::Win32::Graphics::Gdi::InvalidateRect(
+                Some(HWND(raw as *mut std::ffi::c_void)),
+                None,
+                false,
+            )
+        };
+    });
     let actions = Actions {
         window: sink.window,
         queue: sink.queue,
-        waker: sink.waker,
+        waker,
     };
     let activation = Activation(std::sync::Arc::clone(&latest));
     // the checks above leave AccessKit's own failures (SetPropW, SetWindowLongPtrW): the core
