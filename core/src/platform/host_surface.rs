@@ -26,8 +26,10 @@ pub(super) struct Host {
 impl HasWindowHandle for Host {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         // SAFETY: the host keeps its surface alive while the window is attached to it
-        // (spec 19.1 step 5: it destroys the window node, or detaches it, before the
-        // surface); the backend drops this surface on detach and on destroy.
+        // (spec 19.1 step 5: it destroys the window node before the surface; a close
+        // alone keeps the attachment); the backend drops this surface on detach and on
+        // destroy. softbuffer releases the window's DC on its own thread afterwards, which
+        // Win32 tolerates for a window already gone.
         Ok(unsafe { WindowHandle::borrow_raw(self.window) })
     }
 }
@@ -55,7 +57,15 @@ impl HostSurface {
     pub(super) fn attach(kind: u32, handle0: u64, _handle1: u64) -> Option<Self> {
         let host = match kind {
             surface_kind::WIN32_HWND if cfg!(target_os = "windows") => {
-                let hwnd = NonZeroIsize::new(isize::try_from(handle0).ok()?)?;
+                // the handle's bits: Win64 handles are sign-extended 32-bit values, and a
+                // 32-bit target keeps the low half
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "an HWND is the bit pattern of a pointer-sized value"
+                )]
+                let raw = handle0 as usize as isize;
+                let hwnd = NonZeroIsize::new(raw)?;
                 Host {
                     window: RawWindowHandle::Win32(Win32WindowHandle::new(hwnd)),
                     display: RawDisplayHandle::Windows(WindowsDisplayHandle::new()),

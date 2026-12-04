@@ -76,6 +76,22 @@ impl Kernel {
                 handles: [long(8), long(16)],
             };
             self.embedding.surfaces.insert(window, surface);
+            // spec 17: kinds this core does not draw on yet stay data only, and say so; a
+            // headless context draws on no surface anyway (tests)
+            let platform = self.info.platform;
+            let drawn = surface.kind == crate::schema::enums::surface_kind::WIN32_HWND
+                && platform == crate::schema::enums::platform::WINDOWS;
+            if !drawn && platform != crate::schema::enums::platform::HEADLESS {
+                self.instance_diag(
+                    D::UnsupportedOnPlatform,
+                    window,
+                    format!(
+                        "node {window}: this core does not draw on host surfaces of kind {} \
+                         here yet; the window stays data only",
+                        surface.kind
+                    ),
+                );
+            }
             // spec 19.4: the platform draws the window's frames on that surface
             self.ops.push(WindowOp::Attach(
                 window,
