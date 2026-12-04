@@ -199,6 +199,10 @@ impl Kernel {
         self.chrome_removed(id);
         if self.surface(id).is_none() {
             self.ops.push(WindowOp::Close(id));
+        } else {
+            // a closed embedded window leaves its surface (and assistive technology) alone; a
+            // new show attaches again
+            self.ops.push(WindowOp::Detach(id));
         }
         // reopened, it reports its cursor, caret and semantics again
         self.cursors.remove(&id);

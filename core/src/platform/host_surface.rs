@@ -27,9 +27,8 @@ pub(super) struct Host {
 impl HasWindowHandle for Host {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         // SAFETY: the host keeps its surface alive while the window is attached to it
-        // (spec 19.1 step 5: it destroys the window node before the surface; a close
-        // alone keeps the attachment); the backend drops this surface on detach and on
-        // destroy. softbuffer releases the window's DC on its own thread afterwards, which
+        // (spec 19.1 step 5: it destroys the window node before the surface); the backend
+        // drops this surface on detach, close and destroy. softbuffer releases the window's DC on its own thread afterwards, which
         // Win32 tolerates for a window already gone.
         Ok(unsafe { WindowHandle::borrow_raw(self.window) })
     }
@@ -151,19 +150,44 @@ impl HostSurface {
 fn uia(host: Host, sink: A11ySink) -> Option<Uia> {
     use super::a11y_bridge::{Actions, Activation, Latest};
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow,
+        GetPropW, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow,
     };
+    use windows::core::w;
+
+    /// Shows the window again however the subclassing ends.
+    struct Reshow(Option<HWND>);
+    impl Drop for Reshow {
+        fn drop(&mut self) {
+            if let Some(hwnd) = self.0 {
+                // SAFETY: as in `uia`; SW_SHOWNA shows the window without activating it
+                let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            }
+        }
+    }
 
     let RawWindowHandle::Win32(handle) = host.window else {
         return None;
     };
     let hwnd = HWND(handle.hwnd.get() as *mut std::ffi::c_void);
-    // SAFETY: IsWindowVisible and ShowWindow accept any handle value, including one of a
-    // window already gone (they fail then); the core runs on the thread that owns the host's
-    // windows (spec 19.1: the host calls strata_frame on its UI thread), so ShowWindow sends
-    // no message to a thread that might be waiting for this one.
+    // SAFETY: these functions accept any handle value, including one of a window already
+    // gone or of another process (they fail or return 0 then), and only read its state.
+    let owner = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    // SAFETY: no preconditions.
+    let this_thread = unsafe { GetCurrentThreadId() };
+    // AccessKit's window procedure and `update_if_active` share state without a lock, so the
+    // window must belong to this thread (a host calling strata_frame from another thread, or
+    // a window of another process, gets no bridge); a window that already has an adapter
+    // (another context on the same surface) would make AccessKit panic
+    // SAFETY: as above; the property name is a static wide string
+    if owner != this_thread || !unsafe { GetPropW(hwnd, w!("AccessKitAdapter")) }.is_invalid() {
+        return None;
+    }
+    // SAFETY: as above; the window belongs to this thread, so ShowWindow sends no message to
+    // another thread
     let shown = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    let _reshow = Reshow(shown.then_some(hwnd));
     if shown {
         // SAFETY: see above
         let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
@@ -174,18 +198,17 @@ fn uia(host: Host, sink: A11ySink) -> Option<Uia> {
         return None;
     }
     let latest = Latest::default();
-    let adapter = accesskit_windows::SubclassingAdapter::new(
-        hwnd,
-        Activation(std::sync::Arc::clone(&latest)),
-        Actions {
-            window: sink.window,
-            queue: sink.queue,
-            waker: sink.waker,
-        },
-    );
-    if shown {
-        // SAFETY: see above; SW_SHOWNA shows the window again without activating it
-        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
-    }
+    let actions = Actions {
+        window: sink.window,
+        queue: sink.queue,
+        waker: sink.waker,
+    };
+    let activation = Activation(std::sync::Arc::clone(&latest));
+    // the checks above leave AccessKit's own failures (SetPropW, SetWindowLongPtrW): the core
+    // must not panic (spec 26.2), so they mean no bridge
+    let adapter = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        accesskit_windows::SubclassingAdapter::new(hwnd, activation, actions)
+    }))
+    .ok()?;
     Some(Uia { adapter, latest })
 }

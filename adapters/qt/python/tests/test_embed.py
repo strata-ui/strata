@@ -146,7 +146,8 @@ $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke
 
 
 def test_the_semantics_tree_reaches_ui_automation() -> None:
-    """Spec 19.5: a screen reader finds a Strata button in the Qt window and can press it."""
+    """Spec 19.5: a screen reader finds a Strata button in the Qt window's tree (searched
+    from the top-level window) and can press it."""
     app = QApplication.instance() or QApplication([])
     context = Context("dev.strata.qt-a11y", "Qt a11y test", embedded=True)
     host = QtHost(context)
@@ -165,55 +166,59 @@ def test_the_semantics_tree_reaches_ui_automation() -> None:
     host.request_frame()
 
     split = QSplitter()
-    split.addWidget(QLabel("Qt"))
-    view = StrataWidget(host, 1)
-    split.addWidget(view)
-    split.resize(400, 240)
-    split.show()
-    QTest.qWaitForWindowExposed(split)
-    for _ in range(10):
-        app.processEvents()
-        time.sleep(0.02)
+    try:
+        split.addWidget(QLabel("Qt"))
+        view = StrataWidget(host, 1)
+        split.addWidget(view)
+        split.resize(400, 240)
+        split.show()
+        QTest.qWaitForWindowExposed(split)
+        for _ in range(10):
+            app.processEvents()
+            time.sleep(0.02)
 
-    # UI Automation answers through the Qt thread, so Qt keeps running while the client asks
-    client = subprocess.Popen(  # noqa: S603 - fixed system tool, no user input
-        [
-            str(
-                Path(os.environ.get("SYSTEMROOT", "C:/Windows"))
-                / "System32/WindowsPowerShell/v1.0/powershell.exe"
-            ),
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            _UIA_SCRIPT.replace("HWND", str(int(view.surface.winId()))),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-    )
-    deadline = time.monotonic() + 60
-    while client.poll() is None and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.02)
-    if client.poll() is None:
-        client.kill()
-    output = client.communicate()[0]
-    assert "ControlType.Button" in output, output
-    assert "invoked" in output, output
-
-    activated = False
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and not activated:
-        app.processEvents()
-        time.sleep(0.02)
-        activated = any(
-            event.type == EventType.ACTIVATE and event.node == 2 and event.a == ActivateSource.A11Y
-            for buffer in buffers
-            for event in read_events(buffer)[1]
+        # UI Automation answers through the Qt thread, so Qt keeps running while the client asks
+        client = subprocess.Popen(  # noqa: S603 - fixed system tool, no user input
+            [
+                str(
+                    Path(os.environ.get("SYSTEMROOT", "C:/Windows"))
+                    / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                ),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _UIA_SCRIPT.replace("HWND", str(int(split.winId()))),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
         )
-    assert activated
+        deadline = time.monotonic() + 60
+        while client.poll() is None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.02)
+        if client.poll() is None:
+            client.kill()
+        output = client.communicate()[0]
+        assert "ControlType.Button" in output, output
+        assert "invoked" in output, output
 
-    split.close()
-    host.close()
-    context.close()
+        activated = False
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not activated:
+            app.processEvents()
+            time.sleep(0.02)
+            activated = any(
+                event.type == EventType.ACTIVATE
+                and event.node == 2
+                and event.a == ActivateSource.A11Y
+                for buffer in buffers
+                for event in read_events(buffer)[1]
+            )
+        assert activated
+
+    finally:
+        split.close()
+        host.close()
+        context.close()
