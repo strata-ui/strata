@@ -131,7 +131,10 @@ impl Kernel {
         self.focus_mode(slot) != focusable::NONE
             && self.on_screen(slot)
             && self.state(slot).0 & state_mask::DISABLED == 0
-            && self.window_of_slot(slot).is_some()
+            // spec 16.5: nothing below a modal overlay takes focus
+            && self
+                .window_of_slot(slot)
+                .is_some_and(|w| !self.blocked_by_modal(w, id))
     }
 
     /// Sets or clears a focus state bit on one node.
@@ -410,6 +413,8 @@ impl Kernel {
 
     /// A key event of a window, from `HOST_KEY` or the platform (spec 08.5).
     pub(super) fn key_input(&mut self, window: u32, k: KeyReport) {
+        // spec 16.5: an overlay the app closed takes no more input
+        self.overlays_sync();
         self.activated_by_input(window);
         self.validate_focus();
         let codes = [k.physical, k.location];

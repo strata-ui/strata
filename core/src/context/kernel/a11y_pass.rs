@@ -76,6 +76,10 @@ impl a11y::Source for Source<'_> {
         self.kernel.can_focus(id)
     }
 
+    fn live_set(&self, id: u32) -> bool {
+        self.kernel.overlay_live_set(id)
+    }
+
     fn template_role(&self, id: u32) -> Option<u32> {
         self.kernel.instance_role(id)
     }

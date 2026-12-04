@@ -179,7 +179,7 @@ impl Kernel {
     }
 
     /// The topmost node under `p` in the tree of `root`.
-    fn hit_in(&self, root: u32, p: [f32; 2]) -> Option<u32> {
+    pub(super) fn hit_in(&self, root: u32, p: [f32; 2]) -> Option<u32> {
         let layout = self.layout.get()?.as_ref()?;
         let window = root;
         let mut hit = None;
@@ -490,7 +490,15 @@ impl Kernel {
             .get(&id)
             .is_some_and(|s| s.down.is_some() || s.capture.is_some())
             || self.scroll_held(id);
-        if self.chrome_pointer(&input, busy) {
+        // spec 16.5: an overlay the app closed takes no more input; overlays lie above the
+        // title bar buttons the core draws, and a press outside them closes those asking for it
+        self.overlays_sync();
+        let covered = input.kind != host_pointer_kind::LEAVE
+            && self.overlay_covers(input.window, input.position);
+        if input.kind == host_pointer_kind::DOWN && !covered {
+            self.overlays_pressed(input.window, None);
+        }
+        if !covered && self.chrome_pointer(&input, busy) {
             // the content under the title bar is no longer hovered
             if input.kind == host_pointer_kind::MOVE {
                 self.hover(id, &[]);

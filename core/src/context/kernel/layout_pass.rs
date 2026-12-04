@@ -209,6 +209,11 @@ impl Kernel {
     }
 
     /// Something `slot` draws changed, but not its size: its window draws again.
+    /// A window to lay out and draw again (an overlay of it closed).
+    pub(super) fn layout_repaint(&mut self, window: u32) {
+        self.layout_dirty.windows.push(window);
+    }
+
     pub(super) fn layout_paint(&mut self, slot: Slot) {
         let id = self.nodes.id(slot).0;
         self.layout_dirty.mark(slot.index(), id, PAINT);
