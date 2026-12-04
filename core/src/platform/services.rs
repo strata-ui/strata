@@ -104,10 +104,10 @@ pub(super) fn run(
     match op {
         ServiceOp::OpenUri(uri) => windows_impl::open(&uri),
         ServiceOp::Reveal(path) => {
-            // Explorer with the file selected (spec 17.5)
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(format!("/select,{path}"))
-                .spawn();
+            // the shell selects the item in Explorer, no command line involved (spec 17.5)
+            let _ = std::thread::Builder::new()
+                .name("strata-reveal".into())
+                .spawn(move || windows_impl::reveal(&path));
         }
         ServiceOp::TaskbarProgress(_, state, value) => {
             if let Some(hwnd) = hwnd {
@@ -115,24 +115,37 @@ pub(super) fn run(
             }
         }
         ServiceOp::MessageBox(request, _, kind, spec) => {
-            let results = results.clone();
-            std::thread::spawn(move || {
-                let button = windows_impl::message_box(hwnd, kind, &spec);
-                results.push(answer(request, query_status::OK, button, Vec::new()));
-                wake();
-            });
+            let worker = results.clone();
+            let spawned = std::thread::Builder::new()
+                .name("strata-message-box".into())
+                .spawn(move || {
+                    let event = match windows_impl::message_box(hwnd, kind, &spec) {
+                        Some(button) => answer(request, query_status::OK, button, Vec::new()),
+                        None => answer(request, query_status::FAILED, 0, Vec::new()),
+                    };
+                    worker.push(event);
+                    wake();
+                });
+            if spawned.is_err() {
+                results.push(answer(request, query_status::FAILED, 0, Vec::new()));
+            }
         }
         ServiceOp::FileDialog(request, _, kind, spec) => {
-            let results = results.clone();
-            std::thread::spawn(move || {
-                let event = match windows_impl::file_dialog(hwnd, kind, &spec) {
-                    Ok(Some(paths)) => answer(request, query_status::OK, 0, paths),
-                    Ok(None) => answer(request, query_status::CANCELLED, 0, Vec::new()),
-                    Err(()) => answer(request, query_status::FAILED, 0, Vec::new()),
-                };
-                results.push(event);
-                wake();
-            });
+            let worker = results.clone();
+            let spawned = std::thread::Builder::new()
+                .name("strata-file-dialog".into())
+                .spawn(move || {
+                    let event = match windows_impl::file_dialog(hwnd, kind, &spec) {
+                        Ok(Some(paths)) => answer(request, query_status::OK, 0, paths),
+                        Ok(None) => answer(request, query_status::CANCELLED, 0, Vec::new()),
+                        Err(()) => answer(request, query_status::FAILED, 0, Vec::new()),
+                    };
+                    worker.push(event);
+                    wake();
+                });
+            if spawned.is_err() {
+                results.push(answer(request, query_status::FAILED, 0, Vec::new()));
+            }
         }
     }
 }
@@ -151,10 +164,16 @@ pub(super) fn run(
     } else {
         "xdg-open"
     };
-    match &op {
-        ServiceOp::OpenUri(uri) => {
-            let _ = std::process::Command::new(opener).arg(uri).spawn();
+    // the opener's process is waited for on a thread of its own, so none is left behind
+    let start = |command: &mut std::process::Command| {
+        if let Ok(mut child) = command.spawn() {
+            let _ = std::thread::Builder::new()
+                .name("strata-opener".into())
+                .spawn(move || child.wait());
         }
+    };
+    match &op {
+        ServiceOp::OpenUri(uri) => start(std::process::Command::new(opener).arg(uri)),
         ServiceOp::Reveal(path) => {
             let mut command = std::process::Command::new(opener);
             if cfg!(target_os = "macos") {
@@ -166,7 +185,7 @@ pub(super) fn run(
                     .map_or_else(|| path.clone(), |p| p.to_string_lossy().into_owned());
                 command.arg(folder);
             }
-            let _ = command.spawn();
+            start(&mut command);
         }
         _ => unsupported(&op, results),
     }
@@ -178,7 +197,7 @@ pub(super) fn run(
     reason = "N5: platform is one of the two places where unsafe is allowed"
 )]
 mod windows_impl {
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
         CoTaskMemFree, CoUninitialize,
@@ -186,9 +205,10 @@ mod windows_impl {
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
         FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
-        IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, ITaskbarList3,
-        SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW, TBPF_ERROR,
-        TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
+        IFileDialog, IFileOpenDialog, IFileSaveDialog, ILCreateFromPathW, ILFree, IShellItem,
+        ITaskbarList3, SHCreateItemFromParsingName, SHOpenFolderAndSelectItems, SIGDN_FILESYSPATH,
+        ShellExecuteW, TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED,
+        TaskbarList,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         IDCANCEL, IDNO, IDOK, IDYES, MB_DEFBUTTON1, MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONERROR,
@@ -220,23 +240,54 @@ mod windows_impl {
         };
     }
 
+    thread_local! {
+        /// The taskbar list of this (UI) thread, made once.
+        static TASKBAR: std::cell::OnceCell<Option<ITaskbarList3>> = const { std::cell::OnceCell::new() };
+    }
+
+    /// The thread's `ITaskbarList3`, made on first use.
+    fn taskbar() -> Option<ITaskbarList3> {
+        TASKBAR.with(|cell| {
+            cell.get_or_init(|| {
+                // SAFETY: COM for this thread, once; winit's UI thread is in an STA already,
+                // which makes this return S_FALSE (counted once, for the thread's life).
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                // SAFETY: TaskbarList is a registered in-process class.
+                let list: ITaskbarList3 =
+                    unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }.ok()?;
+                // SAFETY: `list` is a live ITaskbarList3.
+                unsafe { list.HrInit() }.ok()?;
+                Some(list)
+            })
+            .clone()
+        })
+    }
+
+    /// Selects `path` in an Explorer window through the shell (spec 17.5).
+    pub(super) fn reveal(path: &str) {
+        // SAFETY: a fresh thread gets its own apartment, undone below.
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+            return;
+        }
+        let wide = HSTRING::from(path);
+        // SAFETY: `wide` is a NUL-terminated wide string; the item list is freed below.
+        let item = unsafe { ILCreateFromPathW(&wide) };
+        if !item.is_null() {
+            // SAFETY: `item` is a valid absolute item list; no children are named.
+            let _ = unsafe { SHOpenFolderAndSelectItems(item, None, 0) };
+            // SAFETY: frees the list ILCreateFromPathW made, once.
+            unsafe { ILFree(Some(item)) };
+        }
+        // SAFETY: balances the CoInitializeEx above on the same thread.
+        unsafe { CoUninitialize() };
+    }
+
     /// `ITaskbarList3` progress on the window's taskbar button (spec 17.5).
     pub(super) fn progress(hwnd: isize, state: u32, value: f32) {
         let hwnd = HWND(hwnd as *mut std::ffi::c_void);
-        // SAFETY: COM is initialized for this thread (an already initialized apartment
-        // returns S_FALSE or RPC_E_CHANGED_MODE, both fine for an in-process object).
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        // SAFETY: TaskbarList is a registered in-process class; the interface pointer is
-        // released when `list` drops.
-        let Ok(list) = (unsafe {
-            CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
-        }) else {
+        let Some(list) = taskbar() else {
             return;
         };
-        // SAFETY: `list` is a live ITaskbarList3.
-        if unsafe { list.HrInit() }.is_err() {
-            return;
-        }
         let flags = match state {
             taskbar_state::NORMAL => TBPF_NORMAL,
             taskbar_state::PAUSED => TBPF_PAUSED,
@@ -272,7 +323,7 @@ mod windows_impl {
         hwnd: Option<isize>,
         kind: u32,
         spec: &crate::platform::services::MessageBoxSpec,
-    ) -> u32 {
+    ) -> Option<u32> {
         let buttons = match spec.buttons.len() {
             0 | 1 => MB_OK,
             // two buttons with Escape on the second: OK and Cancel; else Yes and No
@@ -300,14 +351,15 @@ mod windows_impl {
         // SAFETY: the strings live for the call; the owner is a window of this process or
         // none.
         let id = unsafe { MessageBoxW(owner(hwnd), &text, &title, buttons | icon | default) };
-        match id {
+        // 0: the box could not show (a stale owner, no memory)
+        Some(match id {
             IDOK | IDYES => 0,
             IDNO => 1,
-            IDCANCEL if spec.buttons.len() <= 1 => 0,
-            IDCANCEL if spec.buttons.len() == 2 => 1,
-            IDCANCEL => 2,
+            // Escape or the close button: the app's cancel button
+            IDCANCEL => spec.cancel_button,
+            _ if id.0 == 0 => return None,
             _ => spec.cancel_button,
-        }
+        })
     }
 
     /// `IFileOpenDialog` or `IFileSaveDialog` on this thread's own apartment; the chosen
@@ -400,9 +452,13 @@ mod windows_impl {
             let _ = unsafe { dialog.SetFileTypes(&filters) };
         }
         // SAFETY: the owner is a window of this process or none; Show blocks this thread only.
-        if unsafe { dialog.Show(hwnd) }.is_err() {
-            // ERROR_CANCELLED, or the dialog could not show: both end without a choice
-            return Ok(None);
+        if let Err(e) = unsafe { dialog.Show(hwnd) } {
+            // the user's cancel is HRESULT_FROM_WIN32(ERROR_CANCELLED); anything else failed
+            return if e.code() == ERROR_CANCELLED.to_hresult() {
+                Ok(None)
+            } else {
+                Err(())
+            };
         }
         let mut paths = Vec::new();
         if kind == file_dialog_kind::OPEN_FILES {

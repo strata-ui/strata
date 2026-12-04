@@ -139,6 +139,37 @@
           "node": 5,
           "a": 0,
           "b": 0
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "4a6176615363726970743a616c657274283129"
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "646174613a746578742f68746d6c2c78"
+        },
+        {
+          "op": "RAW",
+          "opcode": 103,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "6e6f7465732f726561646d652e747874"
+        },
+        {
+          "op": "RAW",
+          "opcode": 99,
+          "node": 0,
+          "a": 1,
+          "b": 0
         }
       ]
     }
@@ -169,6 +200,12 @@
       ]
     },
     {
+      "type": "DIAGNOSTIC",
+      "node": 1,
+      "a": 0,
+      "code": "UNSUPPORTED_ON_PLATFORM"
+    },
+    {
       "type": "DIALOG_RESULT",
       "a": 2,
       "b": 77
@@ -176,11 +213,6 @@
     {
       "type": "DIAGNOSTIC",
       "a": 1,
-      "code": "INVALID_VALUE"
-    },
-    {
-      "type": "DIAGNOSTIC",
-      "a": 2,
       "code": "INVALID_VALUE"
     },
     {
@@ -196,9 +228,29 @@
       "code": "UNSUPPORTED_ON_PLATFORM"
     },
     {
+      "type": "DIAGNOSTIC",
+      "a": 5,
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 6,
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 7,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 8,
+      "code": "WRONG_NODE_TYPE"
+    },
+    {
       "type": "BATCH_APPLIED",
       "a": 4,
-      "b": 3
+      "b": 6
     }
   ]
 }
