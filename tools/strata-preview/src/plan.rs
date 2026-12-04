@@ -50,7 +50,7 @@ pub(crate) enum Sample {
 /// # Errors
 ///
 /// A message when a file cannot be read or compiled.
-pub(crate) fn entries(path: &Path) -> Result<Vec<Entry>, String> {
+pub(crate) fn entries(path: &Path, notes: &mut Vec<String>) -> Result<Vec<Entry>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
     let nodes = kdl::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -65,29 +65,58 @@ pub(crate) fn entries(path: &Path) -> Result<Vec<Entry>, String> {
                 continue;
             };
             let file = dir.join(file);
-            out.extend(
-                of_file(&file)?
-                    .into_iter()
-                    .filter(|e| e.name == name)
-                    .take(1),
-            );
+            let (first, others) = of_file(&file)?;
+            match first {
+                Some(e) if e.name == name => out.push(e),
+                _ if others.iter().any(|o| o == name) => notes.push(format!(
+                    "{name}: not the first template of {}; TEMPLATE_INSTANTIATE builds only \
+                     the first (spec 21.1)",
+                    file.display()
+                )),
+                _ => notes.push(format!("{name}: no such template in {}", file.display())),
+            }
         }
-        return Ok(out);
+        return limit(out);
     }
-    of_file(path)
+    let (first, others) = of_file(path)?;
+    if !others.is_empty() {
+        notes.push(format!(
+            "{}: only its first template shows (spec 21.1); not shown: {}",
+            path.display(),
+            others.join(", ")
+        ));
+    }
+    limit(first.into_iter().collect())
 }
 
-/// The first template of a file (`TEMPLATE_INSTANTIATE` builds the first, spec 21.1).
-fn of_file(file: &Path) -> Result<Vec<Entry>, String> {
+/// Most templates one preview lists (each window has room for 1023 rows).
+const MAX_ENTRIES: usize = 1000;
+
+fn limit(entries: Vec<Entry>) -> Result<Vec<Entry>, String> {
+    if entries.len() > MAX_ENTRIES {
+        return Err(format!(
+            "{} templates; a preview lists at most {MAX_ENTRIES}",
+            entries.len()
+        ));
+    }
+    Ok(entries)
+}
+
+/// The first template of a file (`TEMPLATE_INSTANTIATE` builds the first, spec 21.1) and
+/// the names of the others.
+fn of_file(file: &Path) -> Result<(Option<Entry>, Vec<String>), String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let compiled = template::compile(&bytes).map_err(|e| format!("{}: {}", file.display(), e.0))?;
-    Ok(compiled
+    let others = compiled
         .templates
-        .first()
-        .map(|t| Entry {
-            name: t.name.clone(),
-            file: file.to_path_buf(),
-            samples: t
+        .iter()
+        .skip(1)
+        .map(|t| t.name.clone())
+        .collect();
+    let first = compiled.templates.first().map(|t| Entry {
+        name: t.name.clone(),
+        file: file.to_path_buf(),
+        samples: t
                 .params
                 .iter()
                 .filter(|p| p.ty == ParamType::String && p.default == Fixed::Bytes(Vec::new()))
@@ -95,9 +124,8 @@ fn of_file(file: &Path) -> Result<Vec<Entry>, String> {
                 .filter(|p| SHOWN.contains(&p.name.as_str()))
                 .map(|p| (p.id, Sample::Text(p.name.clone())))
                 .collect(),
-        })
-        .into_iter()
-        .collect())
+    });
+    Ok((first, others))
 }
 
 /// The first node ID of window `w`'s nodes; each window has room for 4096.
@@ -111,7 +139,12 @@ fn px(v: f32) -> [u32; 4] {
 
 /// The batch that builds the preview: the style (if any), the template resources and one
 /// window per mode with a labelled row per template.
-pub(crate) fn batch(entries: &[Entry], style: Option<&Path>, modes: &[(String, Colors)]) -> Batch {
+pub(crate) fn batch(
+    entries: &[Entry],
+    style: Option<&Path>,
+    modes: &[(String, Colors)],
+    full_height: bool,
+) -> Batch {
     let mut out = Batch::new(1, 0);
     let path_of = |batch: &mut Batch, p: &Path| {
         let r = batch.data(p.to_string_lossy().as_bytes());
@@ -126,7 +159,12 @@ pub(crate) fn batch(entries: &[Entry], style: Option<&Path>, modes: &[(String, C
             resource_flags::DATA_IS_PATH,
             path_ref,
         );
-        out.set(0xFFFF_FFFF, prop::APP_STYLE, 0, [1, 0, 0, 0]);
+        out.set(
+            strata::schema::NodeId::APP.0,
+            prop::APP_STYLE,
+            0,
+            [1, 0, 0, 0],
+        );
     }
     for (i, e) in entries.iter().enumerate() {
         let path_ref = path_of(&mut out, &e.file);
@@ -169,7 +207,17 @@ pub(crate) fn batch(entries: &[Entry], style: Option<&Path>, modes: &[(String, C
             window,
             prop::WINDOW_SIZE,
             0,
-            [480f32.to_bits(), height.min(900.0).to_bits(), 0, 0],
+            [
+                480f32.to_bits(),
+                (if full_height {
+                    height.min(8000.0)
+                } else {
+                    height.min(900.0)
+                })
+                .to_bits(),
+                0,
+                0,
+            ],
         );
         out.set(
             window,
@@ -251,7 +299,8 @@ mod tests {
     fn the_standard_widgets_list_their_templates() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles/strata-standard/widgets.kdl");
-        let list = entries(&path);
+        let mut notes = Vec::new();
+        let list = entries(&path, &mut notes);
         let Ok(list) = list else {
             panic!("{list:?}");
         };
@@ -271,7 +320,7 @@ mod tests {
         );
         let colors = ([1.0; 4], [0.0, 0.0, 0.0, 1.0]);
         let modes = vec![("light".to_owned(), colors), ("dark".to_owned(), colors)];
-        let bytes = batch(&list, None, &modes).finish();
+        let bytes = batch(&list, None, &modes, true).finish();
         assert_eq!(&bytes[..4], b"STRA");
     }
 }
