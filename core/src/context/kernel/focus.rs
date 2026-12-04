@@ -178,7 +178,7 @@ impl Kernel {
 
     /// Moves the focus of `window` to `node` (spec 13.3): `BLUR` and `FOCUS`, the state bits,
     /// and the member memory of `group` scopes.
-    fn set_focus(&mut self, window: u32, node: u32, reason: u32, ring: bool) {
+    pub(super) fn set_focus(&mut self, window: u32, node: u32, reason: u32, ring: bool) {
         let is_input = self
             .nodes
             .slot(NodeId(node))
@@ -216,7 +216,7 @@ impl Kernel {
 
     /// Takes the focus of `window` away: the state bits of the node and its former
     /// ancestors, and `BLUR` when `event` (not for destroyed nodes).
-    fn blur_window(&mut self, window: u32, event: bool) {
+    pub(super) fn blur_window(&mut self, window: u32, event: bool) {
         let Some((node, _)) = self.focus.focused.remove(&window) else {
             return;
         };
@@ -476,9 +476,14 @@ impl Kernel {
         if let Some(node) = target {
             self.focus.down.insert(pairing(logical, codes[0]), node);
             self.key_event(event_type::KEY_DOWN, node, logical, mods, codes, repeat);
-        } else if plain || mods == modifiers::SHIFT {
-            // nobody asked for the key: scroll keys move the nearest scroll area (spec 11)
-            self.scroll_key(window, focused, logical, mods);
+        } else {
+            // nobody asked for the key: scroll keys move the nearest scroll area (spec 11);
+            // a forwarded surface hands the rest back to its host (spec 19.2)
+            let scrolled = (plain || mods == modifiers::SHIFT)
+                && self.scroll_key(window, focused, logical, mods);
+            if !scrolled && self.forwarded(window) {
+                self.key_unhandled(window, logical, mods, codes);
+            }
         }
     }
 
@@ -680,8 +685,13 @@ impl Kernel {
             self.focus_bit(node, state_mask::FOCUS_VISIBLE, true);
         }
         if logical == key::TAB {
-            if let Some(next) = self.next_stop(window, focused, back) {
-                self.set_focus(window, next, focus_reason::KEYBOARD, true);
+            match self.next_stop_wrap(window, focused, back) {
+                // spec 19.3: the root of an embedded surface does not wrap; focus leaves it
+                Some((_, true)) if self.surface(window).is_some() => {
+                    self.focus_exit(window, back);
+                }
+                Some((next, _)) => self.set_focus(window, next, focus_reason::KEYBOARD, true),
+                None => {}
             }
             // Tab is consumed even when there is nowhere to go
             return true;
@@ -741,7 +751,22 @@ impl Kernel {
 
     /// Spec 13.3 tab order: the stops of the scope Tab moves in (the nearest `contain`
     /// scope, else the window), by `tab_index`, ties in tree order; a `group` is one stop.
-    fn next_stop(&self, window: u32, focused: Option<u32>, back: bool) -> Option<u32> {
+    pub(super) fn next_stop(&self, window: u32, focused: Option<u32>, back: bool) -> Option<u32> {
+        self.next_stop_wrap(window, focused, back).map(|(n, _)| n)
+    }
+
+    /// The node focused in `window`, active or not.
+    pub(super) fn focused_node(&self, window: u32) -> Option<u32> {
+        self.focus.focused.get(&window).map(|(n, _)| *n)
+    }
+
+    /// Makes `window` the active one without restoring a focus (spec 19.3, `HOST_FOCUS`).
+    pub(super) fn focus_window_only(&mut self, window: u32) {
+        self.focus.active = Some(window);
+    }
+
+    /// The next tab stop, and whether the order wrapped around at the window's root.
+    fn next_stop_wrap(&self, window: u32, focused: Option<u32>, back: bool) -> Option<(u32, bool)> {
         let scope = focused
             .and_then(|f| {
                 self.ancestors(f).into_iter().skip(1).find(|&a| {
@@ -794,20 +819,20 @@ impl Kernel {
         let len = stops.len();
         // from the focused node's place in the order, also when it is no stop itself
         // (programmatic, or inside a nested group or scope)
-        let next = match (here, back) {
+        let (next, wrapped) = match (here, back) {
             (Some(key), false) => stops
                 .iter()
                 .position(|(t, p, _)| (*t, *p) > key)
-                .unwrap_or(0),
+                .map_or((0, true), |i| (i, false)),
             (Some(key), true) => stops
                 .iter()
                 .rposition(|(t, p, _)| (*t, *p) < key)
-                .unwrap_or(len - 1),
-            (None, false) => 0,
-            (None, true) => len - 1,
+                .map_or((len - 1, true), |i| (i, false)),
+            (None, false) => (0, false),
+            (None, true) => (len - 1, false),
         };
         let stop = stops.get(next)?.2;
-        Some(self.enter_group(stop))
+        Some((self.enter_group(stop), wrapped && scope == window))
     }
 
     /// The node a tab stop focuses: a group's remembered member, else its `selected` member,

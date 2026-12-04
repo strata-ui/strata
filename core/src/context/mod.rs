@@ -353,6 +353,10 @@ impl Context {
             }
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
             let animating = kernel.animating();
+            // spec 19.1 step 4: the host calls again at its next display refresh
+            if self.shared.embedded && animating {
+                kernel.request_redraws();
+            }
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
                 return Ok(FrameOutput {

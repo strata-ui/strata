@@ -107,6 +107,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "InputKind" => enums::input_kind::from_name(value),
         "Titlebar" => enums::titlebar::from_name(value),
         "ScrollAxis" => enums::scroll_axis::from_name(value),
+        "HostFocus" => enums::host_focus::from_name(value),
         "ScrollSnap" => enums::scroll_snap::from_name(value),
         "Overscroll" => enums::overscroll::from_name(value),
         "WindowRole" => enums::window_role::from_name(value),
@@ -302,6 +303,16 @@ impl Writer {
                         }
                         out
                     }
+                    // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m}
+                    Json::Object(o) => {
+                        let mut out = Vec::new();
+                        for key in ["kind", "input_mode"] {
+                            let v = o.get(key).and_then(Json::as_u64).unwrap_or(0);
+                            out.extend(u32::try_from(v).unwrap().to_le_bytes());
+                        }
+                        out.extend([0u8; 16]);
+                        out
+                    }
                     // spec 04.4 StringList
                     Json::Array(items) => {
                         let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
@@ -415,6 +426,19 @@ impl Writer {
             "HOST_TEXT" => {
                 let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
                 self.rec(opcode::HOST_TEXT, 0, node, 0, 0, [o, l, 0, 0]);
+            }
+            // spec 19: what a host reports about its surface
+            "HOST_RESIZE" => {
+                let v = [f(&op["width"]), f(&op["height"]), f(&op["scale"]), 0];
+                self.rec(opcode::HOST_RESIZE, 0, node, 0, 0, v);
+            }
+            "HOST_VISIBILITY" => {
+                let a = u32::from(op["visible"].as_bool().unwrap());
+                self.rec(opcode::HOST_VISIBILITY, 0, node, a, 0, [0; 4]);
+            }
+            "HOST_FOCUS" => {
+                let a = enum_value("HostFocus", &op["focus"]);
+                self.rec(opcode::HOST_FOCUS, 0, node, a, 0, [0; 4]);
             }
             "INPUT_SET_SELECTION" => {
                 let (a, b) = (u(op, "start"), u(op, "end"));
