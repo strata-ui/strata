@@ -1105,6 +1105,7 @@ impl Kernel {
 }
 
 mod animation;
+mod behavior;
 mod edit;
 mod embed;
 mod focus;

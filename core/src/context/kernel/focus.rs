@@ -437,6 +437,12 @@ impl Kernel {
         {
             return;
         }
+        // a focused template instance's behaviors take their keys like an input does
+        if let Some(node) = focused
+            && self.behavior_key(node, logical, mods)
+        {
+            return;
+        }
         // stage 4: shortcuts
         if let Some(node) = self.shortcut_target(window, focused, logical, mods, codes[0]) {
             self.activate(node, activate_source::SHORTCUT);
@@ -523,6 +529,8 @@ impl Kernel {
         e.node_bound = true;
         e.a = source;
         self.events.push(e);
+        // behaviors of a template instance act on it (spec 21.3)
+        self.behavior_activated(node);
     }
 
     /// Visible, enabled and in `window` (spec 13.4).

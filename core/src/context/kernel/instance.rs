@@ -418,6 +418,7 @@ impl Kernel {
             self.build_instance(node, file);
         }
         self.evaluate(id);
+        self.behaviors_built(id);
     }
 
     /// Applies `set` and `bind` of an instance for its current parameters and states.
@@ -639,6 +640,7 @@ impl Kernel {
             *slot = fixed;
         }
         self.evaluate(node);
+        self.behavior_param_changed(node);
         Ok(true)
     }
 
@@ -770,4 +772,96 @@ pub(super) fn public_node(nodes: &crate::nodes::NodeTable, id: u32) -> u32 {
         cur = nodes.parent(slot);
     }
     id
+}
+
+/// What behaviors read of an instance.
+pub(super) struct Facts {
+    /// The template's behaviors.
+    pub(super) behaviors: Vec<crate::resource::template::Behavior>,
+    /// Parameters with their current values.
+    pub(super) params: Vec<(Param, Fixed)>,
+}
+
+impl Kernel {
+    /// The behaviors and parameters of a built instance.
+    pub(super) fn instance_facts(&self, id: u32) -> Option<Facts> {
+        let inst = self.instances.map.get(&id)?;
+        let file = inst.file.as_ref()?;
+        let t = template_of(file, inst.name.as_deref())?;
+        Some(Facts {
+            behaviors: t.behaviors.clone(),
+            params: t
+                .params
+                .iter()
+                .cloned()
+                .zip(inst.params.iter().cloned())
+                .collect(),
+        })
+    }
+
+    /// The node of part `part` of a built instance.
+    pub(super) fn part_node(&self, id: u32, part: &str) -> Option<u32> {
+        let inst = self.instances.map.get(&id)?;
+        let file = inst.file.as_ref()?;
+        let t = template_of(file, inst.name.as_deref())?;
+        preorder(t)
+            .iter()
+            .position(|(e, _)| e.part.as_deref() == Some(part))
+            .and_then(|i| inst.nodes.get(i).copied())
+            .filter(|n| *n != 0)
+    }
+
+    /// A behavior changed parameter `name`: the instance follows and the app hears of it
+    /// with `VALUE_CHANGED` (spec 21.2); no event when the value stays the same.
+    pub(super) fn behavior_set(&mut self, id: u32, name: &str, value: Fixed) {
+        let Some(inst) = self.instances.map.get_mut(&id) else {
+            return;
+        };
+        let Some(file) = inst.file.clone() else {
+            return;
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return;
+        };
+        let Some(i) = t.params.iter().position(|p| p.name == name) else {
+            return;
+        };
+        if inst.params.get(i) == Some(&value) {
+            return;
+        }
+        if let Some(slot) = inst.params.get_mut(i) {
+            *slot = value.clone();
+        }
+        let prop_id = t.params[i].id;
+        let mut e = crate::context::events::Event::new(crate::schema::event_type::VALUE_CHANGED);
+        e.node = id;
+        e.node_bound = true;
+        e.a = u32::from(prop_id);
+        match value {
+            Fixed::Words(w) => e.v = w,
+            Fixed::Bytes(b) => e.data = Some(crate::context::events::Payload::plain(&b)),
+            Fixed::Token(_) => {}
+        }
+        self.events.push(e);
+        self.evaluate(id);
+        self.behavior_param_changed(id);
+    }
+
+    /// The instances whose template has a behavior named `name`.
+    pub(super) fn instances_with(&self, name: &str) -> Vec<u32> {
+        let mut out: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(_, i)| {
+                i.file
+                    .as_ref()
+                    .and_then(|f| template_of(f, i.name.as_deref()))
+                    .is_some_and(|t| t.behaviors.iter().any(|b| b.name == name))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        out.sort_unstable();
+        out
+    }
 }

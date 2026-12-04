@@ -1,0 +1,12 @@
+strata-template version=1
+
+template "Toggle" {
+    role "switch"
+    param "on" type="bool" default=#false id=0x8001
+    behavior "focusable"
+    behavior "toggle" param="on"
+    root {
+        set width="20px" height="20px" background_color="#808080"
+        set background_color="#00A000" when="checked"
+    }
+}
