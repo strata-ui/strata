@@ -34,6 +34,18 @@ pub enum PropValue {
 }
 
 impl PropValue {
+    /// Equal for the diff: floats by their bits, so a NaN is not sent again on every render.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+        match (self, other) {
+            (Self::F32(a), Self::F32(b)) => a.to_bits() == b.to_bits(),
+            (Self::F32x4(a), Self::F32x4(b)) => bits(a) == bits(b),
+            (Self::F32x2(a), Self::F32x2(b)) => bits(a) == bits(b),
+            (Self::Length(a, u), Self::Length(b, w)) => a.to_bits() == b.to_bits() && u == w,
+            _ => self == other,
+        }
+    }
+
     pub(crate) fn as_value(&self) -> Value<'_> {
         match self {
             Self::F32(v) => Value::F32(*v),
