@@ -115,8 +115,19 @@ fn key_named(name: &str) -> Option<u32> {
 
 /// `primary+shift+s` as modifiers and a logical key.
 fn chord(text: &str) -> Option<(u32, u32)> {
-    let mut parts: Vec<&str> = text.split('+').collect();
-    let key = parts.pop().filter(|k| !k.is_empty())?;
+    // `ctrl++` is Ctrl and the plus key
+    let (rest, key) = match text.strip_suffix("++") {
+        Some(rest) => (rest, "+"),
+        None => text.rsplit_once('+').unwrap_or(("", text)),
+    };
+    if key.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = if rest.is_empty() {
+        Vec::new()
+    } else {
+        rest.split('+').collect()
+    };
     let mut mods = 0;
     for part in parts {
         mods |= match part.to_ascii_lowercase().as_str() {
@@ -174,6 +185,16 @@ impl Kernel {
             Ok(v) => v,
             Err(e) => return Some(reply(&Value::Null, Err((PARSE_ERROR, e.to_string())))),
         };
+        // batches (arrays) and other non-objects are refused as one invalid request
+        if !request.is_object() {
+            return Some(reply(
+                &Value::Null,
+                Err((
+                    INVALID_REQUEST,
+                    "one JSON-RPC request object per line".into(),
+                )),
+            ));
+        }
         let id = request.get("id").cloned();
         let method = request.get("method").and_then(Value::as_str);
         let answer = match (request.get("jsonrpc").and_then(Value::as_str), method) {
@@ -437,5 +458,7 @@ mod tests {
         assert!(chord("primary+s").is_some_and(|(m, _)| m & modifiers::PRIMARY != 0));
         assert!(chord("hyper+s").is_none());
         assert!(chord("ctrl+").is_none());
+        assert_eq!(chord("ctrl++"), Some((modifiers::CTRL, u32::from('+'))));
+        assert_eq!(chord("Enter"), Some((0, 0x0011_0000)));
     }
 }
