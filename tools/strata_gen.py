@@ -4,7 +4,8 @@
 Usage:
     python tools/strata_gen.py --lang python --out bindings/python/strata/_generated
     python tools/strata_gen.py --lang rust --out bindings/rust/strata/src/generated
-    python tools/strata_gen.py check     # regenerates both and fails on any difference
+    python tools/strata_gen.py --lang typescript --out bindings/typescript/src/generated
+    python tools/strata_gen.py check     # regenerates all and fails on any difference
 
 Each backend is a small description of the type mapping plus text templates below. The
 output is deterministic and starts with the schema version and hash. Requires Python 3.11
@@ -28,6 +29,7 @@ SCHEMA = ROOT / "schema" / "strata.schema.toml"
 TARGETS = {
     "python": ROOT / "bindings" / "python" / "strata" / "_generated",
     "rust": ROOT / "bindings" / "rust" / "strata" / "src" / "generated",
+    "typescript": ROOT / "bindings" / "typescript" / "src" / "generated",
 }
 
 # spec 23.5: the flag enum StateMask is called State in the bindings
@@ -1069,7 +1071,14 @@ def rs_files(m: Model) -> dict[str, str]:
     }
 
 
-BACKENDS = {"python": py_files, "rust": rs_files}
+def ts_files(m: Model) -> dict[str, str]:
+    """All files of the TypeScript backend (tools/strata_gen_ts.py)."""
+    import strata_gen_ts  # noqa: PLC0415 - the backend imports this module
+
+    return strata_gen_ts.files(m)
+
+
+BACKENDS = {"python": py_files, "rust": rs_files, "typescript": ts_files}
 
 
 def generate(lang: str, model: Model) -> dict[str, str]:
