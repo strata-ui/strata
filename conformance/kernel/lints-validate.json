@@ -1,0 +1,17 @@
+{
+  "id": "kernel/lints-validate",
+  "spec": "03-buffer-format.md#32-flags",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET", "VALIDATE"],
+      "ops": [{ "op": "CREATE", "node": 7, "type": "box" }]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "CREATE", "node": 8, "type": "box" }]
+    }
+  ],
+  "expect": [{ "type": "DIAGNOSTIC", "node": 7, "code": "LINT_ORPHAN_NODE" }]
+}
