@@ -4,7 +4,7 @@
 
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
-use crate::nodes::{IdMap, Slot};
+use crate::nodes::{IdMap, IdSet, Slot};
 use crate::parser::{Batch, Record};
 use crate::platform::KeyReport;
 use crate::schema::enums::{
@@ -47,10 +47,31 @@ pub(super) struct FocusState {
     active: Option<u32>,
     /// The most recently focused member of each `group` scope.
     group_member: IdMap<u32, u32>,
-    /// Keys whose `KEY_DOWN` was delivered, with the node that got it.
-    down: IdMap<u32, u32>,
+    /// Keys whose `KEY_DOWN` was delivered, by physical code when known (the logical key
+    /// can change between press and release, Shift+1), with the node that got it.
+    down: IdMap<u64, u32>,
     /// Nodes `pressed` by Enter or Space until a clock time.
     key_pressed: Vec<(u32, f64)>,
+    /// The nodes with `focus_within` set for each window's focus.
+    within: IdMap<u32, Vec<u32>>,
+    /// Nodes with a non-empty `shortcut`, so key presses do not walk the tree.
+    shortcuts: IdSet<u32>,
+}
+
+impl FocusState {
+    /// Whether frames must keep coming (a `pressed` from Enter or Space ends on time).
+    pub(super) fn timed(&self) -> bool {
+        !self.key_pressed.is_empty()
+    }
+}
+
+/// The key of the `down` map.
+fn pairing(logical: u32, physical: u32) -> u64 {
+    if physical == 0 {
+        u64::from(logical)
+    } else {
+        (1 << 32) | u64::from(physical)
+    }
 }
 
 impl Kernel {
@@ -168,18 +189,14 @@ impl Kernel {
             }
             return;
         }
-        if let Some((prev, _)) = old {
-            self.focus_bit(prev, state_mask::FOCUS, false);
-            self.focus_bit(prev, state_mask::FOCUS_VISIBLE, false);
-            for a in self.ancestors(prev) {
-                self.focus_bit(a, state_mask::FOCUS_WITHIN, false);
-            }
-            self.focus_event(event_type::BLUR, prev, 0, false);
+        if old.is_some() {
+            self.blur_window(window, true);
         }
         self.focus.focused.insert(window, (node, visible));
         self.focus_bit(node, state_mask::FOCUS, true);
         self.focus_bit(node, state_mask::FOCUS_VISIBLE, visible);
-        for a in self.ancestors(node) {
+        let within = self.ancestors(node);
+        for &a in &within {
             self.focus_bit(a, state_mask::FOCUS_WITHIN, true);
             if let Some(slot) = self.nodes.slot(NodeId(a))
                 && a != node
@@ -188,14 +205,56 @@ impl Kernel {
                 self.focus.group_member.insert(a, node);
             }
         }
+        self.focus.within.insert(window, within);
         self.focus_event(event_type::FOCUS, node, reason, visible);
     }
 
-    /// The focused node of the active window, if it is still focusable.
+    /// Takes the focus of `window` away: the state bits of the node and its former
+    /// ancestors, and `BLUR` when `event` (not for destroyed nodes).
+    fn blur_window(&mut self, window: u32, event: bool) {
+        let Some((node, _)) = self.focus.focused.remove(&window) else {
+            return;
+        };
+        self.focus_bit(node, state_mask::FOCUS, false);
+        self.focus_bit(node, state_mask::FOCUS_VISIBLE, false);
+        for a in self.focus.within.remove(&window).unwrap_or_default() {
+            self.focus_bit(a, state_mask::FOCUS_WITHIN, false);
+        }
+        if event {
+            self.focus_event(event_type::BLUR, node, 0, false);
+        }
+    }
+
+    /// Drops focus that is no longer valid (spec 13.3): the node was destroyed, moved to
+    /// another window, hidden or disabled.
+    fn validate_focus(&mut self) {
+        if self.focus.focused.is_empty() {
+            return;
+        }
+        let mut windows: Vec<u32> = self.focus.focused.keys().copied().collect();
+        windows.sort_unstable();
+        for w in windows {
+            let Some((node, _)) = self.focus.focused.get(&w).copied() else {
+                continue;
+            };
+            let alive = self.nodes.slot(NodeId(node));
+            let valid =
+                alive.is_some_and(|s| self.window_of_slot(s) == Some(w)) && self.can_focus(node);
+            if !valid {
+                self.blur_window(w, alive.is_some());
+            }
+        }
+    }
+
+    /// The focused node of the active window, if it is still focusable there.
     fn focused_now(&self) -> Option<(u32, u32, bool)> {
         let window = self.focus.active?;
         let (node, visible) = self.focus.focused.get(&window).copied()?;
-        self.can_focus(node).then_some((window, node, visible))
+        let here = self
+            .nodes
+            .slot(NodeId(node))
+            .is_some_and(|s| self.window_of_slot(s) == Some(window));
+        (here && self.can_focus(node)).then_some((window, node, visible))
     }
 
     /// `FOCUS` (spec 06.7): an unfocusable node is a warning and changes nothing.
@@ -254,9 +313,20 @@ impl Kernel {
 
     /// Forgets a destroyed node.
     pub(super) fn focus_removed(&mut self, id: u32) {
-        self.focus.focused.retain(|_, (n, _)| *n != id);
+        let windows: Vec<u32> = self
+            .focus
+            .focused
+            .iter()
+            .filter(|(w, (n, _))| **w == id || *n == id)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in windows {
+            self.blur_window(w, false);
+        }
+        self.focus.shortcuts.remove(&id);
         self.focus.group_member.retain(|g, m| *g != id && *m != id);
         self.focus.down.retain(|_, n| *n != id);
+        self.focus.within.remove(&id);
         self.focus.key_pressed.retain(|(n, _)| *n != id);
         if self.focus.active == Some(id) {
             self.focus.active = None;
@@ -275,6 +345,7 @@ impl Kernel {
 
     /// Ends the `pressed` state that Enter or Space set (spec 07.2).
     pub fn tick_input(&mut self) {
+        self.validate_focus();
         if self.focus.key_pressed.is_empty() {
             return;
         }
@@ -284,7 +355,9 @@ impl Kernel {
             .partition(|(_, until)| *until <= now);
         self.focus.key_pressed = keep;
         for (node, _) in done {
-            let still = self.pointers.values().any(|p| p.pressed.contains(&node));
+            // a newer Enter (auto-repeat) or a pointer still holds it
+            let still = self.focus.key_pressed.iter().any(|(n, _)| *n == node)
+                || self.pointers.values().any(|p| p.pressed.contains(&node));
             if !still {
                 self.focus_bit(node, state_mask::PRESSED, false);
             }
@@ -322,9 +395,10 @@ impl Kernel {
         if self.focus.active != Some(window) {
             self.window_activated(window, true);
         }
+        self.validate_focus();
         let codes = [k.physical, k.location];
         if !k.pressed {
-            if let Some(node) = self.focus.down.remove(&k.logical) {
+            if let Some(node) = self.focus.down.remove(&pairing(k.logical, k.physical)) {
                 self.key_event(
                     event_type::KEY_UP,
                     node,
@@ -392,7 +466,7 @@ impl Kernel {
                 .is_some_and(|s| self.words(s, prop::EVENTS)[0] & event_mask::KEYS != 0)
         });
         if let Some(node) = target {
-            self.focus.down.insert(logical, node);
+            self.focus.down.insert(pairing(logical, codes[0]), node);
             self.key_event(event_type::KEY_DOWN, node, logical, mods, codes, repeat);
         }
     }
@@ -458,11 +532,26 @@ impl Kernel {
         mods: u32,
         physical: u32,
     ) -> Option<u32> {
-        let mut order = focused.map(|f| self.ancestors(f)).unwrap_or_default();
-        let mut rest = Vec::new();
-        self.tree_order(window, &mut rest);
-        rest.retain(|n| !order.contains(n));
-        order.extend(rest);
+        if self.focus.shortcuts.is_empty() {
+            return None;
+        }
+        // the nodes with shortcuts: those on the focus path first, the rest in tree order
+        let path = focused.map(|f| self.ancestors(f)).unwrap_or_default();
+        let mut order: Vec<u32> = path
+            .iter()
+            .copied()
+            .filter(|n| self.focus.shortcuts.contains(n))
+            .collect();
+        let mut rest: Vec<(Vec<usize>, u32)> = self
+            .focus
+            .shortcuts
+            .iter()
+            .copied()
+            .filter(|n| !path.contains(n))
+            .map(|n| (self.tree_position(n), n))
+            .collect();
+        rest.sort();
+        order.extend(rest.into_iter().map(|(_, n)| n));
         let pressed = mods & CHORD_MODIFIERS;
         let by_key = order.iter().copied().find(|&n| {
             self.chords(n).iter().any(|&(k, m)| {
@@ -477,7 +566,13 @@ impl Kernel {
         if by_key.is_some() {
             return by_key;
         }
-        // non-Latin layouts: the US-layout letter of the physical key (spec 13.4)
+        // non-Latin layouts: the US-layout letter of the physical key (spec 13.4); not for
+        // Latin letters (AZERTY's A is the US Q) nor AltGr, which arrives as Ctrl+Alt
+        let latin_key = (u32::from(b'a')..=u32::from(b'z')).contains(&logical);
+        let alt_gr = mods & (modifiers::CTRL | modifiers::ALT) == modifiers::CTRL | modifiers::ALT;
+        if latin_key || alt_gr {
+            return None;
+        }
         let latin = us_letter(physical)?;
         order.into_iter().find(|&n| {
             self.chords(n).iter().any(|&(k, m)| {
@@ -512,6 +607,31 @@ impl Kernel {
             .collect()
     }
 
+    /// Sibling positions from the root down to `node`, which sort in tree order.
+    fn tree_position(&self, node: u32) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut cur = self.nodes.slot(NodeId(node));
+        while let Some(s) = cur {
+            let parent = self.nodes.parent(s);
+            let index = parent.map_or(0, |p| {
+                self.nodes.children(p).position(|c| c == s).unwrap_or(0)
+            });
+            out.push(index);
+            cur = parent;
+        }
+        out.reverse();
+        out
+    }
+
+    /// Keeps the index of nodes with shortcuts current after `shortcut` was set or reset.
+    pub(super) fn shortcut_index(&mut self, node: u32) {
+        if self.chords(node).is_empty() {
+            self.focus.shortcuts.remove(&node);
+        } else {
+            self.focus.shortcuts.insert(node);
+        }
+    }
+
     /// The subtree of `root` in tree order (depth first, children in order), iteratively.
     fn tree_order(&self, root: u32, out: &mut Vec<u32>) {
         let mut stack = vec![root];
@@ -536,6 +656,18 @@ impl Kernel {
             return false;
         }
         let back = mods & modifiers::SHIFT != 0;
+        // spec 13.3: a navigation key shows the ring again after a click
+        let nav = matches!(
+            logical,
+            key::TAB | key::LEFT | key::RIGHT | key::UP | key::DOWN | key::HOME | key::END
+        );
+        if nav
+            && let Some(node) = focused
+            && self.focus.focused.get(&window).is_some_and(|(_, v)| !v)
+        {
+            self.focus.focused.insert(window, (node, true));
+            self.focus_bit(node, state_mask::FOCUS_VISIBLE, true);
+        }
         if logical == key::TAB {
             if let Some(next) = self.next_stop(window, focused, back) {
                 self.set_focus(window, next, focus_reason::KEYBOARD, true);
@@ -608,23 +740,33 @@ impl Kernel {
                 })
             })
             .unwrap_or(window);
-        // (tab_index, group or node) in tree order
-        let mut stops: Vec<(i32, u32)> = Vec::new();
+        // (tab_index, tree position, group or node)
+        let mut stops: Vec<(i32, usize, u32)> = Vec::new();
+        let mut here: Option<(i32, usize)> = None;
+        let mut position = 0usize;
         let mut stack = vec![scope];
         while let Some(id) = stack.pop() {
             let Some(slot) = self.nodes.slot(NodeId(id)) else {
                 continue;
             };
+            position += 1;
+            if Some(id) == focused {
+                here = Some((self.tab_index(slot), position));
+            }
             if id != scope {
                 let scope_kind = self.words(slot, prop::FOCUS_SCOPE)[0];
                 if scope_kind == focus_scope::GROUP {
-                    if !self.group_members(id).is_empty() {
-                        stops.push((self.tab_index(slot), id));
+                    let members = self.group_members(id);
+                    if !members.is_empty() {
+                        stops.push((self.tab_index(slot), position, id));
+                    }
+                    if focused.is_some_and(|f| members.contains(&f)) {
+                        here = Some((self.tab_index(slot), position));
                     }
                     continue;
                 }
                 if self.focus_mode(slot) == focusable::TAB && self.can_focus(id) {
-                    stops.push((self.tab_index(slot), id));
+                    stops.push((self.tab_index(slot), position, id));
                 }
             }
             let kids: Vec<u32> = self
@@ -634,20 +776,26 @@ impl Kernel {
                 .collect();
             stack.extend(kids.into_iter().rev());
         }
-        stops.sort_by_key(|(index, _)| *index);
+        stops.sort_unstable();
         if stops.is_empty() {
             return None;
         }
-        let current = focused.map(|f| self.group_of(f).unwrap_or(f));
-        let at = current.and_then(|c| stops.iter().position(|(_, s)| *s == c));
         let len = stops.len();
-        let next = match (at, back) {
-            (Some(i), false) => (i + 1) % len,
-            (Some(i), true) => (i + len - 1) % len,
+        // from the focused node's place in the order, also when it is no stop itself
+        // (programmatic, or inside a nested group or scope)
+        let next = match (here, back) {
+            (Some(key), false) => stops
+                .iter()
+                .position(|(t, p, _)| (*t, *p) > key)
+                .unwrap_or(0),
+            (Some(key), true) => stops
+                .iter()
+                .rposition(|(t, p, _)| (*t, *p) < key)
+                .unwrap_or(len - 1),
             (None, false) => 0,
             (None, true) => len - 1,
         };
-        let stop = stops.get(next)?.1;
+        let stop = stops.get(next)?.2;
         Some(self.enter_group(stop))
     }
 

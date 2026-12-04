@@ -1,0 +1,785 @@
+{
+  "id": "interaction/focus-lifecycle",
+  "spec": "13-input-focus.md#133-focus",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 60,
+          "type": "window"
+        },
+        {
+          "op": "CREATE",
+          "node": 20,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 20
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "focus_scope",
+          "value": "contain"
+        },
+        {
+          "op": "CREATE",
+          "node": 21,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 21
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 22,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 22
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 30
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "focus_scope",
+          "value": "group"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "layout_direction",
+          "value": "rtl"
+        },
+        {
+          "op": "CREATE",
+          "node": 31,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 30,
+          "child": 31
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 32,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 30,
+          "child": 32
+        },
+        {
+          "op": "SET",
+          "node": 32,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 32,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 32,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 32,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 40,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 40
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "focusable",
+          "value": "programmatic"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 41,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 41
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 42,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 42
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "events",
+          "value": "focus"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 21,
+          "ring": true
+        },
+        {
+          "op": "QUERY",
+          "node": 21,
+          "kind": "node_state",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 20,
+          "kind": "node_state",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "node_state",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 20,
+          "kind": "node_state",
+          "request": 4
+        },
+        {
+          "op": "QUERY",
+          "node": 22,
+          "kind": "node_state",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 31
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowLeft"
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 20,
+          "kind": "node_state",
+          "request": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 40
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab"
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "visible",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 41,
+          "kind": "node_state",
+          "request": 7
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "node_state",
+          "request": 8
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 42
+        },
+        {
+          "op": "APPEND",
+          "node": 60,
+          "child": 42
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 42,
+          "kind": "node_state",
+          "request": 9
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "node_state",
+          "request": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 22
+        },
+        {
+          "op": "DESTROY",
+          "node": 22
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 20,
+          "kind": "node_state",
+          "request": 11
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "node_state",
+          "request": 12
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 21,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1036
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1024
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1024
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "FOCUS",
+      "node": 21,
+      "a": 3,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 21
+    },
+    {
+      "type": "FOCUS",
+      "node": 22,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 22
+    },
+    {
+      "type": "FOCUS",
+      "node": 21,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1024
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "BLUR",
+      "node": 21
+    },
+    {
+      "type": "FOCUS",
+      "node": 31,
+      "a": 2,
+      "sub": 0
+    },
+    {
+      "type": "BLUR",
+      "node": 31
+    },
+    {
+      "type": "FOCUS",
+      "node": 32,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "BLUR",
+      "node": 32
+    },
+    {
+      "type": "FOCUS",
+      "node": 40,
+      "a": 2,
+      "sub": 0
+    },
+    {
+      "type": "BLUR",
+      "node": 40
+    },
+    {
+      "type": "FOCUS",
+      "node": 41,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 41
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "FOCUS",
+      "node": 42,
+      "a": 2,
+      "sub": 0
+    },
+    {
+      "type": "BLUR",
+      "node": 42
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}
