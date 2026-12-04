@@ -298,7 +298,7 @@ impl Kernel {
         out
     }
 
-    fn disabled(&self, slot: Slot) -> bool {
+    pub(super) fn disabled(&self, slot: Slot) -> bool {
         self.state(slot).0 & state_mask::DISABLED != 0
     }
 
@@ -517,7 +517,8 @@ impl Kernel {
             }
             host_pointer_kind::WHEEL => {
                 // a scroll node that can still move that way consumes the wheel (spec 08)
-                if !blocked && capture.is_none() && self.scroll_wheel(&path, input.wheel) {
+                // a disabled row does not keep its list from scrolling
+                if capture.is_none() && self.scroll_wheel(&path, input.wheel) {
                     return;
                 }
                 if let Some(t) = target(self, event_mask::WHEEL) {

@@ -53,6 +53,9 @@ fn scrollbars(
         height: (rect.height - top - bottom).max(0.0),
     };
     let mut out = Vec::new();
+    // with two thumbs each leaves the corner to the other
+    let both = (0..2).all(|i| axes[i] && max[i] > 0.0);
+    let corner = if both { BAR + BAR_INSET } else { 0.0 };
     for axis in 0..2 {
         if !axes[axis] || max[axis] <= 0.0 {
             continue;
@@ -62,7 +65,7 @@ fn scrollbars(
         } else {
             (inner.width, inner.y, inner.height, inner.x)
         };
-        let track = view - 2.0 * BAR_INSET;
+        let track = view - 2.0 * BAR_INSET - corner;
         if track <= 0.0 || cross_len < BAR + BAR_INSET {
             continue;
         }
