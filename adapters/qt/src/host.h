@@ -60,6 +60,8 @@ public:
     /// strata_qt_host_destroy: no core call after this; the object goes with deleteLater,
     /// so a destroy from inside an eventsReady slot is safe.
     void shutdown();
+    /// A pump is running (an eventsReady slot is on the stack).
+    bool pumping() const { return pumping_; }
 
 private:
     void runFrames();

@@ -20,7 +20,9 @@ QObject::connect(host.events(), &strata::qt::EventSource::eventsReady, receiver,
 QWidget* view = host.createSurface(parent, windowNode);
 ```
 
-`QtHost` is move-only and destroys the host with it; errors are `strata::qt::Error` with the
+Do not list `strata_qt.hpp` in the app's own moc input (CMake AUTOMOC sources, qmake
+`HEADERS`): the meta-object of `EventSource` lives in `strata_qt` once. `QtHost` is move-only and
+destroys the host with it, also after the event loop has ended; errors are `strata::qt::Error` with the
 return code. `tests/cpp_api.cpp` checks the API against a built core (configure with
 `-DSTRATA_QT_TESTS=ON -DSTRATA_CORE_LIBRARY=<path to strata.dll.lib or libstrata.so>`).
 

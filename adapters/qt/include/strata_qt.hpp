@@ -8,6 +8,9 @@
 //     QWidget* view = host.createSurface(parent, windowNode);
 //
 // The app links strata_qt and the Strata core; every call runs on the Qt UI thread.
+//
+// Do not list this header in the app's own moc input (CMake AUTOMOC sources, qmake HEADERS):
+// EventSource's meta-object is compiled into strata_qt and exported from it once.
 #pragma once
 
 #include <QByteArray>
