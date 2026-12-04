@@ -39,6 +39,7 @@ A key press passes through these stages. The first stage that consumes it ends p
 6. Triggering: Enter and Space on `activatable` nodes; Escape closes overlays with `dismiss escape`.
 7. `default_button` (Enter) and `cancel_button` (Escape) of the window.
 8. `KEY_DOWN` to the focused node or the nearest ancestor with the bit `keys`.
+9. Keyboard scrolling, when stage 8 found no node: arrow keys, Page Up, Page Down, Space (Shift+Space backwards), Home and End move the nearest `scroll` node on the focus path, or else the one under the pointer, if it can move that way. In an embedded surface with forwarded input, a key no stage consumed goes back to the host as `KEY_UNHANDLED` ([19.2](19-embedding.md)).
 
 `KEY_UP` is only delivered when the matching `KEY_DOWN` was delivered.
 

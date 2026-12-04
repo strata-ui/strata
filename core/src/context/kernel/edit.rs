@@ -429,7 +429,8 @@ impl Kernel {
             // a character key types: its text arrives as committed text (`HOST_TEXT`, the
             // platform's text input), so the key itself goes no further; AltGr is Ctrl+Alt
             // outside Apple platforms
-            k if k < NAMED_KEYS
+            // the named Space types a space as well
+            k if (k < NAMED_KEYS || k == key::SPACE_NAMED)
                 && ((!has(modifiers::CTRL) && !has(modifiers::META))
                     || (!apple && has(modifiers::CTRL) && has(modifiers::ALT))) =>
             {
