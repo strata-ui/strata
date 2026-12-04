@@ -280,6 +280,18 @@ impl Kernel {
         !self.events.is_empty()
     }
 
+    /// Whether node `id` is a password input (recordings redact it, spec 27.4).
+    pub fn password_input(&self, id: u32) -> bool {
+        self.is_password(id)
+    }
+
+    /// Whether the focused node of `window` is a password input: what a host forwards to
+    /// that window is typed into it (spec 19.2, 27.4).
+    pub fn typing_into_password(&self, window: u32) -> bool {
+        self.focused_now()
+            .is_some_and(|(w, node, _)| w == window && self.is_password(node))
+    }
+
     /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
     pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
         self.retarget_events();
