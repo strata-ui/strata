@@ -101,8 +101,9 @@ def test_a_strata_view_runs_in_a_pyside6_app() -> None:
     assert text == b"hi"
 
     # an IME composition: preedit with its caret, then the committed text (HOST_IME)
-    cursor = QInputMethodEvent.Attribute(QInputMethodEvent.AttributeType.Cursor, 1, 1)
-    app.sendEvent(view.surface, QInputMethodEvent("ka", [cursor]))
+    # the caret after the emoji: 2 UTF-16 units, 1 code point
+    cursor = QInputMethodEvent.Attribute(QInputMethodEvent.AttributeType.Cursor, 2, 1)
+    app.sendEvent(view.surface, QInputMethodEvent("😀a", [cursor]))
     commit = QInputMethodEvent()
     commit.setCommitString("か")
     app.sendEvent(view.surface, commit)
@@ -120,7 +121,8 @@ def test_a_strata_view_runs_in_a_pyside6_app() -> None:
                 if event.type == EventType.COMPOSITION and event.node == 2:
                     phases.append((event.sub, event.data))
     assert text == want
-    assert phases[0] == (0, b"ka")
+    assert phases[0] == (0, "😀a".encode())
+    assert (2, "か".encode()) in phases
 
     split.close()
     host.close()

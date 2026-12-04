@@ -46,6 +46,7 @@ constexpr uint16_t EV_REDRAW_REQUESTED = 0x000E;
 constexpr uint16_t EV_CURSOR_CHANGED = 0x002C;
 constexpr uint16_t EV_FOCUS_EXIT = 0x003A;
 constexpr uint16_t EV_KEY_UNHANDLED = 0x003B;
+constexpr uint16_t EV_COMPOSITION = 0x0053;
 constexpr uint16_t EV_IME_CARET_RECT = 0x0054;
 
 constexpr uint32_t ACTION_SHOW = 0;
@@ -416,9 +417,10 @@ void Host::handleAdapterEvents(const QByteArray& buffer) {
     if (size_t(buffer.size()) < 32 + size_t(count) * 32) return;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t* r = p + 32 + 32 * i;
-        uint16_t type;
+        uint16_t type, sub;
         uint32_t node, a, v[4];
         std::memcpy(&type, r, 2);
+        std::memcpy(&sub, r + 2, 2);
         std::memcpy(&node, r + 4, 4);
         std::memcpy(&a, r + 8, 4);
         std::memcpy(v, r + 16, 16);
@@ -427,6 +429,17 @@ void Host::handleAdapterEvents(const QByteArray& buffer) {
             case EV_REDRAW_REQUESTED: redraw_ = true; break;
             case EV_FOCUS_EXIT:
                 if (surface) surface->exitFocus(a == EXIT_NEXT);
+                break;
+            case EV_COMPOSITION:
+                // the core ended a composition on its own (focus moved to another input,
+                // the app changed the value): the platform IME must drop its preedit too.
+                // The event names the input, not the window, so every composing surface
+                // hears it; one that is not composing ignores it.
+                if (sub == IME_CANCEL) {
+                    for (const auto& s : std::as_const(surfaces_)) {
+                        if (s) s->compositionCancelled();
+                    }
+                }
                 break;
             case EV_KEY_UNHANDLED:
                 if (surface) surface->keyUnhandled(a);
@@ -591,7 +604,15 @@ void Surface::ime(Batch& b, uint32_t phase, const QString& text, uint32_t start,
     b.record(HOST_IME, 0, window_, phase, 0, v);
 }
 
+void Surface::compositionCancelled() {
+    if (!composing_) return;
+    composing_ = false;
+    if (hasFocus()) QGuiApplication::inputMethod()->reset();
+}
+
 void Surface::inputMethodEvent(QInputMethodEvent* event) {
+    // replacementStart/Length are not supported: Strata takes no surrounding-text edits
+    // from the host (ImSurroundingText is not answered, so IMEs do not ask for them)
     if (!host_ || !attached_) return;
     Batch b;
     const QString commit = event->commitString();
