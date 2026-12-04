@@ -179,6 +179,9 @@ pub struct Kernel {
     cursors: crate::nodes::IdMap<u32, u32>,
     /// Scroll positions and smooth scrolls (spec 11, 06).
     scroll: scroll::ScrollState,
+    /// Nodes on which a property of the Transform group was ever set or animated; the others
+    /// skip reading five properties in scene and hit test.
+    transformed: crate::nodes::IdSet<u32>,
     /// The last mouse or pen position per window, to find the cursor again.
     cursor_at: crate::nodes::IdMap<u32, [f32; 2]>,
     /// Layout, the tree or a `cursor` changed since the cursor was found.
@@ -220,6 +223,7 @@ impl Kernel {
             focus: focus::FocusState::default(),
             cursors: crate::nodes::IdMap::default(),
             scroll: scroll::ScrollState::default(),
+            transformed: crate::nodes::IdSet::default(),
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
         }
@@ -274,6 +278,18 @@ impl Kernel {
         } else {
             own
         }
+    }
+
+    /// Remembers that `node` may be transformed when `info` is in the Transform group.
+    pub(super) fn note_transform(&mut self, node: u32, info: &PropertyInfo) {
+        if info.group == "Transform" {
+            self.transformed.insert(node);
+        }
+    }
+
+    /// Whether a node may have a transform (spec 07, Transform group).
+    pub(super) fn may_transform(&self, node: u32) -> bool {
+        self.transformed.contains(&node)
     }
 
     /// Effective value of a property (spec 07.1).
@@ -565,6 +581,7 @@ impl Kernel {
             self.animations_removed(d.id.0);
             self.focus_removed(d.id.0);
             self.scroll_removed(d.id.0);
+            self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
                 p.forget(d.id.0);
@@ -696,6 +713,7 @@ impl Kernel {
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         self.transitions_after_set(node, Some(prop_id));
+        self.note_transform(node, info);
         if prop_id == prop::SCROLL_OFFSET {
             self.scroll_offset_set(slot, value);
         }

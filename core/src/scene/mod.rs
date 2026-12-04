@@ -24,6 +24,12 @@ pub trait Source {
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
     /// The ready image an `image` node shows, if any.
     fn image(&self, id: u32) -> Option<Image>;
+    /// Whether a node may have a transform; false lets the scene skip reading the five
+    /// Transform properties.
+    fn may_transform(&self, id: u32) -> bool {
+        let _ = id;
+        true
+    }
     /// A `scroll` node's position and maximum; `None` for other nodes.
     fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
         let _ = id;
@@ -443,7 +449,11 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 .map(|r| [r, r]),
         };
         // transforms act after layout and do not create a layer (spec 11.1, 14.2)
-        let transformed = transform(rect, |p| src.fixed(id, p));
+        let transformed = if src.may_transform(id) {
+            transform(rect, |p| src.fixed(id, p))
+        } else {
+            None
+        };
         if let Some(m) = transformed {
             // a transform that collapses the plane (scale 0, skew 90 degrees) shows nothing of
             // the subtree, as the hit test finds nothing there (spec 13.1)

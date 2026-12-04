@@ -182,6 +182,7 @@ impl Kernel {
     /// value moves there.
     pub(super) fn animate(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
         let (slot, info) = self.animatable(r)?;
+        self.note_transform(r.node, info);
         let bytes = batch
             .data(r.data_ref())
             .map_err(|e| super::data_diag(e, r.node, "AnimationSpec"))?;
@@ -288,6 +289,7 @@ impl Kernel {
     /// unless `keep_final` makes the last value the base value at the end.
     pub(super) fn animate_keyframes(&mut self, r: Record) -> Result<(), Diagnostic> {
         let (slot, info) = self.animatable(r)?;
+        self.note_transform(r.node, info);
         let Some(keyframes) = self.keyframes_of(r.a).cloned() else {
             return Err(diag(
                 D::UnknownResource,
