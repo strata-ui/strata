@@ -968,7 +968,7 @@ fn host_surfaces_are_attached_and_detached() {
 
 /// spec 19.5: the semantics tree of a window on a Win32 child window goes to the platform
 /// (UI Automation connects child windows), with the scale the host reported; other host
-/// surfaces have no bridge in the core.
+/// surfaces have no bridge in the core. Closing the window detaches its surface.
 #[test]
 fn semantics_of_embedded_windows_go_out_for_win32_surfaces_only() {
     use crate::platform::WindowOp;
@@ -1030,4 +1030,16 @@ fn semantics_of_embedded_windows_go_out_for_win32_surfaces_only() {
         })
         .collect();
     assert_eq!(sent, [(1, 2.0)]);
+    // a closed embedded window lets its surface go, so assistive technology no longer sees it
+    let mut b = Buf::new(2);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::CLOSE,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(k.take_platform_ops().contains(&WindowOp::Detach(1)));
 }
