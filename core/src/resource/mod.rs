@@ -344,6 +344,7 @@ pub fn write(image: &mut Option<Image>, format: u32, data: &[u8]) -> Result<(), 
 }
 
 pub mod expr;
+pub mod grid_data;
 pub mod kdl;
 pub mod style;
 pub mod template;

@@ -1046,6 +1046,9 @@ impl Kernel {
             let bytes = batch
                 .data(r.data_ref())
                 .map_err(|e| data_diag(e, r.node, "parameter"))?;
+            // spec 21.5: the DataGrid's lists are checked, its columns kept with their titles
+            let stored = self.grid_param_data(r.node, r.prop, batch, bytes)?;
+            let bytes = stored.as_deref().unwrap_or(bytes);
             self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)))?;
             return Ok(());
         }
@@ -1276,6 +1279,8 @@ pub(crate) use agent::{AgentInfo, tree_changed};
 mod animation;
 mod behavior;
 mod clipboard;
+mod datagrid;
+mod datagrid_input;
 mod edit;
 mod embed;
 mod focus;

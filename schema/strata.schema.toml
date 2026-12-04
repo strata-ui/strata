@@ -151,6 +151,10 @@ values = ["false", "true", "mixed"]
 [enums.Expanded]
 values = ["none", "collapsed", "expanded"]
 
+[enums.SelectionMode]
+values = ["none", "single", "multiple"]
+doc = "Selection mode of the native component DataGrid (spec 21.5)."
+
 [enums.EventMask]
 flags = true
 values = ["pointer_buttons", "pointer_move", "hover", "wheel", "click", "context_menu", "keys", "focus", "gestures", "drag", "layout", "scroll", "text_input"]
@@ -758,7 +762,7 @@ entries = [
   { id = 0x003A, name = "FOCUS_EXIT", group = "Focus", node = "embedded window", a = "FocusExitDirection", doc = "Tab leaves the embedded surface; the host should move focus on." },
   { id = 0x003B, name = "KEY_UNHANDLED", group = "Focus", node = "embedded window", a = "logical key", b = "Modifiers", v = "u32[0] physical code, u32[1] location", doc = "Embedded mode: Strata did not consume a forwarded key press; the host should handle it itself (e.g. its shortcuts)." },
 
-  { id = 0x0040, name = "ACTIVATE", group = "Semantics", node = "node", a = "ActivateSource", b = "detail (span index for links, otherwise 0)", doc = "The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons." },
+  { id = 0x0040, name = "ACTIVATE", group = "Semantics", node = "node", a = "ActivateSource", b = "detail (span index for links, row index for DataGrid, otherwise 0)", doc = "The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons." },
   { id = 0x0041, name = "VALUE_CHANGED", group = "Semantics", node = "node or template instance", a = "property ID", v = "new value", doc = "A behavior (template) or assistive technology changed a value." },
   { id = 0x0042, name = "A11Y_ACTION", group = "Semantics", node = "node", a = "bit index from A11yActions", v = "value for set_value", doc = "Assistive technology or an agent requests an action that the kernel does not perform itself." },
   { id = 0x0043, name = "BACK", group = "Semantics", sub = "BackPhase", node = "window", v = "f32[0] progress 0..1, f32[1] edge (0 left, 1 right), f32[2..3] touch point", doc = "Back gesture or back key (Android predictive back, browser back on the web)." },

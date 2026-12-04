@@ -835,6 +835,10 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return;
         };
+        if self.is_grid(node) {
+            // spec 21.5: type-ahead over the loaded rows; the app may search the others
+            self.grid_text(node, text);
+        }
         if self.is_input(slot) {
             self.input_insert(slot, text, Kind::Typing, false);
         } else if self.words(slot, prop::EVENTS)[0] & event_mask::TEXT_INPUT != 0 {
