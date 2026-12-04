@@ -6,6 +6,7 @@ Runs when `STRATA_LIBRARY` names a built core and `STRATA_REPLAY` a built `strat
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import struct
@@ -92,3 +93,28 @@ def test_a_recording_hides_passwords_and_replays_without_the_files() -> None:
         )
         assert result.returncode == 0, result.stderr
         assert "replayed 1 command buffers" in result.stderr
+
+
+def test_a_trace_shows_the_frame_stages() -> None:
+    """Spec 27.4 `STRATA_TRACE`: complete events per stage in Chrome's trace format."""
+    library = os.environ.get("STRATA_LIBRARY")
+    if not library:
+        msg = "STRATA_LIBRARY is needed"
+        raise unittest.SkipTest(msg)
+    with tempfile.TemporaryDirectory() as directory:
+        trace = pathlib.Path(directory) / "trace.json"
+        image = pathlib.Path(directory) / "boxes.png"
+        image.write_bytes((ROOT / "conformance" / "render" / "boxes.png").read_bytes())
+        env = {
+            **os.environ,
+            "STRATA_TRACE": str(trace),
+            "PYTHONPATH": str(ROOT / "bindings" / "python"),
+        }
+        subprocess.run(  # noqa: S603 - this interpreter with a fixed script
+            [sys.executable, "-c", SESSION, str(image)], env=env, check=True, timeout=60
+        )
+        text = trace.read_text(encoding="utf-8").rstrip().rstrip(",")
+        events = json.loads(text + "]")
+        names = {e["name"] for e in events if e["ph"] == "X"}
+        assert {"apply", "layout", "scene"} <= names, names
+        assert any(e["ph"] == "C" and e["name"] == "events" for e in events)
