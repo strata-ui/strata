@@ -137,7 +137,8 @@ fn run(root: Option<&Path>, job: &LoadJob) -> LoadResult {
             result: Ok(resource::Loaded::Template(Arc::new(
                 resource::template::data_grid(),
             ))),
-            read: None,
+            // recorded as unreadable, so a replay keeps the path and resolves it again
+            read: job.keep_bytes.then(|| (path.clone(), None)),
         };
     }
     let bytes = read(root, &job.source);

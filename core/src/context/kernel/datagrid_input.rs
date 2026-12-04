@@ -20,6 +20,8 @@ const DRAG_DISTANCE: f32 = 4.0;
 const DOUBLE_CLICK_MS: f64 = 500.0;
 /// Typed text older than this starts a new type-ahead search.
 const TYPE_AHEAD_MS: f64 = 1000.0;
+/// The longest type-ahead text, in characters.
+const MAX_TYPED: usize = 64;
 
 /// How a row press or a move changes the selection.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,7 +52,13 @@ impl Kernel {
             return;
         }
         let row = row.min(p.row_count - 1);
-        let anchor = self.instances.grids.get(&id).map_or(row, |g| g.anchor);
+        // the app's own focused row is the anchor until the user starts a range
+        let anchor = self
+            .instances
+            .grids
+            .get(&id)
+            .and_then(|g| g.anchor)
+            .unwrap_or(p.focused.min(p.row_count - 1));
         let multiple = p.mode == selection_mode::MULTIPLE;
         match pick {
             Pick::Range if multiple => self.grid_select(id, p, &data::span(anchor, row)),
@@ -58,10 +66,12 @@ impl Kernel {
             Pick::Keep => {}
             _ => self.grid_select(id, p, &data::span(row, row)),
         }
-        if pick != Pick::Range
-            && let Some(g) = self.instances.grids.get_mut(&id)
-        {
-            g.anchor = row;
+        if let Some(g) = self.instances.grids.get_mut(&id) {
+            g.anchor = Some(if pick == Pick::Range && multiple {
+                anchor
+            } else {
+                row
+            });
         }
         self.grid_set(id, "focused_row", Fixed::Words([row, 0, 0, 0]));
         self.grid_reveal(id, p, row);
@@ -116,6 +126,16 @@ impl Kernel {
 
     /// Keys of a focused grid (spec 21.5); true when used.
     pub(super) fn grid_key(&mut self, id: u32, logical: u32, mods: u32) -> bool {
+        // a focusable node in a cell keeps its own keys
+        let own = self
+            .nodes
+            .slot(NodeId(id))
+            .and_then(|s| self.window_of_slot(s))
+            .and_then(|w| self.focused_in(w))
+            == Some(id);
+        if !own || mods & (modifiers::ALT | modifiers::META) & !self.grid_primary() != 0 {
+            return false;
+        }
         let Some(p) = self.grid_params(id) else {
             return false;
         };
@@ -123,6 +143,7 @@ impl Kernel {
             return false;
         }
         let primary = self.grid_primary();
+        let plain = mods & (modifiers::SHIFT | modifiers::CTRL | modifiers::META) == 0;
         let shift = mods & modifiers::SHIFT != 0;
         let pick = if shift {
             Pick::Range
@@ -141,11 +162,13 @@ impl Kernel {
             key::END => last,
             key::PAGE_UP => at.saturating_sub(page),
             key::PAGE_DOWN => at.saturating_add(page).min(last),
-            key::ENTER => {
+            key::ENTER if plain => {
                 self.grid_activate(id, at, activate_source::KEYBOARD);
                 return true;
             }
-            key::SPACE | key::SPACE_NAMED => {
+            // during a type-ahead search a space is part of the text
+            key::SPACE | key::SPACE_NAMED if self.grid_typing(id) => return false,
+            key::SPACE | key::SPACE_NAMED if mods & modifiers::SHIFT == 0 => {
                 let pick = if p.mode == selection_mode::MULTIPLE {
                     Pick::Toggle
                 } else {
@@ -188,11 +211,26 @@ impl Kernel {
         }
         // the parent: the nearest row above with a lower level, among the loaded rows
         let level = p.level(at);
-        let parent = (p.first..at).rev().find(|r| p.level(*r) < level);
-        if let Some(parent) = parent.filter(|_| level > 0) {
+        if level == 0 {
+            return true;
+        }
+        let loaded = u32::try_from(p.levels.len()).unwrap_or(u32::MAX);
+        let parent = (p.first..at.min(p.first.saturating_add(loaded)))
+            .rev()
+            .find(|r| p.level(*r) < level);
+        if let Some(parent) = parent {
             self.grid_go(id, p, parent, Pick::Only);
         }
         true
+    }
+
+    /// Whether a type-ahead search is going on (text typed within the last second).
+    fn grid_typing(&self, id: u32) -> bool {
+        let now = self.now_ms();
+        self.instances
+            .grids
+            .get(&id)
+            .is_some_and(|g| !g.typed.0.is_empty() && now - g.typed.1 <= TYPE_AHEAD_MS)
     }
 
     /// Expands or collapses `row` (`VALUE_CHANGED` of `row_expanded`).
@@ -220,6 +258,13 @@ impl Kernel {
         };
         if now - g.typed.1 > TYPE_AHEAD_MS {
             g.typed.0.clear();
+        }
+        // the Space that toggled a row also commits a space: no search of its own
+        if g.typed.0.is_empty() && text.trim().is_empty() {
+            return false;
+        }
+        if g.typed.0.chars().count() + text.chars().count() > MAX_TYPED {
+            return false;
         }
         g.typed.0.push_str(text);
         g.typed.1 = now;
@@ -294,6 +339,9 @@ impl Kernel {
                 let Some(&id) = path.iter().find(|n| self.is_grid(**n)) else {
                     return;
                 };
+                if self.nodes.slot(NodeId(id)).is_none_or(|s| self.disabled(s)) {
+                    return;
+                }
                 if self.grid_header_down(id, input, pointer, path) {
                     return;
                 }
@@ -440,11 +488,12 @@ impl Kernel {
                     .map_or(f32::MAX, |r| r.x + r.width / 2.0)
             })
             .collect();
-        let to = centers
-            .iter()
-            .filter(|c| **c < x)
-            .count()
-            .min(p.columns.len());
+        // the first shown column whose center lies right of the pointer; hidden columns
+        // have no place of their own
+        let shown = |i: usize| p.columns.get(i).is_some_and(|c| !c.has(data::HIDDEN));
+        let to = (0..p.columns.len())
+            .find(|&i| shown(i) && centers.get(i).is_some_and(|c| *c >= x))
+            .unwrap_or(p.columns.len());
         let to = if to > from { to - 1 } else { to };
         if to == from {
             return;
