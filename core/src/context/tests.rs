@@ -730,7 +730,7 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
         ctx.poll_reloads(&mut k, true);
     }
     std::fs::write(&file, version(15)).unwrap();
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    let later = std::time::SystemTime::now() + Duration::from_secs(2);
     std::fs::File::options()
         .write(true)
         .open(&file)
@@ -756,7 +756,7 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
     assert_eq!(width, Some(80.0), "the parameter stays");
     // a broken save keeps the previous build and says why
     std::fs::write(&file, "strata-template version=1\ntemplate {").unwrap();
-    let later = later + std::time::Duration::from_secs(2);
+    let later = later + Duration::from_secs(2);
     std::fs::File::options()
         .write(true)
         .open(&file)
