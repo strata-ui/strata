@@ -174,7 +174,8 @@ pub fn parse_ranges(bytes: &[u8]) -> Result<Vec<(u32, u32)>, String> {
         if end <= start {
             return Err(format!("IndexRanges: range {i} is empty or reversed"));
         }
-        if out.last().is_some_and(|(_, e)| start <= *e) {
+        // adjacent ranges are allowed: only overlaps and disorder are not
+        if out.last().is_some_and(|(_, e)| start < *e) {
             return Err(format!(
                 "IndexRanges: range {i} is not after the one before"
             ));
@@ -303,6 +304,12 @@ mod tests {
         assert!(parse_columns(&encode_columns(&[Column::default()]), |_, _| None).is_err());
         assert!(parse_ranges(&encode_ranges(&[(3, 3)])).is_err());
         assert!(parse_ranges(&encode_ranges(&[(4, 6), (5, 9)])).is_err());
+        assert!(parse_ranges(&encode_ranges(&[(4, 6), (2, 3)])).is_err());
+        assert_eq!(
+            parse_ranges(&encode_ranges(&[(1, 3), (3, 5)])),
+            Ok(vec![(1, 3), (3, 5)])
+        );
+        assert!(contains(&[(1, 3), (3, 5)], 3));
         assert!(parse_ranges(&[2, 0, 0, 0, 1, 0, 0, 0]).is_err());
         assert!(parse_u32s(&u32::MAX.to_le_bytes()).is_err());
         assert_eq!(parse_u32s(&[]), Ok(Vec::new()));

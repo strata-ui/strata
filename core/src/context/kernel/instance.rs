@@ -798,6 +798,12 @@ impl Kernel {
         if let Some(slot) = inst.params.get_mut(i) {
             *slot = fixed;
         }
+        // spec 21.5: the app's own focus or selection is where the next Shift range starts
+        if matches!(p.name.as_str(), "focused_row" | "selection")
+            && let Some(g) = self.instances.grids.get_mut(&node)
+        {
+            g.anchor = None;
+        }
         self.evaluate(node);
         self.behavior_param_changed(node);
         Ok(true)

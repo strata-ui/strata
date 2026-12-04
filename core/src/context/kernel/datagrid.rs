@@ -34,14 +34,20 @@ pub(super) struct Grid {
     /// The header cell, its text and its sort arrow per column, in column order (internal
     /// nodes).
     pub(super) header: Vec<[u32; 3]>,
-    /// The row a Shift range starts from.
-    pub(super) anchor: u32,
+    /// The row a Shift range starts from; `None` until the user picks one (then the focused
+    /// row is the anchor), and again after the app sets `focused_row` or `selection`.
+    pub(super) anchor: Option<u32>,
     /// A press on a header cell: a resize, or a sort or reorder decided at release.
     pub(super) press: Option<HeaderPress>,
     /// The last row pressed and when, for double clicks.
     pub(super) last_click: Option<(u32, f64)>,
     /// Typed text for the type-ahead search, and when it was last extended.
     pub(super) typed: (String, f64),
+    /// The rows got a fixed height from `row_height`, to take back when it becomes 0.
+    pub(super) fixed_height: bool,
+    /// What the last sync saw beyond the tree and the parameters: the focused node, the
+    /// style (by identity) and the mode. A sync without changes is skipped.
+    pub(super) seen: Option<(Option<u32>, usize, String)>,
 }
 
 /// A press on a header cell.
@@ -136,8 +142,14 @@ impl Kernel {
             let ranges = || data::parse_ranges(bytes_of(value)).unwrap_or_default();
             match param.name.as_str() {
                 "columns" => p.columns = data::stored_columns(bytes_of(value)),
-                "row_count" => p.row_count = word_of(value, 0),
-                "row_height" => p.row_height = f32::from_bits(word_of(value, 0)),
+                // the virtual list keeps at most MAX_ROWS rows (spec 05.7)
+                "row_count" => {
+                    p.row_count = word_of(value, 0).min(crate::layout::virtual_list::MAX_ROWS);
+                }
+                "row_height" => {
+                    let h = f32::from_bits(word_of(value, 0));
+                    p.row_height = if h.is_finite() && h > 0.0 { h } else { 0.0 };
+                }
                 "selection_mode" => p.mode = word_of(value, 0),
                 "selection" => p.selection = ranges(),
                 "focused_row" => p.focused = word_of(value, 0),
@@ -250,8 +262,28 @@ impl Kernel {
     pub(super) fn grids_sync(&mut self) {
         let mut grids: Vec<u32> = self.instances.grids.keys().copied().collect();
         grids.sort_unstable();
+        let changed_tree = self.layout_pending();
         for id in grids {
-            self.grid_sync(id);
+            let Some(slot) = self.nodes.slot(NodeId(id)) else {
+                continue;
+            };
+            let window = self.window_of_slot(slot);
+            let seen = (
+                window.and_then(|w| self.focused_in(w)),
+                Arc::as_ptr(&self.active_style()) as usize,
+                self.mode_of(window),
+            );
+            let same = self
+                .instances
+                .grids
+                .get(&id)
+                .is_some_and(|g| g.seen.as_ref() == Some(&seen));
+            if changed_tree || !same {
+                self.grid_sync(id);
+                if let Some(g) = self.instances.grids.get_mut(&id) {
+                    g.seen = Some(seen);
+                }
+            }
         }
     }
 
@@ -261,6 +293,18 @@ impl Kernel {
             return;
         };
         if let Some(body) = self.slot_node(id, 0) {
+            let before = self.nodes.slot(NodeId(body)).map_or(0, |s| {
+                match self
+                    .store
+                    .exact(s, PropertyId(prop::VIRTUAL_COUNT), StateMask::BASE)
+                {
+                    Some(Value::Fixed(w)) => w[0],
+                    _ => 0,
+                }
+            });
+            if before != 0 && p.row_count == 0 {
+                self.virtual_reset(body);
+            }
             self.grid_put(body, prop::SCROLL_AXIS, word(scroll_axis::VERTICAL));
             self.grid_put(body, prop::VIRTUAL_COUNT, word(p.row_count));
             self.grid_put(body, prop::VIRTUAL_FIRST_INDEX, word(p.first));
@@ -422,6 +466,24 @@ impl Kernel {
             )
         };
         let (selected_bg, focused_bg) = (color("accent/subtle"), color("bg/hover"));
+        let was_fixed = self
+            .instances
+            .grids
+            .get_mut(&id)
+            .is_some_and(|g| std::mem::replace(&mut g.fixed_height, p.row_height > 0.0));
+        // 8: the row that holds the focused node keeps its own focus_within
+        let mut holder = None;
+        if let Some(f) = window.and_then(|w| self.focused_in(w)) {
+            let mut cur = self.nodes.slot(NodeId(f));
+            while let Some(s) = cur {
+                let parent = self.nodes.parent(s);
+                if parent == Some(body) {
+                    holder = Some(self.nodes.id(s).0);
+                    break;
+                }
+                cur = parent;
+            }
+        }
         for (k, &node) in rows.iter().enumerate() {
             let row = p.first.saturating_add(u32::try_from(k).unwrap_or(u32::MAX));
             let selected = data::contains(&p.selection, row);
@@ -432,6 +494,10 @@ impl Kernel {
             self.grid_put(node, prop::ALIGN_ITEMS, word(align_items::CENTER));
             if p.row_height > 0.0 {
                 self.grid_put(node, prop::HEIGHT, px(p.row_height));
+            } else if was_fixed && let Some(slot) = self.nodes.slot(NodeId(node)) {
+                self.store
+                    .reset(slot, Some(PropertyId(prop::HEIGHT)), Some(StateMask::BASE));
+                self.layout_touch(slot, Some(prop::HEIGHT));
             }
             self.grid_put(node, prop::SELECTED, word(u32::from(selected)));
             let state = if !p.tree || !data::contains(&p.expandable, row) {
@@ -455,7 +521,8 @@ impl Kernel {
             self.grid_put_in(node, prop::BACKGROUND_COLOR, both, selected_bg.clone());
             if let Some(slot) = self.nodes.slot(NodeId(node)) {
                 self.set_state(slot, state_mask::SELECTED, selected);
-                self.set_state(slot, state_mask::FOCUS_WITHIN, focused && row == p.focused);
+                let within = (focused && row == p.focused) || holder == Some(node);
+                self.set_state(slot, state_mask::FOCUS_WITHIN, within);
             }
             self.grid_cells(node, row, p);
         }
@@ -494,6 +561,9 @@ impl Kernel {
                 0.0
             };
             self.grid_put(cell, prop::PADDING_LEFT, px(CELL_PADDING + indent));
+        }
+        for &cell in cells.iter().skip(p.columns.len()) {
+            self.grid_put(cell, prop::DISPLAY, word(display::NONE));
         }
     }
 
