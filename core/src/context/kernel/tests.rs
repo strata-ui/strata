@@ -755,3 +755,56 @@ fn a_touch_pan_cancels_the_press_and_bounces_at_the_edge() {
         [0.0, -20.0f32].map(f32::to_bits)
     );
 }
+
+#[test]
+fn the_caret_blinks_and_shows_again_after_typing() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.rec(opcode::DEBUG_SET, 0, 0, 32, 0, [0; 4]);
+    b.create(1, nt::WINDOW).create(2, nt::INPUT);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::FOCUS, 0, 2, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(crate::platform::PlatformEvent::FocusChanged(1, true));
+    k.layout();
+    let caret = |k: &Kernel| k.input_view(2, 200.0).unwrap().view.caret.is_some();
+    let advance = |k: &mut Kernel, ms: f32| {
+        let mut t = Buf::new(2);
+        t.flags = flags::QUIET;
+        t.rec(
+            opcode::DEBUG_ADVANCE_TIME,
+            0,
+            0,
+            0,
+            0,
+            [ms.to_bits(), 0, 0, 0],
+        );
+        k.apply(&Batch::new(&t.bytes()).unwrap());
+        k.tick_input();
+    };
+    assert!(k.caret_blinking());
+    assert!(caret(&k));
+    // 530 ms on, 530 ms off
+    advance(&mut k, 600.0);
+    assert!(!caret(&k));
+    advance(&mut k, 500.0);
+    assert!(caret(&k));
+    advance(&mut k, 500.0);
+    assert!(!caret(&k));
+    // typing shows it at once
+    let mut t = Buf::new(3);
+    t.flags = flags::QUIET;
+    let [offset, length] = t.data(b"x");
+    t.rec(opcode::HOST_TEXT, 0, 1, 0, 0, [offset, length, 0, 0]);
+    k.apply(&Batch::new(&t.bytes()).unwrap());
+    assert!(caret(&k));
+}

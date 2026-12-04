@@ -217,9 +217,12 @@ impl Kernel {
     /// Takes the focus of `window` away: the state bits of the node and its former
     /// ancestors, and `BLUR` when `event` (not for destroyed nodes).
     pub(super) fn blur_window(&mut self, window: u32, event: bool) {
-        let Some((node, _)) = self.focus.focused.remove(&window) else {
+        let Some((node, _)) = self.focus.focused.get(&window).copied() else {
             return;
         };
+        // a composition ends with the focus
+        self.ime_cancel(node);
+        self.focus.focused.remove(&window);
         self.focus_bit(node, state_mask::FOCUS, false);
         self.focus_bit(node, state_mask::FOCUS_VISIBLE, false);
         for a in self.focus.within.remove(&window).unwrap_or_default() {
@@ -351,6 +354,7 @@ impl Kernel {
     /// Ends the `pressed` state that Enter or Space set (spec 07.2).
     pub fn tick_input(&mut self) {
         self.validate_focus();
+        self.tick_caret();
         if self.focus.key_pressed.is_empty() {
             return;
         }
@@ -397,9 +401,7 @@ impl Kernel {
 
     /// A key event of a window, from `HOST_KEY` or the platform (spec 08.5).
     pub(super) fn key_input(&mut self, window: u32, k: KeyReport) {
-        if self.focus.active != Some(window) {
-            self.window_activated(window, true);
-        }
+        self.activated_by_input(window);
         self.validate_focus();
         let codes = [k.physical, k.location];
         if !k.pressed {
@@ -421,7 +423,11 @@ impl Kernel {
     /// Spec 08.5: the stages a key press passes; the first that consumes it ends it.
     fn key_down(&mut self, window: u32, logical: u32, mods: u32, codes: [u32; 2], repeat: bool) {
         let focused = self.focused_in(window);
-        // stage 2: the focused input edits (stage 1, IME, and 3, native menus, come later)
+        // stage 1: a composition takes every key (spec 08.5); the IME reports its result
+        if focused.is_some_and(|n| self.input_composing(n)) {
+            return;
+        }
+        // stage 2: the focused input edits (stage 3, native menus, comes later)
         if let Some(node) = focused
             && self.input_key(node, logical, mods)
         {
@@ -758,6 +764,13 @@ impl Kernel {
     /// The node focused in `window`, active or not.
     pub(super) fn focused_node(&self, window: u32) -> Option<u32> {
         self.focus.focused.get(&window).map(|(n, _)| *n)
+    }
+
+    /// Keyboard input in a window makes it the active one (as a platform would report).
+    pub(super) fn activated_by_input(&mut self, window: u32) {
+        if self.focus.active != Some(window) {
+            self.window_activated(window, true);
+        }
     }
 
     /// Makes `window` the active one without restoring a focus (spec 19.3, `HOST_FOCUS`).

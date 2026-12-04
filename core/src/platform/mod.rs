@@ -136,6 +136,10 @@ pub enum WindowRequest {
     ShowMenu([f32; 2]),
     /// Show this mouse cursor (enum `Cursor`, spec 13.6) over the window's content.
     SetCursor(u32),
+    /// Let the IME compose (an input has focus) or not.
+    ImeAllowed(bool),
+    /// Where the caret is, for the IME's candidate window: x, y, width, height.
+    ImeArea([f32; 4]),
 }
 
 /// What the kernel asks the platform to do, in order.
@@ -171,6 +175,20 @@ pub enum PlatformEvent {
     Key(u32, KeyReport),
     /// Text a key press committed (spec 08.5 stage 2), after its `Key`.
     Text(u32, String),
+    /// The IME's composition (spec 08.5 stage 1).
+    Ime(u32, ImeReport),
+}
+
+/// What the IME reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeReport {
+    /// Preedit text with the IME's caret or selection in it, in code points; `None` hides the
+    /// caret. Empty text ends the composition.
+    Preedit(String, Option<(u32, u32)>),
+    /// Text the IME committed.
+    Commit(String),
+    /// The IME went away.
+    Disabled,
 }
 
 /// Keyboard input as the platform reports it (spec 04.5 key encoding).

@@ -1,0 +1,194 @@
+{
+  "id": "interaction/ime",
+  "spec": "12-text.md#127-text-input-input",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "value",
+          "value": "ab"
+        },
+        {
+          "op": "FOCUS",
+          "node": 2
+        },
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 2,
+          "start": 1,
+          "end": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "k",
+          "start": 1,
+          "end": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "update",
+          "text": "か",
+          "start": 1,
+          "end": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Backspace",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "commit",
+          "text": "か",
+          "start": 0,
+          "end": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "x",
+          "start": 1,
+          "end": 1
+        },
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 2,
+          "start": 0,
+          "end": 0
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 0,
+      "text": "k"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 1,
+      "text": "か"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 2,
+      "text": "か"
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "aかb"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 2,
+      "b": 2
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 0,
+      "text": "x"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 3,
+      "text": ""
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 0
+    }
+  ]
+}

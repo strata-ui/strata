@@ -24,19 +24,25 @@ pub(super) fn capabilities(info: PlatformInfo, renderer: u32) -> Payload {
 }
 
 /// System settings structure (spec 04.4) with the fixed headless defaults.
+/// The selection color reported in `SYSTEM_SETTINGS` until the platform's is read.
+pub(crate) const SELECTION: [f32; 4] = [0.0, 0.47, 0.84, 0.35];
+
+/// The caret blink interval reported in `SYSTEM_SETTINGS` (ms; 0 = steady).
+pub(crate) const CARET_BLINK_MS: u32 = 530;
+
 pub(super) fn system_settings() -> Payload {
     let mut w = PayloadWriter::default();
     w.u32(enums::color_scheme::LIGHT);
     for c in [0.0, 0.47, 0.84, 1.0] {
         w.f32(c);
     }
-    for c in [0.0, 0.47, 0.84, 0.35] {
+    for c in SELECTION {
         w.f32(c);
     }
     w.u32(enums::contrast::NORMAL);
     w.u32(0).u32(0); // reduce_motion, reduce_transparency
     w.f32(1.0);
-    w.u32(530).u32(500); // caret blink, double click
+    w.u32(CARET_BLINK_MS).u32(500); // caret blink, double click
     w.f32(4.0);
     w.u32(0); // overlay scrollbars
     w.data_ref(b"en-US");

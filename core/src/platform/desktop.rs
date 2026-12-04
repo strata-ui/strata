@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -20,7 +20,7 @@ use winit::window::{
 };
 
 use super::{
-    Backend, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
+    Backend, ImeReport, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
     ResizeEdge, ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
 };
 use crate::render::Frame;
@@ -770,6 +770,11 @@ impl State {
                 w.set_cursor_visible(c != cursor::NONE);
                 w.set_cursor(cursor_icon(c));
             }
+            WindowRequest::ImeAllowed(on) => w.set_ime_allowed(on),
+            WindowRequest::ImeArea([x, y, width, height]) => w.set_ime_cursor_area(
+                LogicalPosition::new(f64::from(x), f64::from(y)),
+                LogicalSize::new(f64::from(width), f64::from(height)),
+            ),
             WindowRequest::Center => {
                 // a window that was just created may not know its monitor yet
                 if let Some(monitor) = w.current_monitor().or_else(|| el.primary_monitor()) {
@@ -855,6 +860,25 @@ impl ApplicationHandler for State {
                 .push(PlatformEvent::OcclusionChanged(id, !occluded)),
             WindowEvent::ModifiersChanged(m) => self.modifiers = modifiers(m.state()),
             // synthetic presses (keys held while the window gains focus) are no input
+            // spec 08.5 stage 1: the IME composes; positions arrive in bytes
+            WindowEvent::Ime(ime) => {
+                let report = match ime {
+                    Ime::Preedit(text, cursor) => {
+                        let cp = |b: usize| {
+                            u32::try_from(text.get(..b).map_or(0, |t| t.chars().count()))
+                                .unwrap_or(u32::MAX)
+                        };
+                        let cursor = cursor.map(|(a, b)| (cp(a), cp(b)));
+                        Some(ImeReport::Preedit(text, cursor))
+                    }
+                    Ime::Commit(text) => Some(ImeReport::Commit(text)),
+                    Ime::Disabled => Some(ImeReport::Disabled),
+                    Ime::Enabled => None,
+                };
+                if let Some(report) = report {
+                    self.events.push(PlatformEvent::Ime(id, report));
+                }
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,

@@ -108,6 +108,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Titlebar" => enums::titlebar::from_name(value),
         "ScrollAxis" => enums::scroll_axis::from_name(value),
         "HostFocus" => enums::host_focus::from_name(value),
+        "CompositionPhase" => enums::composition_phase::from_name(value),
         "ScrollSnap" => enums::scroll_snap::from_name(value),
         "Overscroll" => enums::overscroll::from_name(value),
         "WindowRole" => enums::window_role::from_name(value),
@@ -439,6 +440,17 @@ impl Writer {
             "HOST_FOCUS" => {
                 let a = enum_value("HostFocus", &op["focus"]);
                 self.rec(opcode::HOST_FOCUS, 0, node, a, 0, [0; 4]);
+            }
+            // spec 04.4 ImeState: the preedit's DataRef, then the IME's caret in it
+            "HOST_IME" => {
+                let phase = enum_value("CompositionPhase", &op["phase"]);
+                let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
+                let mut state = Vec::new();
+                for w in [o, l, u(op, "start"), u(op, "end")] {
+                    state.extend(w.to_le_bytes());
+                }
+                let [so, sl] = self.data(&state);
+                self.rec(opcode::HOST_IME, 0, node, phase, 0, [so, sl, 0, 0]);
             }
             "INPUT_SET_SELECTION" => {
                 let (a, b) = (u(op, "start"), u(op, "end"));

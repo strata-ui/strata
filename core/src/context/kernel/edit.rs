@@ -11,7 +11,7 @@ use crate::nodes::{IdMap, Slot};
 use crate::parser::{Batch, DataRef, Record, utf8};
 use crate::scene::InputDraw;
 use crate::schema::enums::{
-    event_mask, host_pointer_kind, input_kind, modifiers, platform, state_mask,
+    composition_phase, event_mask, host_pointer_kind, input_kind, modifiers, platform, state_mask,
 };
 use crate::schema::{
     DefaultValue, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event_type, prop,
@@ -32,9 +32,11 @@ const MULTI_CLICK_PX: f32 = 4.0;
 /// The password mask (spec 12.7).
 const BULLET: char = '\u{2022}';
 
-/// The selection color while the platform reports none (spec 12.7, `selection_color`
-/// `system`): a translucent blue that works on light and dark backgrounds.
-const SYSTEM_SELECTION: [f32; 4] = [0.2, 0.5, 1.0, 0.35];
+/// The selection color of `selection_color system`: the one `SYSTEM_SETTINGS` reports.
+const SYSTEM_SELECTION: [f32; 4] = crate::context::platform_info::SELECTION;
+
+/// How long the caret shows and hides (spec 17.1 system settings).
+const CARET_BLINK_MS: f64 = crate::context::platform_info::CARET_BLINK_MS as f64;
 
 /// Logical keys below this are characters; above are named keys (spec 04.5).
 const NAMED_KEYS: u32 = 0x0011_0000;
@@ -84,6 +86,10 @@ pub(super) struct Inputs {
     map: IdMap<u32, Input>,
     /// The clipboard of a context without a platform clipboard yet (spec 17.5 follows).
     clipboard: String,
+    /// When the caret last moved or the focus came: it shows for a blink interval from then.
+    caret_since: f64,
+    /// Whether the caret was drawn shown in the last frame.
+    caret_shown: bool,
     /// `SUBMIT` waiting for the frame's events.
     submits: Vec<u32>,
 }
@@ -132,7 +138,204 @@ impl Kernel {
 
     /// The window of an input draws again (caret, selection or text moved).
     fn input_paint(&mut self, slot: Slot) {
+        // the caret shows again after every change
+        self.inputs.caret_since = self.now_ms();
+        self.inputs.caret_shown = true;
         self.layout_paint(slot);
+    }
+
+    /// Whether the blinking caret is in its shown half at `now`.
+    fn caret_visible(&self, now: f64) -> bool {
+        if CARET_BLINK_MS <= 0.0 {
+            return true;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of blink intervals, non-negative"
+        )]
+        let half = ((now - self.inputs.caret_since).max(0.0) / CARET_BLINK_MS) as u64;
+        half.is_multiple_of(2)
+    }
+
+    /// The focused input of the active window, if any.
+    fn focused_input(&self) -> Option<u32> {
+        let (_, node, _) = self.focused_now()?;
+        let slot = self.nodes.slot(NodeId(node))?;
+        self.is_input(slot).then_some(node)
+    }
+
+    /// Whether a focused input's caret blinks: frames must keep coming.
+    pub(super) fn caret_blinking(&self) -> bool {
+        CARET_BLINK_MS > 0.0 && self.focused_input().is_some()
+    }
+
+    /// The caret blinks: the focused input draws again when it shows or hides.
+    pub(super) fn tick_caret(&mut self) {
+        let Some(node) = self.focused_input() else {
+            return;
+        };
+        let shown = self.caret_visible(self.now_ms());
+        if shown != self.inputs.caret_shown {
+            self.inputs.caret_shown = shown;
+            if let Some(slot) = self.nodes.slot(NodeId(node)) {
+                self.layout_paint(slot);
+            }
+        }
+    }
+
+    /// Whether an input shows IME preedit text.
+    pub(super) fn input_composing(&self, node: u32) -> bool {
+        self.text
+            .get()
+            .is_some_and(|t| t.borrow().edit_composing(node))
+    }
+
+    /// IME preedit text for the focused input `node` (spec 12.7, 08.5 stage 1): shown at the
+    /// caret, underlined, with `COMPOSITION` start or update; empty text cancels.
+    pub(super) fn ime_preedit(
+        &mut self,
+        node: Option<u32>,
+        text: &str,
+        cursor: Option<(u32, u32)>,
+    ) {
+        let Some(slot) = node.and_then(|n| self.nodes.slot(NodeId(n))) else {
+            return;
+        };
+        if !self.is_input(slot) || self.words(slot, prop::READ_ONLY)[0] != 0 {
+            return;
+        }
+        let id = self.nodes.id(slot).0;
+        if text.is_empty() {
+            self.ime_cancel(id);
+            return;
+        }
+        self.input_ready(slot);
+        let started = !self.input_composing(id);
+        let shown = if self.password(slot) {
+            BULLET.to_string().repeat(text.chars().count())
+        } else {
+            text.to_owned()
+        };
+        let (style, multiline, width) = self.input_params(slot);
+        if let Some(t) = self.text.get() {
+            t.borrow_mut()
+                .edit(id, &style, multiline, width, Edit::Compose(&shown, cursor));
+        }
+        self.input_paint(slot);
+        let phase = if started {
+            composition_phase::START
+        } else {
+            composition_phase::UPDATE
+        };
+        self.composition_event(id, phase, text);
+    }
+
+    /// The IME committed `text`: the preedit goes, the text is typed (spec 12.7).
+    pub(super) fn ime_commit(&mut self, node: Option<u32>, text: &str) {
+        let Some(slot) = node.and_then(|n| self.nodes.slot(NodeId(n))) else {
+            return;
+        };
+        if !self.is_input(slot) {
+            return;
+        }
+        let id = self.nodes.id(slot).0;
+        let was = self.input_composing(id);
+        self.clear_compose(slot);
+        self.input_insert(slot, text, Kind::Typing, false);
+        if was {
+            self.composition_event(id, composition_phase::COMMIT, text);
+        }
+    }
+
+    /// The composition ends without text (blur, the IME closed, the app changed the input).
+    pub(super) fn ime_cancel(&mut self, id: u32) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        if !self.input_composing(id) {
+            return;
+        }
+        self.clear_compose(slot);
+        self.composition_event(id, composition_phase::CANCEL, "");
+    }
+
+    fn clear_compose(&mut self, slot: Slot) {
+        let id = self.nodes.id(slot).0;
+        if !self.input_composing(id) {
+            return;
+        }
+        let (style, multiline, width) = self.input_params(slot);
+        if let Some(t) = self.text.get() {
+            t.borrow_mut()
+                .edit(id, &style, multiline, width, Edit::ClearCompose);
+        }
+        self.input_paint(slot);
+    }
+
+    fn composition_event(&mut self, node: u32, phase: u32, text: &str) {
+        let mut e = Event::new(event_type::COMPOSITION);
+        e.sub = u16::try_from(phase).unwrap_or(0);
+        e.node = node;
+        e.node_bound = true;
+        e.data = Some(Payload::plain(text.as_bytes()));
+        self.events.push(e);
+    }
+
+    /// `HOST_IME` (spec 06.11, 19.2): the host forwards the IME state of its window.
+    pub(super) fn host_ime(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.slot(r.node)?;
+        if self.nodes.node_type(slot) != Some(NodeType::Window) {
+            return Err(diag(
+                D::WrongNodeType,
+                r.node,
+                format!("node {}: HOST_IME needs a window", r.node),
+            ));
+        }
+        // spec 04.4 ImeState: DataRef preedit, cursor start and end in code points
+        let state = batch
+            .data(r.data_ref())
+            .map_err(|e| super::data_diag(e, r.node, "HOST_IME state"))?;
+        let word = |at: usize| {
+            state
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let (Some(offset), Some(length), Some(start), Some(end)) =
+            (word(0), word(4), word(8), word(12))
+        else {
+            return Err(diag(
+                D::DataOutOfRange,
+                r.node,
+                format!("node {}: HOST_IME needs 16 bytes of ImeState", r.node),
+            ));
+        };
+        let bytes = batch
+            .data(DataRef { offset, length })
+            .map_err(|e| super::data_diag(e, r.node, "HOST_IME preedit"))?;
+        let text = utf8(bytes).map_err(|e| super::data_diag(e, r.node, "HOST_IME preedit"))?;
+        // text and IME input come to the active window
+        self.activated_by_input(r.node);
+        let focused = self.focused_in(r.node);
+        match r.a {
+            composition_phase::START | composition_phase::UPDATE => {
+                self.ime_preedit(focused, text, Some((start, end)));
+            }
+            composition_phase::COMMIT => self.ime_commit(focused, text),
+            composition_phase::CANCEL => {
+                if let Some(node) = focused {
+                    self.ime_cancel(node);
+                }
+            }
+            other => {
+                return Err(diag(
+                    D::InvalidValue,
+                    r.node,
+                    format!("node {}: unknown CompositionPhase {other}", r.node),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn password(&self, slot: Slot) -> bool {
@@ -537,6 +740,8 @@ impl Kernel {
             .data(r.data_ref())
             .map_err(|e| super::data_diag(e, r.node, "HOST_TEXT text"))?;
         let text = utf8(bytes).map_err(|e| super::data_diag(e, r.node, "HOST_TEXT text"))?;
+        // text and IME input come to the active window
+        self.activated_by_input(r.node);
         let focused = self.focused_in(r.node);
         self.text_input(focused, text);
         Ok(())
@@ -669,6 +874,8 @@ impl Kernel {
             return;
         }
         let id = self.nodes.id(slot).0;
+        // the app's change ends a composition
+        self.ime_cancel(id);
         let value = self.value_text(slot);
         let known = self.content(id).is_some();
         if known && self.input_text(id) == value {
@@ -685,6 +892,7 @@ impl Kernel {
     /// `INPUT_SET_SELECTION` (spec 06): clamped to the text length.
     pub(super) fn input_set_selection(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.input_slot(r)?;
+        self.ime_cancel(r.node);
         self.input_ready(slot);
         let (style, multiline, width) = self.input_params(slot);
         if let Some(t) = self.text.get() {
@@ -699,6 +907,7 @@ impl Kernel {
     /// `INPUT_REPLACE` (spec 06): an undoable edit with `TEXT_CHANGED`.
     pub(super) fn input_replace(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
         let slot = self.input_slot(r)?;
+        self.ime_cancel(r.node);
         let bytes = batch
             .data(DataRef {
                 offset: r.v_u32(0),
@@ -771,6 +980,10 @@ impl Kernel {
                 e.data = Some(Payload::plain(self.input_text(id).as_bytes()));
                 self.events.push(e);
             }
+            // positions inside preedit text are no selection of the content
+            if self.input_composing(id) {
+                continue;
+            }
             let Some((a, f)) = self.text.get().and_then(|t| t.borrow().edit_selection(id)) else {
                 continue;
             };
@@ -812,7 +1025,9 @@ impl Kernel {
                 .borrow_mut()
                 .edit_set_text(id, &style, multiline, width, &shown);
         }
-        let focused = self.state(slot).0 & state_mask::FOCUS != 0;
+        // the caret shows while the input has focus, in the shown half of its blink
+        let focused =
+            self.state(slot).0 & state_mask::FOCUS != 0 && self.caret_visible(self.now_ms());
         let mut view = engine
             .borrow_mut()
             .edit_view(id, &style, multiline, width, focused);
@@ -859,6 +1074,7 @@ impl Kernel {
             caret_color: self
                 .color_of(slot, prop::CARET_COLOR)
                 .unwrap_or(style.color),
+            ink: style.color,
         })
     }
 
