@@ -30,6 +30,8 @@ pub(super) struct Headless {
     /// Actions of assistive technology on host surfaces, until the next pump (spec 18.3).
     #[cfg(not(target_family = "wasm"))]
     a11y_queue: super::a11y_bridge::Requests,
+    /// Results of service dialogs (spec 17.5).
+    services: super::services::Results,
 }
 
 impl Headless {
@@ -43,6 +45,7 @@ impl Headless {
             hosts: HashMap::new(),
             #[cfg(not(target_family = "wasm"))]
             a11y_queue: super::a11y_bridge::Requests::default(),
+            services: super::services::Results::default(),
         }
     }
 
@@ -108,6 +111,14 @@ impl Headless {
             }
             #[cfg(target_family = "wasm")]
             WindowOp::Attach(..) | WindowOp::Detach(_) => {}
+            // spec 17.5: an embedded app has the host's desktop; headless has no display, so
+            // its dialogs answer `unsupported`
+            #[cfg(not(target_family = "wasm"))]
+            WindowOp::Service(op) if self.embedded => {
+                let waker = self.waker();
+                super::services::run(op, None, &self.services, move || waker());
+            }
+            WindowOp::Service(op) => super::services::unsupported(&op, &self.services),
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
                 #[cfg(not(target_family = "wasm"))]
@@ -207,6 +218,7 @@ impl Backend for Headless {
         for op in std::mem::take(&mut self.queued) {
             self.run(op, out);
         }
+        self.services.drain_into(out);
         // spec 18.3: what assistive technology asked for on host surfaces
         #[cfg(not(target_family = "wasm"))]
         out.extend(

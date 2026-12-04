@@ -1,0 +1,437 @@
+//! Platform services (spec 17.5): opening URIs, revealing files, message boxes, file
+//! dialogs and taskbar progress. Dialogs run on a thread of their own, so the frame loop
+//! keeps going; their result comes back as [`PlatformEvent::DialogResult`].
+//!
+//! Windows has native implementations; elsewhere URIs and files open through the desktop's
+//! opener and dialogs answer `unsupported` until their platform code exists.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::PlatformEvent;
+use crate::schema::enums::query_status;
+
+/// What a message box shows (spec 04.4 `MessageBoxSpec`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MessageBoxSpec {
+    /// Title.
+    pub title: String,
+    /// The message.
+    pub message: String,
+    /// More detail below it.
+    pub detail: String,
+    /// Button labels; empty: one OK button.
+    pub buttons: Vec<String>,
+    /// The button Enter picks.
+    pub default_button: u32,
+    /// The button Escape picks.
+    pub cancel_button: u32,
+}
+
+/// What a file dialog asks (spec 04.4 `FileDialogSpec`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileDialogSpec {
+    /// Title.
+    pub title: String,
+    /// The folder it starts in; empty for the platform's choice.
+    pub start_directory: String,
+    /// The suggested file name (`save_file` only).
+    pub default_name: String,
+    /// Filters: a name and its patterns (`*.png`).
+    pub filters: Vec<(String, Vec<String>)>,
+}
+
+/// A service request from the kernel.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServiceOp {
+    /// `OPEN_URI`.
+    OpenUri(String),
+    /// `REVEAL_IN_FILE_MANAGER`.
+    Reveal(String),
+    /// `TASKBAR_PROGRESS`: window, enum `TaskbarState`, progress 0..1.
+    TaskbarProgress(u32, u32, f32),
+    /// `MESSAGE_BOX`: request ID, owner window (0: none), enum `MessageBoxKind`, spec.
+    MessageBox(u32, u32, u32, MessageBoxSpec),
+    /// `FILE_DIALOG`: request ID, owner window (0: none), enum `FileDialogKind`, spec.
+    FileDialog(u32, u32, u32, FileDialogSpec),
+}
+
+/// Results of dialogs finished on their threads, for the next pump.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Results(Arc<Mutex<Vec<PlatformEvent>>>);
+
+impl Results {
+    pub(super) fn push(&self, event: PlatformEvent) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event);
+    }
+
+    pub(super) fn drain_into(&self, out: &mut Vec<PlatformEvent>) {
+        out.append(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// A dialog's answer: status, button and paths.
+fn answer(request: u32, status: u32, button: u32, paths: Vec<String>) -> PlatformEvent {
+    PlatformEvent::DialogResult {
+        request,
+        status,
+        button,
+        paths,
+    }
+}
+
+/// Runs `op` where no platform code exists: dialogs answer `unsupported` at once.
+pub(super) fn unsupported(op: &ServiceOp, results: &Results) {
+    match op {
+        ServiceOp::MessageBox(request, ..) | ServiceOp::FileDialog(request, ..) => {
+            results.push(answer(*request, query_status::UNSUPPORTED, 0, Vec::new()));
+        }
+        _ => {}
+    }
+}
+
+/// Runs `op` on the desktop: `hwnd` is the owner window's native handle, if any; `wake`
+/// makes the frame loop take a dialog's result.
+#[cfg(target_os = "windows")]
+pub(super) fn run(
+    op: ServiceOp,
+    hwnd: Option<isize>,
+    results: &Results,
+    wake: impl Fn() + Send + 'static,
+) {
+    match op {
+        ServiceOp::OpenUri(uri) => windows_impl::open(&uri),
+        ServiceOp::Reveal(path) => {
+            // Explorer with the file selected (spec 17.5)
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{path}"))
+                .spawn();
+        }
+        ServiceOp::TaskbarProgress(_, state, value) => {
+            if let Some(hwnd) = hwnd {
+                windows_impl::progress(hwnd, state, value);
+            }
+        }
+        ServiceOp::MessageBox(request, _, kind, spec) => {
+            let results = results.clone();
+            std::thread::spawn(move || {
+                let button = windows_impl::message_box(hwnd, kind, &spec);
+                results.push(answer(request, query_status::OK, button, Vec::new()));
+                wake();
+            });
+        }
+        ServiceOp::FileDialog(request, _, kind, spec) => {
+            let results = results.clone();
+            std::thread::spawn(move || {
+                let event = match windows_impl::file_dialog(hwnd, kind, &spec) {
+                    Ok(Some(paths)) => answer(request, query_status::OK, 0, paths),
+                    Ok(None) => answer(request, query_status::CANCELLED, 0, Vec::new()),
+                    Err(()) => answer(request, query_status::FAILED, 0, Vec::new()),
+                };
+                results.push(event);
+                wake();
+            });
+        }
+    }
+}
+
+/// Runs `op` on macOS and Linux: URIs and files through the desktop's opener; dialogs and
+/// taskbar progress have no platform code yet.
+#[cfg(not(target_os = "windows"))]
+pub(super) fn run(
+    op: ServiceOp,
+    _hwnd: Option<isize>,
+    results: &Results,
+    _wake: impl Fn() + Send + 'static,
+) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    match &op {
+        ServiceOp::OpenUri(uri) => {
+            let _ = std::process::Command::new(opener).arg(uri).spawn();
+        }
+        ServiceOp::Reveal(path) => {
+            let mut command = std::process::Command::new(opener);
+            if cfg!(target_os = "macos") {
+                command.arg("-R").arg(path);
+            } else {
+                // the folder that holds it (spec 17.5: Linux opens the folder)
+                let folder = std::path::Path::new(path)
+                    .parent()
+                    .map_or_else(|| path.clone(), |p| p.to_string_lossy().into_owned());
+                command.arg(folder);
+            }
+            let _ = command.spawn();
+        }
+        _ => unsupported(&op, results),
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[expect(
+    unsafe_code,
+    reason = "N5: platform is one of the two places where unsafe is allowed"
+)]
+mod windows_impl {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog,
+        IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, ITaskbarList3,
+        SHCreateItemFromParsingName, SIGDN_FILESYSPATH, ShellExecuteW, TBPF_ERROR,
+        TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDCANCEL, IDNO, IDOK, IDYES, MB_DEFBUTTON1, MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONERROR,
+        MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_YESNO,
+        MB_YESNOCANCEL, MessageBoxW, SW_SHOWNORMAL,
+    };
+    use windows::core::{HSTRING, Interface, PCWSTR};
+
+    use crate::schema::enums::{file_dialog_kind, message_box_kind, taskbar_state};
+
+    fn owner(hwnd: Option<isize>) -> Option<HWND> {
+        hwnd.map(|h| HWND(h as *mut std::ffi::c_void))
+    }
+
+    /// `ShellExecuteW` with `open`: the URI's default application.
+    pub(super) fn open(uri: &str) {
+        let (verb, target) = (HSTRING::from("open"), HSTRING::from(uri));
+        // SAFETY: both strings are valid NUL-terminated wide strings for the call's duration;
+        // no window handle is passed.
+        let _ = unsafe {
+            ShellExecuteW(
+                None,
+                &verb,
+                &target,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+    }
+
+    /// `ITaskbarList3` progress on the window's taskbar button (spec 17.5).
+    pub(super) fn progress(hwnd: isize, state: u32, value: f32) {
+        let hwnd = HWND(hwnd as *mut std::ffi::c_void);
+        // SAFETY: COM is initialized for this thread (an already initialized apartment
+        // returns S_FALSE or RPC_E_CHANGED_MODE, both fine for an in-process object).
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        // SAFETY: TaskbarList is a registered in-process class; the interface pointer is
+        // released when `list` drops.
+        let Ok(list) = (unsafe {
+            CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+        }) else {
+            return;
+        };
+        // SAFETY: `list` is a live ITaskbarList3.
+        if unsafe { list.HrInit() }.is_err() {
+            return;
+        }
+        let flags = match state {
+            taskbar_state::NORMAL => TBPF_NORMAL,
+            taskbar_state::PAUSED => TBPF_PAUSED,
+            taskbar_state::ERROR => TBPF_ERROR,
+            taskbar_state::INDETERMINATE => TBPF_INDETERMINATE,
+            _ => TBPF_NOPROGRESS,
+        };
+        // SAFETY: `hwnd` is a top-level window of this process, `list` is initialized.
+        let _ = unsafe { list.SetProgressState(hwnd, flags) };
+        if matches!(
+            state,
+            taskbar_state::NORMAL | taskbar_state::PAUSED | taskbar_state::ERROR
+        ) {
+            let v = if value.is_finite() {
+                value.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0..=1000"
+            )]
+            let done = (v * 1000.0).round() as u64;
+            // SAFETY: as above.
+            let _ = unsafe { list.SetProgressValue(hwnd, done, 1000) };
+        }
+    }
+
+    /// `MessageBoxW`: up to three buttons as OK, OK/Cancel, Yes/No or Yes/No/Cancel (the
+    /// labels are the system's); the index of the chosen button.
+    pub(super) fn message_box(
+        hwnd: Option<isize>,
+        kind: u32,
+        spec: &crate::platform::services::MessageBoxSpec,
+    ) -> u32 {
+        let buttons = match spec.buttons.len() {
+            0 | 1 => MB_OK,
+            // two buttons with Escape on the second: OK and Cancel; else Yes and No
+            2 if spec.cancel_button == 1 => MB_OKCANCEL,
+            2 => MB_YESNO,
+            _ => MB_YESNOCANCEL,
+        };
+        let icon = match kind {
+            message_box_kind::WARNING => MB_ICONWARNING,
+            message_box_kind::ERROR => MB_ICONERROR,
+            message_box_kind::QUESTION => MB_ICONQUESTION,
+            _ => MB_ICONINFORMATION,
+        };
+        let default = match spec.default_button {
+            1 => MB_DEFBUTTON2,
+            2 => MB_DEFBUTTON3,
+            _ => MB_DEFBUTTON1,
+        };
+        let mut text = spec.message.clone();
+        if !spec.detail.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&spec.detail);
+        }
+        let (text, title) = (HSTRING::from(text), HSTRING::from(spec.title.as_str()));
+        // SAFETY: the strings live for the call; the owner is a window of this process or
+        // none.
+        let id = unsafe { MessageBoxW(owner(hwnd), &text, &title, buttons | icon | default) };
+        match id {
+            IDOK | IDYES => 0,
+            IDNO => 1,
+            IDCANCEL if spec.buttons.len() <= 1 => 0,
+            IDCANCEL if spec.buttons.len() == 2 => 1,
+            IDCANCEL => 2,
+            _ => spec.cancel_button,
+        }
+    }
+
+    /// `IFileOpenDialog` or `IFileSaveDialog` on this thread's own apartment; the chosen
+    /// paths, `None` when the user cancelled.
+    pub(super) fn file_dialog(
+        hwnd: Option<isize>,
+        kind: u32,
+        spec: &crate::platform::services::FileDialogSpec,
+    ) -> Result<Option<Vec<String>>, ()> {
+        // SAFETY: a fresh thread gets its own single-threaded apartment, undone below.
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+            return Err(());
+        }
+        let result = show(owner(hwnd), kind, spec);
+        // SAFETY: balances the CoInitializeEx above on the same thread.
+        unsafe { CoUninitialize() };
+        result
+    }
+
+    fn show(
+        hwnd: Option<HWND>,
+        kind: u32,
+        spec: &crate::platform::services::FileDialogSpec,
+    ) -> Result<Option<Vec<String>>, ()> {
+        let save = kind == file_dialog_kind::SAVE_FILE;
+        let dialog: IFileDialog = if save {
+            // SAFETY: FileSaveDialog is a registered in-process class.
+            unsafe {
+                CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)
+            }
+            .and_then(|d| d.cast())
+            .map_err(|_| ())?
+        } else {
+            // SAFETY: FileOpenDialog is a registered in-process class.
+            unsafe {
+                CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            }
+            .and_then(|d| d.cast())
+            .map_err(|_| ())?
+        };
+        // SAFETY: `dialog` is a live IFileDialog.
+        let mut options = unsafe { dialog.GetOptions() }.map_err(|_| ())? | FOS_FORCEFILESYSTEM;
+        match kind {
+            file_dialog_kind::OPEN_FILES => options |= FOS_ALLOWMULTISELECT,
+            file_dialog_kind::OPEN_FOLDER => options |= FOS_PICKFOLDERS,
+            _ => {}
+        }
+        // SAFETY: as above.
+        unsafe { dialog.SetOptions(options) }.map_err(|_| ())?;
+        if !spec.title.is_empty() {
+            let title = HSTRING::from(spec.title.as_str());
+            // SAFETY: `title` outlives the call.
+            let _ = unsafe { dialog.SetTitle(&title) };
+        }
+        if save && !spec.default_name.is_empty() {
+            let name = HSTRING::from(spec.default_name.as_str());
+            // SAFETY: `name` outlives the call.
+            let _ = unsafe { dialog.SetFileName(&name) };
+        }
+        if !spec.start_directory.is_empty() {
+            let start = HSTRING::from(spec.start_directory.as_str());
+            // SAFETY: `start` outlives the call; the item is released when it drops.
+            let folder = unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&start, None) };
+            if let Ok(folder) = folder {
+                // SAFETY: `folder` is a live shell item.
+                let _ = unsafe { dialog.SetFolder(&folder) };
+            }
+        }
+        // the filter strings must outlive SetFileTypes
+        let names: Vec<HSTRING> = spec
+            .filters
+            .iter()
+            .map(|(n, _)| HSTRING::from(n.as_str()))
+            .collect();
+        let patterns: Vec<HSTRING> = spec
+            .filters
+            .iter()
+            .map(|(_, p)| HSTRING::from(p.join(";")))
+            .collect();
+        let filters: Vec<COMDLG_FILTERSPEC> = names
+            .iter()
+            .zip(&patterns)
+            .map(|(n, p)| COMDLG_FILTERSPEC {
+                pszName: PCWSTR(n.as_ptr()),
+                pszSpec: PCWSTR(p.as_ptr()),
+            })
+            .collect();
+        if !filters.is_empty() {
+            // SAFETY: `filters` points into `names` and `patterns`, alive until the end.
+            let _ = unsafe { dialog.SetFileTypes(&filters) };
+        }
+        // SAFETY: the owner is a window of this process or none; Show blocks this thread only.
+        if unsafe { dialog.Show(hwnd) }.is_err() {
+            // ERROR_CANCELLED, or the dialog could not show: both end without a choice
+            return Ok(None);
+        }
+        let mut paths = Vec::new();
+        if kind == file_dialog_kind::OPEN_FILES {
+            let open: IFileOpenDialog = dialog.cast().map_err(|_| ())?;
+            // SAFETY: Show succeeded, so the results exist.
+            let items = unsafe { open.GetResults() }.map_err(|_| ())?;
+            // SAFETY: `items` is a live IShellItemArray.
+            let count = unsafe { items.GetCount() }.map_err(|_| ())?;
+            for i in 0..count {
+                // SAFETY: `i` is below the count.
+                if let Ok(item) = unsafe { items.GetItemAt(i) } {
+                    paths.extend(path_of(&item));
+                }
+            }
+        } else {
+            // SAFETY: Show succeeded, so the result exists.
+            let item = unsafe { dialog.GetResult() }.map_err(|_| ())?;
+            paths.extend(path_of(&item));
+        }
+        Ok(Some(paths))
+    }
+
+    fn path_of(item: &IShellItem) -> Option<String> {
+        // SAFETY: `item` is live; the returned string is freed with CoTaskMemFree below.
+        let raw = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.ok()?;
+        // SAFETY: `raw` is a NUL-terminated wide string from the shell.
+        let text = unsafe { raw.to_string() }.ok();
+        // SAFETY: frees the string the shell allocated, once.
+        unsafe { CoTaskMemFree(Some(raw.0.cast_const().cast())) };
+        text
+    }
+}

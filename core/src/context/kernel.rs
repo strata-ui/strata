@@ -693,6 +693,19 @@ impl Kernel {
             opcode::INPUT_REPLACE => self.input_replace(batch, r),
             opcode::CLIPBOARD_WRITE => self.clipboard_write(batch, r),
             opcode::SHOW_CONTEXT_MENU => self.show_context_menu(r),
+            // spec 06.9, 17.5: platform services
+            opcode::BLUR => self.blur_command(r),
+            opcode::OPEN_URI => self.open_uri(batch, r),
+            opcode::REVEAL_IN_FILE_MANAGER => self.reveal(batch, r),
+            opcode::TASKBAR_PROGRESS => self.taskbar_progress(r),
+            opcode::MESSAGE_BOX => self.message_box(batch, r),
+            opcode::FILE_DIALOG => self.file_dialog(batch, r),
+            opcode::NOTIFY | opcode::NOTIFY_WITHDRAW | opcode::HAPTIC => {
+                let name = opcode::name(r.opcode).unwrap_or("service");
+                let d = Self::service_unsupported(&r, name);
+                self.report(st, index, r.opcode, &d);
+                Ok(())
+            }
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -1340,6 +1353,7 @@ mod render_pass;
 pub(super) mod resources;
 mod scroll;
 mod scroll_input;
+mod services;
 mod text_pass;
 mod theme;
 mod titlebar;
