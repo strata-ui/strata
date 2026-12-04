@@ -2,7 +2,7 @@ strata-template version=1
 
 // Tabs (spec 21.4): value; the Tab instances go into `tabs`, the content into `panel`
 template "Tabs" {
-    role "tab_list"
+    role "group"
     param "value" type="string" default="" id=0x83C0
     behavior "choice_group" param="value"
     slot "tabs"
@@ -11,10 +11,10 @@ template "Tabs" {
     root {
         set flex_direction="column"
         node "slot" name="tabs" {
-            set flex_direction="row" gap_column="token(spacing/xs)" border_color="token(border/default)" border_width="0 0 1px 0"
+            set role="tab_list" flex_direction="row" gap_column="token(spacing/xs)" border_color="token(border/default)" border_width="0 0 1px 0"
         }
         node "slot" name="panel" {
-            set padding_top="token(spacing/md)"
+            set role="tab_panel" padding_top="token(spacing/md)"
         }
     }
 }

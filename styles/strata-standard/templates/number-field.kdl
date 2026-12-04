@@ -15,7 +15,7 @@ template "NumberField" {
         set flex_direction="row" align_items="stretch" width="120px" height="32px"
         set corner_radius="token(radius/md)" border_width="1px" background_color="token(bg/surface)" overflow="clip"
         bind border_color="focus_within || focus ? token(accent/default) : token(border/strong)"
-        bind value_text="format('{}', value)"
+        bind value_text="format('{}', value)" value_now="value" value_min="min" value_max="max"
 
         node "text" part="value" {
             set flex_grow=1 padding_left="token(spacing/sm)" align_self="center" style="token(type/body)" color="token(text/primary)"

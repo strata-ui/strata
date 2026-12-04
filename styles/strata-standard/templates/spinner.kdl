@@ -6,6 +6,7 @@ template "Spinner" {
     param "size" type="string" default="md" id=0x8480
 
     root {
+        set label="Loading"
         bind width="size == 'sm' ? 16 : (size == 'lg' ? 32 : 24)"
         bind height="size == 'sm' ? 16 : (size == 'lg' ? 32 : 24)"
         node "path" part="track" {

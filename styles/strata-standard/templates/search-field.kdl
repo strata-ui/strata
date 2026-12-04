@@ -11,6 +11,7 @@ template "SearchField" {
         set flex_direction="row" align_items="center" gap_column="token(spacing/xs)" width="240px" height="32px"
         set padding_left="token(spacing/sm)" padding_right="token(spacing/sm)"
         set corner_radius="token(radius/full)" background_color="token(bg/subtle)" border_width="1px"
+        bind label="placeholder"
         bind border_color="focus_within ? token(accent/default) : token(bg/subtle)"
         node "path" part="glass" {
             set width="14px" height="14px" view_box="0 0 14 14" path_data="M6 1A5 5 0 1 0 6 11A5 5 0 1 0 6 1ZM9.5 9.5L13 13"
