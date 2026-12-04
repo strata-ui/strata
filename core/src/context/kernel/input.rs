@@ -246,7 +246,9 @@ impl Kernel {
                 let c = self.words(slot, prop::CURSOR)[0];
                 if c != cursor::DEFAULT {
                     Some(c)
-                } else if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input) {
+                } else if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input)
+                    && !self.disabled(slot)
+                {
                     Some(cursor::TEXT)
                 } else {
                     None
@@ -265,6 +267,20 @@ impl Kernel {
                 window,
                 crate::platform::WindowRequest::SetCursor(wanted),
             ));
+        }
+    }
+
+    /// Finds the cursor again under a pointer that did not move when layout, the tree or a
+    /// `cursor` property changed (spec 13.6).
+    pub(super) fn refresh_cursors(&mut self) {
+        if !std::mem::take(&mut self.cursor_dirty) || self.cursor_at.is_empty() {
+            return;
+        }
+        let mut at: Vec<(u32, [f32; 2])> = self.cursor_at.iter().map(|(w, p)| (*w, *p)).collect();
+        at.sort_unstable_by_key(|(w, _)| *w);
+        for (window, p) in at {
+            let path = self.path(self.hit_test(window, p));
+            self.update_cursor(window, &path);
         }
     }
 
@@ -436,7 +452,14 @@ impl Kernel {
         if input.pointer_type != pointer_type::TOUCH || input.kind == host_pointer_kind::LEAVE {
             self.hover(id, &path);
         }
-        if input.pointer_type == pointer_type::MOUSE {
+        // a mouse or a hovering pen shows a cursor; its place is kept to find the cursor again
+        // when the content under it changes (spec 13.6)
+        if input.pointer_type != pointer_type::TOUCH {
+            if input.kind == host_pointer_kind::LEAVE {
+                self.cursor_at.remove(&input.window);
+            } else {
+                self.cursor_at.insert(input.window, input.position);
+            }
             self.update_cursor(input.window, &path);
         }
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
