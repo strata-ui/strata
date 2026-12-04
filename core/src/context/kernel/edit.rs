@@ -42,7 +42,8 @@ const NAMED_KEYS: u32 = 0x0011_0000;
 /// One undo step: the content and selection before an edit.
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
-    text: String,
+    /// Shared, so a `STRICT` snapshot of the history copies no text.
+    text: std::sync::Arc<str>,
     selection: (u32, u32),
 }
 
@@ -139,7 +140,7 @@ impl Kernel {
     }
 
     /// The content the app sees: the real text of a password input.
-    fn input_text(&self, id: u32) -> String {
+    pub(super) fn input_text(&self, id: u32) -> String {
         if let Some(secret) = self.inputs.map.get(&id).and_then(|i| i.secret.clone()) {
             return secret;
         }
@@ -192,12 +193,13 @@ impl Kernel {
         }
     }
 
-    fn content(&self, id: u32) -> Option<(String, (u32, u32))> {
+    pub(super) fn content(&self, id: u32) -> Option<(String, (u32, u32))> {
         self.text.get().and_then(|t| t.borrow().edit_content(id))
     }
 
-    /// Applies an edit and records it: undo step, password mirror, `TEXT_CHANGED`.
-    fn input_apply(&mut self, slot: Slot, op: Edit<'_>, kind: Kind) {
+    /// Applies an edit and records it: undo step, password mirror, `TEXT_CHANGED`. `real` is
+    /// the real text of an insertion into a password input, whose editor gets bullets.
+    fn input_apply(&mut self, slot: Slot, op: Edit<'_>, kind: Kind, real: &str) {
         self.input_ready(slot);
         let id = self.nodes.id(slot).0;
         let Some((before, sel_before)) = self.content(id) else {
@@ -212,21 +214,37 @@ impl Kernel {
         let Some((after, sel_after)) = self.content(id) else {
             return;
         };
-        if after == before {
-            return;
-        }
-        // a password input mirrors the edit on its real text: one bullet per code point
-        if self.password(slot) {
-            let removed = cps(&before).saturating_sub(cps(&after) - inserted_cps(op));
-            let start = sel_after.1.saturating_sub(inserted_cps(op));
-            let mut real = secret_before.clone();
-            let (a, b) = (byte_of(&real, start), byte_of(&real, start + removed));
-            let text = match op {
-                Edit::Insert(s) => s,
-                _ => "",
+        let changed = if self.password(slot) {
+            // bullets look alike: what changed follows from the edit itself, and the real
+            // text follows the editor (one bullet per code point)
+            let (lo, hi) = (
+                sel_before.0.min(sel_before.1),
+                sel_before.0.max(sel_before.1),
+            );
+            let (len_before, len_after) = (cps(&before), cps(&after));
+            let (start, removed, inserted) = if let Edit::Insert(_) = op {
+                // the selection was replaced by what the editor took of the insertion
+                let kept = len_before.saturating_sub(hi - lo);
+                (lo, hi - lo, len_after.saturating_sub(kept))
+            } else {
+                // a deletion leaves the caret where the removed range started
+                (sel_after.1, len_before.saturating_sub(len_after), 0)
             };
-            real.replace_range(a..b, text);
-            self.inputs.map.entry(id).or_default().secret = Some(real);
+            if removed == 0 && inserted == 0 {
+                false
+            } else {
+                let mut next = secret_before.clone();
+                let (x, y) = (byte_of(&next, start), byte_of(&next, start + removed));
+                let add: String = real.chars().take(inserted as usize).collect();
+                next.replace_range(x..y, &add);
+                self.inputs.map.entry(id).or_default().secret = Some(next);
+                true
+            }
+        } else {
+            after != before
+        };
+        if !changed {
+            return;
         }
         let now = self.now_ms();
         let state = self.inputs.map.entry(id).or_default();
@@ -236,7 +254,7 @@ impl Kernel {
                 .is_some_and(|(at, caret)| now - at <= TYPING_MS && caret == sel_before.1);
         if !merge {
             state.undo.push(Snapshot {
-                text: secret_before,
+                text: secret_before.into(),
                 selection: sel_before,
             });
             if state.undo.len() > UNDO_STEPS {
@@ -263,16 +281,17 @@ impl Kernel {
         self.layout_touch(slot, Some(prop::VALUE));
     }
 
-    /// Text the user typed or pasted, filtered by kind and `max_length`.
-    fn input_insert(&mut self, slot: Slot, text: &str, kind: Kind) {
-        if self.words(slot, prop::READ_ONLY)[0] != 0 {
+    /// Text the user typed or pasted, filtered by kind and `max_length`; text of the app
+    /// (`INPUT_REPLACE`) keeps everything but line breaks in single-line inputs.
+    fn input_insert(&mut self, slot: Slot, text: &str, kind: Kind, from_app: bool) {
+        if !from_app && self.words(slot, prop::READ_ONLY)[0] != 0 {
             return;
         }
         let input_kind = self.words(slot, prop::INPUT_KIND)[0];
         let filtered: String = match input_kind {
             input_kind::MULTILINE => text.to_owned(),
             // digits, sign, decimal separator and exponent
-            input_kind::NUMBER => text
+            input_kind::NUMBER if !from_app => text
                 .chars()
                 .filter(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | ',' | 'e' | 'E'))
                 .collect(),
@@ -285,10 +304,10 @@ impl Kernel {
         let id = self.nodes.id(slot).0;
         self.input_ready(slot);
         let max = self.words(slot, prop::MAX_LENGTH)[0];
-        let filtered = if max > 0 {
+        let filtered = if max > 0 && !from_app {
             let (len, (a, f)) = self.content(id).map_or((0, (0, 0)), |(t, s)| (cps(&t), s));
             let selected = a.max(f) - a.min(f);
-            let room = max.saturating_sub(len - selected);
+            let room = max.saturating_sub(len.saturating_sub(selected));
             filtered.chars().take(room as usize).collect()
         } else {
             filtered
@@ -296,32 +315,12 @@ impl Kernel {
         if filtered.is_empty() {
             return;
         }
-        let shown = if self.password(slot) {
-            BULLET.to_string().repeat(filtered.chars().count())
-        } else {
-            filtered.clone()
-        };
         if self.password(slot) {
-            // the mirror needs the real text of the insertion
-            self.input_apply_password_insert(slot, &shown, &filtered, kind);
+            let shown = BULLET.to_string().repeat(filtered.chars().count());
+            self.input_apply(slot, Edit::Insert(&shown), kind, &filtered);
         } else {
-            self.input_apply(slot, Edit::Insert(&shown), kind);
+            self.input_apply(slot, Edit::Insert(&filtered), kind, "");
         }
-    }
-
-    fn input_apply_password_insert(&mut self, slot: Slot, shown: &str, real: &str, kind: Kind) {
-        let id = self.nodes.id(slot).0;
-        let Some((_, (a, f))) = self.content(id) else {
-            return;
-        };
-        let secret = self.input_text(id);
-        let (lo, hi) = (a.min(f), a.max(f));
-        self.input_apply(slot, Edit::Insert(shown), kind);
-        let mut next = secret;
-        let (x, y) = (byte_of(&next, lo), byte_of(&next, hi));
-        next.replace_range(x..y, real);
-        self.inputs.map.entry(id).or_default().secret = Some(next);
-        self.input_stored(slot);
     }
 
     /// Stage 2 of spec 08.5: editing keys of the focused input; true when consumed.
@@ -366,7 +365,7 @@ impl Kernel {
             _ => None,
         };
         if let Some(op) = op {
-            self.input_apply(slot, op, Kind::Discrete);
+            self.input_apply(slot, op, Kind::Discrete, "");
             self.input_moved(node);
             return true;
         }
@@ -374,26 +373,27 @@ impl Kernel {
         match logical {
             key::BACKSPACE | key::DELETE if read_only => true,
             key::BACKSPACE => {
-                let op = if has(word) {
-                    Edit::BackspaceWord
-                } else {
-                    Edit::Backspace
+                // a password input hides its word boundaries: the whole line start goes
+                let op = match (has(word), self.password(slot)) {
+                    (true, true) => Edit::DeleteToLineStart,
+                    (true, false) => Edit::BackspaceWord,
+                    _ => Edit::Backspace,
                 };
-                self.input_apply(slot, op, Kind::Discrete);
+                self.input_apply(slot, op, Kind::Discrete, "");
                 true
             }
             key::DELETE => {
-                let op = if has(word) {
-                    Edit::DeleteWord
-                } else {
-                    Edit::Delete
+                let op = match (has(word), self.password(slot)) {
+                    (true, true) => Edit::DeleteToLineEnd,
+                    (true, false) => Edit::DeleteWord,
+                    _ => Edit::Delete,
                 };
-                self.input_apply(slot, op, Kind::Discrete);
+                self.input_apply(slot, op, Kind::Discrete, "");
                 true
             }
             key::ENTER => self.input_enter(slot, node, has(primary)),
             _ if has(primary) && letter('a') => {
-                self.input_apply(slot, Edit::SelectAll, Kind::Discrete);
+                self.input_apply(slot, Edit::SelectAll, Kind::Discrete, "");
                 true
             }
             _ if has(primary) && (letter('c') || letter('x')) => {
@@ -403,7 +403,7 @@ impl Kernel {
                     if !selected.is_empty() {
                         self.inputs.clipboard = selected;
                         if letter('x') && !read_only {
-                            self.input_apply(slot, Edit::Backspace, Kind::Discrete);
+                            self.input_apply(slot, Edit::Backspace, Kind::Discrete, "");
                         }
                     }
                 }
@@ -411,7 +411,7 @@ impl Kernel {
             }
             _ if has(primary) && letter('v') => {
                 let text = self.inputs.clipboard.clone();
-                self.input_insert(slot, &text, Kind::Discrete);
+                self.input_insert(slot, &text, Kind::Discrete, false);
                 true
             }
             _ if has(primary) && letter('z') && !shift => {
@@ -443,7 +443,7 @@ impl Kernel {
         let multiline = self.words(slot, prop::INPUT_KIND)[0] == input_kind::MULTILINE;
         let submit = self.words(slot, prop::SUBMIT_ON_ENTER)[0] != 0;
         if multiline && !primary {
-            self.input_insert(slot, "\n", Kind::Discrete);
+            self.input_insert(slot, "\n", Kind::Discrete, false);
             return true;
         }
         if submit {
@@ -470,7 +470,7 @@ impl Kernel {
     fn input_undo(&mut self, slot: Slot, undo: bool) {
         let id = self.nodes.id(slot).0;
         let current = Snapshot {
-            text: self.input_text(id),
+            text: self.input_text(id).into(),
             selection: self.content(id).map_or((0, 0), |(_, s)| s),
         };
         let state = self.inputs.map.entry(id).or_default();
@@ -511,7 +511,7 @@ impl Kernel {
             return;
         };
         if self.is_input(slot) {
-            self.input_insert(slot, text, Kind::Typing);
+            self.input_insert(slot, text, Kind::Typing, false);
         } else if self.words(slot, prop::EVENTS)[0] & event_mask::TEXT_INPUT != 0 {
             // spec 08: committed text for custom editors
             let mut e = Event::new(event_type::TEXT_INPUT);
@@ -546,6 +546,11 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return;
         };
+        if matches!(kind, host_pointer_kind::UP | host_pointer_kind::CANCEL)
+            && let Some(s) = self.inputs.map.get_mut(&node)
+        {
+            s.dragging = false;
+        }
         if !self.is_input(slot) || self.disabled(slot) {
             return;
         }
@@ -592,12 +597,12 @@ impl Kernel {
                     _ if shift => Edit::ExtendTo(point),
                     _ => Edit::Place(point),
                 };
-                self.input_apply(slot, op, Kind::Discrete);
+                self.input_apply(slot, op, Kind::Discrete, "");
                 self.input_moved(node);
             }
             host_pointer_kind::MOVE => {
                 if self.inputs.map.get(&node).is_some_and(|s| s.dragging) {
-                    self.input_apply(slot, Edit::ExtendTo(point), Kind::Discrete);
+                    self.input_apply(slot, Edit::ExtendTo(point), Kind::Discrete, "");
                 }
             }
             host_pointer_kind::UP | host_pointer_kind::CANCEL => {
@@ -639,7 +644,7 @@ impl Kernel {
             return;
         };
         if keyboard && self.is_input(slot) && self.words(slot, prop::SELECT_ON_FOCUS)[0] != 0 {
-            self.input_apply(slot, Edit::SelectAll, Kind::Discrete);
+            self.input_apply(slot, Edit::SelectAll, Kind::Discrete, "");
         }
     }
 
@@ -706,11 +711,12 @@ impl Kernel {
             t.borrow_mut()
                 .edit(r.node, &style, multiline, width, Edit::Select(r.a, r.b));
         }
+        // an edit of the app: read_only, the number filter and max_length are for the user
         let text = text.to_owned();
         if text.is_empty() {
-            self.input_apply(slot, Edit::Backspace, Kind::Discrete);
+            self.input_apply(slot, Edit::DeleteSelection, Kind::Discrete, "");
         } else {
-            self.input_insert(slot, &text, Kind::Discrete);
+            self.input_insert(slot, &text, Kind::Discrete, true);
         }
         Ok(())
     }
@@ -731,12 +737,17 @@ impl Kernel {
     /// `TEXT_CHANGED`, `SELECTION_CHANGED` and `SUBMIT` of this frame, at most once per
     /// input (spec 12.7); also keeps the caret of single-line inputs in view.
     pub(super) fn input_events(&mut self) {
+        self.input_changes();
+        // after the content it submits (spec 12.7)
         for node in std::mem::take(&mut self.inputs.submits) {
             let mut e = Event::new(event_type::SUBMIT);
             e.node = node;
             e.node_bound = true;
             self.events.push(e);
         }
+    }
+
+    fn input_changes(&mut self) {
         if self.inputs.map.is_empty() {
             return;
         }
@@ -759,7 +770,7 @@ impl Kernel {
                 e.data = Some(Payload::plain(self.input_text(id).as_bytes()));
                 self.events.push(e);
             }
-            let Some((_, (a, f))) = self.content(id) else {
+            let Some((a, f)) = self.text.get().and_then(|t| t.borrow().edit_selection(id)) else {
                 continue;
             };
             let sel = (a.min(f), a.max(f));
@@ -889,13 +900,5 @@ impl Kernel {
         if let Some(t) = self.text.get() {
             t.borrow_mut().editors_restore(saved.1);
         }
-    }
-}
-
-/// Code points an edit inserts.
-fn inserted_cps(op: Edit<'_>) -> u32 {
-    match op {
-        Edit::Insert(s) => cps(s),
-        _ => 0,
     }
 }

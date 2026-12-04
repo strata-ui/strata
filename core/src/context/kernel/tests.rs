@@ -498,3 +498,43 @@ fn window_roles_and_resize_borders_reach_the_platform() {
         ]
     );
 }
+
+#[test]
+fn a_huge_paste_into_a_password_input_keeps_bullets_and_text_in_step() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::INPUT);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.set(
+        2,
+        prop::INPUT_KIND,
+        0,
+        [enums::input_kind::PASSWORD, 0, 0, 0],
+    );
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::FOCUS, 0, 2, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(crate::platform::PlatformEvent::FocusChanged(1, true));
+    // each bullet takes 3 bytes, so the editor's 1 MiB limit cuts the bullets first
+    let text = "a".repeat(400_000);
+    for batch in 2..4 {
+        let mut paste = Buf::new(batch);
+        paste.flags = flags::QUIET;
+        let [offset, length] = paste.data(text.as_bytes());
+        paste.rec(opcode::HOST_TEXT, 0, 1, 0, 0, [offset, length, 0, 0]);
+        k.apply(&Batch::new(&paste.bytes()).unwrap());
+    }
+    let id = 2;
+    let (shown, _) = k.content(id).unwrap();
+    let real = k.input_text(id);
+    assert_eq!(shown.chars().count(), real.chars().count());
+    assert!(shown.len() <= 1 << 20 && real.len() < 400_000);
+}
