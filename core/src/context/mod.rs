@@ -139,8 +139,8 @@ struct Shared {
     recorder: Mutex<Option<record::Recorder>>,
     /// `STRATA_TRACE` (spec 27.4); `None` without one or after a write failed.
     tracer: Mutex<Option<trace::Tracer>>,
-    /// A trace was started: the stages are timed.
-    tracing: bool,
+    /// A trace runs: the stages are timed. Off again after a write failed.
+    tracing: AtomicBool,
 }
 
 impl std::fmt::Debug for Shared {
@@ -257,7 +257,7 @@ impl Context {
             loader,
             images: Mutex::default(),
             recorder: Mutex::new(recorder),
-            tracing: tracer.is_some(),
+            tracing: AtomicBool::new(tracer.is_some()),
             tracer: Mutex::new(tracer),
         };
         Ok(Self {
@@ -334,7 +334,7 @@ impl Context {
             self.report(&mut reports)?;
             // stage 2: apply pending batches in arrival order (spec 10.1)
             let batches = self.take_pending()?;
-            let begin = Instant::now();
+            let begin = self.trace_now();
             let mut kernel = self.kernel()?;
             for batch in &batches {
                 kernel.apply(batch);
@@ -350,15 +350,17 @@ impl Context {
             }
             self.shared.loader.start(jobs, &mut done);
             done.extend(self.shared.loader.finished());
+            let loaded = done.len();
             for result in done {
                 self.record_resource(&result);
                 kernel.finish_load(result);
             }
             drop(kernel);
-            if !batches.is_empty() {
+            // applying and the loads that finished: nothing to show when both were empty
+            if !batches.is_empty() || loaded > 0 {
                 self.trace_span("apply", begin);
             }
-            let begin = Instant::now();
+            let begin = self.trace_now();
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
             // spec 15.5: animations advance to the time of this frame, before layout reads them
@@ -367,14 +369,14 @@ impl Context {
             kernel.tick_scroll();
             self.trace_span("platform and animation", begin);
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
-            let begin = Instant::now();
+            let begin = self.trace_now();
             kernel.layout();
             self.trace_span("layout", begin);
-            let begin = Instant::now();
+            let begin = self.trace_now();
             let drawings = kernel.scenes();
             self.trace_span("scene", begin);
             if !drawings.is_empty() {
-                let begin = Instant::now();
+                let begin = self.trace_now();
                 drop(kernel);
                 let mut images = self
                     .shared
@@ -449,16 +451,25 @@ impl Context {
         }
     }
 
+    /// The start of a stage, only while a trace runs: no clock read on the frame path
+    /// otherwise.
+    fn trace_now(&self) -> Option<Instant> {
+        self.shared
+            .tracing
+            .load(Ordering::Relaxed)
+            .then(Instant::now)
+    }
+
     /// One stage of the frame in the trace (spec 27.4 `STRATA_TRACE`).
-    fn trace_span(&self, name: &str, begin: Instant) {
-        if self.shared.tracing {
+    fn trace_span(&self, name: &str, begin: Option<Instant>) {
+        if let Some(begin) = begin {
             self.with_tracer(|t| t.span(name, begin));
         }
     }
 
     /// The end of a frame: its event count, then the trace goes to disk.
     fn trace_frame(&self, events: u32) {
-        if self.shared.tracing {
+        if self.shared.tracing.load(Ordering::Relaxed) {
             self.with_tracer(|t| t.counter("events", u64::from(events)) && t.flush());
         }
     }
@@ -473,6 +484,7 @@ impl Context {
             && !write(tracer)
         {
             *slot = None;
+            self.shared.tracing.store(false, Ordering::Relaxed);
         }
     }
 
