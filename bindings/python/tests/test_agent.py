@@ -121,3 +121,80 @@ def test_an_agent_reads_the_tree_and_presses_a_button() -> None:
         finally:
             requests.put(None)
             pipe.close()
+
+
+def test_strata_mcp_operates_the_app() -> None:
+    """Spec 27.4 `strata-mcp`: an MCP client lists the app, finds a node and presses it."""
+    mcp = os.environ.get("STRATA_MCP")
+    if not (mcp and os.environ.get("STRATA_LIBRARY")):
+        msg = "STRATA_MCP and STRATA_LIBRARY are needed"
+        raise unittest.SkipTest(msg)
+    if sys.platform not in ("win32", "darwin") and "XDG_RUNTIME_DIR" not in os.environ:
+        msg = "no XDG_RUNTIME_DIR for the socket"
+        raise unittest.SkipTest(msg)
+    import subprocess  # noqa: PLC0415 - only this test starts a process
+
+    with Context(APP_ID, "Agent test", headless=True) as ctx:
+        batch = Batch(batch_id=1)
+        batch.create(node=1, a=ids.NodeType.WINDOW)
+        batch.create(node=2, a=ids.NodeType.BOX)
+        batch.set_role(2, ids.Role.BUTTON)
+        batch.set_label(2, "Save")
+        batch.set_test_id(2, "save")
+        batch.set_activatable(2, value=True)
+        batch.append(node=1, a=2)
+        batch.set_agent_access(ids.APP_NODE_ID, ids.Checked.TRUE)
+        batch.window_action(node=1, a=ids.WindowAction.SHOW)
+        ctx.submit(batch)
+        events: list[Any] = list(ctx.frame(0))
+        server = subprocess.Popen(  # noqa: S603 - the built tool under test
+            [mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        assert server.stdin is not None
+        assert server.stdout is not None
+        stdout = server.stdout
+        answers: queue.Queue[dict[str, Any]] = queue.Queue()
+        threading.Thread(
+            target=lambda: [answers.put(json.loads(line)) for line in iter(stdout.readline, b"")],
+            daemon=True,
+        ).start()
+
+        def call(request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+            assert server.stdin is not None
+            body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            server.stdin.write(json.dumps(body).encode() + b"\n")
+            server.stdin.flush()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                # the app answers its endpoint inside its frames
+                events.extend(ctx.frame(0))
+                try:
+                    answer = answers.get(timeout=0.01)
+                except queue.Empty:
+                    continue
+                if answer.get("id") == request_id:
+                    return answer
+            raise AssertionError(method)
+
+        def tool(request_id: int, name: str, arguments: dict[str, Any]) -> Any:
+            result = call(request_id, "tools/call", {"name": name, "arguments": arguments})
+            assert not result["result"]["isError"], result
+            return json.loads(result["result"]["content"][0]["text"])
+
+        try:
+            call(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
+            apps = tool(2, "list_apps", {})
+            mine = [a for a in apps if a.get("app_id") == APP_ID]
+            assert len(mine) == 1, apps
+            app = mine[0]["app"]
+            found = tool(3, "find_nodes", {"app": app, "test_id": "save"})
+            assert [n["id"] for n in found] == [2]
+            assert tool(4, "act", {"app": app, "id": 2, "action": "click"}) is True
+            for _ in range(10):
+                events.extend(ctx.frame(0))
+            assert any(
+                e.type == ids.EventType.ACTIVATE and e.a == ids.ActivateSource.AGENT for e in events
+            )
+        finally:
+            server.stdin.close()
+            server.wait(timeout=10)

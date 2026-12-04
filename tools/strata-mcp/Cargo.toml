@@ -1,0 +1,15 @@
+[package]
+name = "strata-mcp"
+description = "strata-mcp (spec 27.4, 18.7): an MCP server that lets AI assistants read and operate running Strata apps through their agent endpoints."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# MCP and the agent endpoint both speak JSON-RPC 2.0
+serde_json.workspace = true
+
+[lints]
+workspace = true
