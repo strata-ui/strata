@@ -30,16 +30,23 @@ pub(super) struct WindowModel {
     /// normal state (spec 09.3 `window_geometry`).
     pub(super) position: Option<[f32; 2]>,
     pub(super) size: Option<[f32; 2]>,
-    /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync.
-    pub(super) restore: Option<super::displays::Geometry>,
+    /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync, with the [`field`] bits
+    /// of it that no later property change replaced.
+    pub(super) restore: Option<(super::displays::Geometry, u32)>,
 }
 
 /// `spec` with a restored geometry in place of the properties (spec 06).
-fn restored(mut spec: WindowSpec, restore: Option<super::displays::Geometry>) -> WindowSpec {
-    if let Some(g) = restore {
-        spec.position = g.position;
-        spec.size = g.size;
-        spec.state = g.state;
+fn restored(mut spec: WindowSpec, restore: Option<(super::displays::Geometry, u32)>) -> WindowSpec {
+    if let Some((g, fields)) = restore {
+        if fields & field::POSITION != 0 {
+            spec.position = g.position;
+        }
+        if fields & field::SIZE != 0 {
+            spec.size = g.size;
+        }
+        if fields & field::STATE != 0 {
+            spec.state = g.state;
+        }
     }
     spec
 }
@@ -102,6 +109,10 @@ impl Kernel {
             && let Some(model) = self.windows.get_mut(&self.nodes.id(slot).0)
         {
             model.changed |= bits;
+            // a property set after WINDOW_RESTORE_GEOMETRY wins (spec 03.6: record order)
+            if let Some((_, fields)) = &mut model.restore {
+                *fields &= !bits;
+            }
         }
     }
 

@@ -132,9 +132,11 @@ fn fit_into(mut g: Geometry, area: [f32; 4]) -> Geometry {
     } else {
         area[1]
     };
+    // min, then max: rounding may put the far edge a hair before the near one, where
+    // `clamp` would panic
     g.position = [
-        x.clamp(area[0], area[0] + area[2] - g.size[0]),
-        y.clamp(area[1], area[1] + area[3] - g.size[1]),
+        x.min(area[0] + area[2] - g.size[0]).max(area[0]),
+        y.min(area[1] + area[3] - g.size[1]).max(area[1]),
     ];
     g
 }
@@ -243,16 +245,31 @@ impl Kernel {
             )
         })?;
         if let Some(list) = &self.monitors {
-            let present = list.iter().any(|m| m.id == g.display);
-            if !present && let Some(primary) = list.iter().find(|m| m.primary) {
-                g = fit_into(g, primary.work_area);
+            let bits = |b: [f32; 4]| b.map(f32::to_bits);
+            match list.iter().find(|m| m.id == g.display) {
+                // its display is still there and unchanged: as saved
+                Some(m) if bits(m.bounds) == bits(g.display_bounds) => {}
+                // the display changed (resolution, arrangement): kept inside it
+                Some(m) => g = fit_into(g, m.work_area),
+                // spec 06: gone, so fully onto the primary display
+                None => {
+                    if let Some(primary) = list.iter().find(|m| m.primary) {
+                        g = fit_into(g, primary.work_area);
+                    }
+                }
             }
         }
         if let Some(model) = self.windows.get_mut(&r.node) {
-            model.restore = Some(g);
-            model.changed |= crate::platform::field::POSITION
+            let fields = crate::platform::field::POSITION
                 | crate::platform::field::SIZE
                 | crate::platform::field::STATE;
+            model.restore = Some((g, fields));
+            model.changed |= fields;
+            // the normal geometry, also for a window restored straight into maximized
+            model.size = Some(g.size);
+            if g.position.iter().all(|p| p.is_finite()) {
+                model.position = Some(g.position);
+            }
         }
         Ok(())
     }
@@ -303,6 +320,17 @@ mod tests {
             size: [2500.0, 400.0],
             ..sample()
         };
+        // a left taskbar of 44 px at scale 1.25: the far edge rounds below the near one
+        let area = [35.2, 0.0, 1500.8, 864.0];
+        let wide = fit_into(
+            Geometry {
+                position: [f32::NAN; 2],
+                size: [2000.0, 400.0],
+                ..sample()
+            },
+            area,
+        );
+        assert!(wide.position[0] >= area[0]);
         let fitted = fit_into(g, [0.0, 0.0, 1920.0, 1040.0]);
         assert_eq!(
             fitted.size.map(f32::to_bits),

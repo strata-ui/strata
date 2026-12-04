@@ -23,8 +23,8 @@
     }
   ],
   "expect": [
-    { "type": "WINDOW_RESIZED", "node": 1 },
     { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 2 },
+    { "type": "WINDOW_RESIZED", "node": 1 },
     { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 0 },
     { "type": "WINDOW_STATE_CHANGED", "node": 1, "a": 1 }
   ]

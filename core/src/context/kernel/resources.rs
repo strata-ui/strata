@@ -531,12 +531,12 @@ fn ready_event(id: u32, img: &Image) -> Event {
     e
 }
 
-/// `TEMPLATE_REGISTERED` with the `ParamList` of the file's first template (spec 04.4).
 /// The data of the `template_info` query: the `ParamList` registration reports.
 pub(super) fn template_info(id: u32, file: &resource::template::TemplateFile) -> Option<Payload> {
     registered_event(id, file).data
 }
 
+/// `TEMPLATE_REGISTERED` with the `ParamList` of the file's first template (spec 04.4).
 fn registered_event(id: u32, file: &resource::template::TemplateFile) -> Event {
     let mut e = Event::new(event_type::TEMPLATE_REGISTERED);
     e.node = id;

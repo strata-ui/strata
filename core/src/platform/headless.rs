@@ -66,15 +66,8 @@ impl Headless {
                     Some((_, state)) => (fields, *state),
                     None => (field::ALL, window_state::NORMAL),
                 };
-                if fields & field::SIZE != 0 {
-                    // headless windows have scale 1 and exactly the requested size
-                    out.push(PlatformEvent::Resized(id, spec.size, 1.0));
-                }
-                // and exactly the requested position
-                if fields & field::POSITION != 0 && spec.position.iter().all(|p| p.is_finite()) {
-                    out.push(PlatformEvent::Moved(id, spec.position));
-                }
-                // a changed window_state property is applied like the matching action
+                // a changed window_state property is applied like the matching action; the
+                // state comes first, as on the desktop, so a size belongs to the new state
                 let state = if fields & field::STATE != 0 {
                     spec.state
                 } else {
@@ -82,6 +75,14 @@ impl Headless {
                 };
                 if state != old_state {
                     out.push(PlatformEvent::StateChanged(id, state));
+                }
+                if fields & field::SIZE != 0 {
+                    // headless windows have scale 1 and exactly the requested size
+                    out.push(PlatformEvent::Resized(id, spec.size, 1.0));
+                }
+                // and exactly the requested position
+                if fields & field::POSITION != 0 && spec.position.iter().all(|p| p.is_finite()) {
+                    out.push(PlatformEvent::Moved(id, spec.position));
                 }
                 self.windows.insert(id, (spec, state));
             }
