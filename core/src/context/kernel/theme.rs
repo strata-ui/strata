@@ -79,7 +79,8 @@ impl Kernel {
     /// Whether the style or a mode changed since the instances were last resolved.
     pub(super) fn theme_changed(&mut self) -> bool {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.style_resource().hash(&mut h);
+        // by identity: the same resource ID with new contents counts as a new style
+        (Arc::as_ptr(&self.active_style()) as usize).hash(&mut h);
         if let Some(s) = self.nodes.slot(NodeId::APP) {
             self.text(s, prop::APP_STYLE_MODE).hash(&mut h);
         }

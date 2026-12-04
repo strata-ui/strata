@@ -1,6 +1,6 @@
 {
   "id": "kernel/theme-tokens",
-  "spec": "22-styles-themes.md#222-mode-selection",
+  "spec": "22-styles-themes.md#221-style-packages",
   "batches": [
     {
       "batch_id": 1,
@@ -194,6 +194,94 @@
           "kind": "property_value",
           "prop": "width",
           "request": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "style_mode",
+          "value": "dark"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 12
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "property_value",
+          "prop": "height",
+          "request": 12
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "corner_radius",
+          "request": 13
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "box_shadow",
+          "request": 14
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "font_family",
+          "request": 15
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "line_height",
+          "request": 16
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "visible",
+          "request": 17
         }
       ]
     }
@@ -404,6 +492,103 @@
       "v": [
         {
           "u32": 1107296256
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1101004800
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 13,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1082130432
+        },
+        {
+          "u32": 1082130432
+        },
+        {
+          "u32": 1082130432
+        },
+        {
+          "u32": 1082130432
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 14,
+      "a": 0,
+      "data_u32": [
+        1,
+        0,
+        1065353216,
+        1077936128,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 15,
+      "a": 0,
+      "data_u32": [
+        2,
+        5
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 16,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1105199104
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        },
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 17,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
         },
         {
           "u32": 0

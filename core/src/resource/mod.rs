@@ -196,6 +196,7 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
                     return Err(LoadError::Decode(format!("unknown base style `{other}`")));
                 }
             };
+            merged.check_modes().map_err(LoadError::Decode)?;
             Ok(Loaded::Style(Arc::new(merged)))
         }
         resource_kind::FONT => {

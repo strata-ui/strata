@@ -6,6 +6,7 @@ template "Themed" {
 
     root {
         set width="token(spacing/2xl)" background_color="token(bg/canvas)" box_shadow="token(shadow/sm)"
+        set corner_radius="token(radius/sm)" visible="token(bg/canvas)"
         set style="token(type/title)"
         bind height="mode == 'dark' ? 20 : 10"
     }
