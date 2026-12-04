@@ -19,6 +19,8 @@ const HEADLESS: u32 = 1 << 1;
 /// Event buffer flag `MORE` (spec 03.2).
 const MORE: u16 = 1;
 const EVENT_BUFFER: usize = 1 << 20;
+/// The event buffer grows up to this size for events that do not fit.
+const MAX_EVENT_BUFFER: usize = 256 << 20;
 /// Spec 05.2: app node IDs.
 const LAST_ID: u32 = 0x7FFF_FFFF;
 /// `wait` gives up after this many frames without the answer.
@@ -115,7 +117,7 @@ impl Future for Query {
 }
 
 /// What the core shows for one element.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Mounted {
     node: u32,
     kind: u32,
@@ -205,7 +207,7 @@ impl<M: 'static> Reconciler<'_, M> {
                 .iter()
                 .find(|(p, s, _)| p == id && s == state)
                 .map(|(_, _, v)| v);
-            if before != Some(value) {
+            if !before.is_some_and(|b| b.same(value)) {
                 self.batch
                     .set_property(node, *id, value.as_value(), *state)?;
             }
@@ -340,7 +342,8 @@ pub struct App<A: Application> {
     closed: HashSet<u32>,
     had_windows: bool,
     dirty: bool,
-    running: bool,
+    /// [`App::quit`] was called or every window is gone; [`App::run`] returns at once.
+    stopped: bool,
 }
 
 impl<A: Application> fmt::Debug for App<A> {
@@ -389,7 +392,7 @@ impl<A: Application> App<A> {
             closed: HashSet::new(),
             had_windows: false,
             dirty: false,
-            running: false,
+            stopped: false,
         };
         app.render()?;
         Ok(app)
@@ -407,7 +410,8 @@ impl<A: Application> App<A> {
         &mut self.model
     }
 
-    /// The context, for commands the description does not cover.
+    /// The context, for commands the description does not cover. Dropping the app shuts it
+    /// down: clones and submitters taken from it fail with `ShutDown` afterwards.
     pub fn context(&self) -> &Context {
         &self.context
     }
@@ -435,24 +439,38 @@ impl<A: Application> App<A> {
     /// # Errors
     ///
     /// [`Error::WrongType`] for a property with a value of another type, [`Error::Core`]
-    /// when the submit fails, [`Error::IdsExhausted`].
+    /// when the submit fails, [`Error::IdsExhausted`]. After an error nothing changed: the
+    /// core shows what it showed, and the app still knows it.
     pub fn render(&mut self) -> Result<(), Error> {
-        self.dirty = false;
         let view = self.model.view();
-        let old = std::mem::take(&mut self.mounted);
+        // the diff works on copies; only a submitted batch makes them the app's state
+        let mut handlers = self.handlers.clone();
+        let mut next_id = self.next_id;
         let mut reconciler = Reconciler {
             batch: Batch::new(0, 0),
-            next_id: &mut self.next_id,
-            handlers: &mut self.handlers,
+            next_id: &mut next_id,
+            handlers: &mut handlers,
             destroyed: Vec::new(),
         };
-        let mounted = reconciler.children(0, old, view);
+        let mounted = reconciler.children(0, self.mounted.clone(), view);
         let Reconciler {
             mut batch,
             destroyed,
             ..
         } = reconciler;
-        self.mounted = mounted?;
+        // IDs stay monotonic even when this render fails (spec 05.2)
+        self.next_id = next_id;
+        let mounted = mounted?;
+        let bytes = batch.finish();
+        // header word 2: the record count
+        if bytes.get(8..12).is_some_and(|count| count != [0; 4]) {
+            batch.batch_id = self.next_batch;
+            self.next_batch = self.next_batch.wrapping_add(1);
+            self.context.submit(&batch.finish())?;
+        }
+        self.dirty = false;
+        self.mounted = mounted;
+        self.handlers = handlers;
         for node in destroyed {
             self.windows.remove(&node);
             self.closed.remove(&node);
@@ -463,13 +481,6 @@ impl<A: Application> App<A> {
                 self.had_windows = true;
             }
         }
-        let bytes = batch.finish();
-        // header word 2: the record count
-        if bytes.get(8..12).is_some_and(|count| count != [0; 4]) {
-            batch.batch_id = self.next_batch;
-            self.next_batch = self.next_batch.wrapping_add(1);
-            self.context.submit(&batch.finish())?;
-        }
         Ok(())
     }
 
@@ -479,6 +490,32 @@ impl<A: Application> App<A> {
     ///
     /// [`Error::Core`] when the submit fails, or what a due [`App::render`] reports.
     pub fn query(&mut self, kind: u32, node: u32, v: [u32; 4]) -> Result<Query, Error> {
+        self.query_data(kind, node, v, None)
+    }
+
+    /// [`App::query`] with a data area: `data` goes in, its `DataRef` into `v[2..3]`
+    /// (`text_measure`, `clipboard_read` with a MIME type, spec 09.3).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Core`] when the submit fails, or what a due [`App::render`] reports.
+    pub fn query_with_data(
+        &mut self,
+        kind: u32,
+        node: u32,
+        v: [u32; 2],
+        data: &[u8],
+    ) -> Result<Query, Error> {
+        self.query_data(kind, node, [v[0], v[1], 0, 0], Some(data))
+    }
+
+    fn query_data(
+        &mut self,
+        kind: u32,
+        node: u32,
+        mut v: [u32; 4],
+        data: Option<&[u8]>,
+    ) -> Result<Query, Error> {
         // a render still due goes first, so the query sees the nodes the view has now
         if self.dirty {
             self.render()?;
@@ -489,6 +526,11 @@ impl<A: Application> App<A> {
         self.queries.insert(request, query.clone());
         let mut batch = Batch::new(self.next_batch, 0);
         self.next_batch = self.next_batch.wrapping_add(1);
+        if let Some(data) = data {
+            let [offset, length] = batch.data(data);
+            v[2] = offset;
+            v[3] = length;
+        }
         batch.query(node, kind, request, v);
         self.context.submit(&batch.finish())?;
         Ok(query)
@@ -518,7 +560,21 @@ impl<A: Application> App<A> {
         let mut out = Vec::new();
         let mut timeout = timeout_ms;
         loop {
-            let written = self.context.frame(timeout, &mut self.buffer)?.written;
+            let written = match self.context.frame(timeout, &mut self.buffer) {
+                Ok(frame) => frame.written,
+                // spec 02.2: an event larger than the buffer stays queued; a larger buffer
+                // takes it
+                Err(strata::Error::InvalidArgument) if self.buffer.len() < MAX_EVENT_BUFFER => {
+                    self.buffer.resize(self.buffer.len() * 2, 0);
+                    timeout = 0;
+                    continue;
+                }
+                Err(error) => {
+                    // what earlier rounds read is delivered later
+                    self.pending.extend(out);
+                    return Err(error.into());
+                }
+            };
             let (flags, events) = read_events(self.buffer.get(..written).unwrap_or(&[]))?;
             out.extend(events);
             if flags & MORE == 0 {
@@ -577,7 +633,7 @@ impl<A: Application> App<A> {
         }
         // every window closed, or removed from the view
         if self.had_windows && self.windows.is_subset(&self.closed) {
-            self.running = false;
+            self.stopped = true;
         }
         Ok(())
     }
@@ -605,16 +661,15 @@ impl<A: Application> App<A> {
     ///
     /// The first error of a frame.
     pub fn run(&mut self) -> Result<(), Error> {
-        self.running = true;
-        while self.running {
+        while !self.stopped {
             self.step(-1)?;
         }
         Ok(())
     }
 
-    /// Ends [`App::run`] after the current frame.
+    /// Ends [`App::run`] after the current frame, or makes a later `run` return at once.
     pub fn quit(&mut self) {
-        self.running = false;
+        self.stopped = true;
     }
 }
 

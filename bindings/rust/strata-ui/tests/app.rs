@@ -13,7 +13,7 @@ use strata_binding::Batch;
 use strata_ui::ids::{
     event_type, host_pointer_kind, mouse_button, node_type, prop, query_kind, query_status,
 };
-use strata_ui::{App, Application, Element, Event, Key, button, label, window};
+use strata_ui::{App, Application, Element, Event, Key, PropValue, button, label, window};
 
 /// One context per process (spec 02.2): the tests take turns.
 static CORE: Mutex<()> = Mutex::new(());
@@ -208,4 +208,51 @@ fn waiting_for_a_query_keeps_other_events_and_queries_are_futures() {
     assert!(app.model().0.is_empty());
     app.step(-1).unwrap();
     assert_eq!(app.model().0, [go]);
+}
+
+struct Fallible {
+    broken: bool,
+    labels: usize,
+}
+
+impl Application for Fallible {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self) -> Vec<Element<()>> {
+        let mut w = window("Fallible").key("window");
+        if self.broken {
+            // `width` is a length: an f32 is the wrong type
+            w = w.set(prop::WIDTH, PropValue::F32(1.0));
+        }
+        vec![w.children((0..self.labels).map(|i| label(&format!("label {i:05}"))))]
+    }
+}
+
+#[test]
+fn a_failed_render_changes_nothing_and_big_events_grow_the_buffer() {
+    let _core = CORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = Fallible {
+        broken: false,
+        labels: 0,
+    };
+    let mut app = App::new("dev.strata.tests.ui", "UI test", true, model).unwrap();
+    let window = app.find(&Key::from("window")).unwrap();
+    app.model_mut().broken = true;
+    assert!(matches!(app.render(), Err(strata_ui::Error::WrongType(_))));
+    app.model_mut().broken = false;
+    app.render().unwrap();
+    // still the same window; no second one was created
+    assert_eq!(app.find(&Key::from("window")), Some(window));
+    // a semantics snapshot larger than the first event buffer of 1 MiB
+    app.model_mut().labels = 20_000;
+    app.render().unwrap();
+    // the labels and the window title
+    assert_eq!(names(&mut app, window).len(), 20_001);
+    app.quit();
+    // quit before run: run returns at once
+    app.run().unwrap();
 }
