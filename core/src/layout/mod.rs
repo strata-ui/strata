@@ -195,6 +195,8 @@ pub struct Layout {
     visits: usize,
     /// Deepest level seen below each window, for the stack Taffy needs.
     depths: IdMap<u32, usize>,
+    /// Each placed overlay's input and resolved anchor at its last pass.
+    overlays: IdMap<u32, (overlay::OverlayRoot, Rect)>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -221,6 +223,7 @@ impl Default for Layout {
             orphans: Vec::new(),
             visits: 0,
             depths: IdMap::default(),
+            overlays: IdMap::default(),
         }
     }
 }
@@ -391,6 +394,16 @@ impl Layout {
     ) -> Vec<(u32, Rect)> {
         // everything from a touched node up to its window must be visited again; the walk also
         // finds how deep the changes reach, for the stack Taffy needs
+        // overlays placed before and closed since (also off the UI thread) lose their places
+        let stale: Vec<u32> = self
+            .overlays
+            .keys()
+            .copied()
+            .filter(|id| !overlays.iter().any(|o| o.root == *id))
+            .collect();
+        for id in stale {
+            self.unplace_root(id);
+        }
         let mut on_path: IdMap<tf::NodeId, usize> = IdMap::default();
         let mut chain = Vec::new();
         for &n in &self.touched {
@@ -451,6 +464,7 @@ impl Layout {
             self.unplace(n);
         }
         self.windows.remove(&id);
+        self.overlays.remove(&id);
     }
 
     /// Removes the rectangles of `n` and its subtree.
@@ -487,16 +501,6 @@ impl Layout {
         } else {
             1.0
         };
-        // an overlay is placed against nodes that may have moved: it is always walked
-        let resized =
-            self.windows.insert(root, (size, scale)) != Some((size, scale)) || overlay.is_some();
-        let Some(top) = self.ensure(src, root) else {
-            return;
-        };
-        if !resized && !on_path.contains_key(&top) {
-            return;
-        }
-        let mut root_style = style::of(src, root);
         let anchor = overlay.map(|o| match o.anchor {
             overlay::Anchor::Rect(r) => r,
             overlay::Anchor::Node(id) => self.placed.get(&id).map_or(
@@ -509,6 +513,19 @@ impl Layout {
                 |p| p.rect,
             ),
         });
+        // an overlay is walked again when its anchor or its placement input changed
+        let moved = match (overlay, anchor) {
+            (Some(o), Some(a)) => self.overlays.insert(root, (o, a)) != Some((o, a)),
+            _ => false,
+        };
+        let resized = self.windows.insert(root, (size, scale)) != Some((size, scale)) || moved;
+        let Some(top) = self.ensure(src, root) else {
+            return;
+        };
+        if !resized && !on_path.contains_key(&top) {
+            return;
+        }
+        let mut root_style = style::of(src, root);
         let available = if let (Some(o), Some(anchor)) = (overlay, anchor) {
             // spec 16.5 step 4: an overlay sizes itself by its content, at most the area
             let limit = |d: tf::LengthPercentageAuto, v: f32| {

@@ -373,7 +373,7 @@ impl Kernel {
                     (self.cursors.clone(), self.cursor_at.clone()),
                     self.input_snapshot(),
                     self.embedding.clone(),
-                    self.instances_snapshot(),
+                    (self.instances_snapshot(), self.overlays.clone()),
                 ),
             )
         });
@@ -409,7 +409,8 @@ impl Kernel {
             (self.cursors, self.cursor_at) = queries.7;
             self.input_restore(queries.8);
             self.embedding = queries.9;
-            self.instances_restore(queries.10);
+            self.instances_restore(queries.10.0);
+            self.overlays = queries.10.1;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -631,6 +632,10 @@ impl Kernel {
 
     fn destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.not_app(r.node)?;
+        // an open overlay closes while its node can still say where focus goes back
+        if self.nodes.node_type(slot) == Some(NodeType::Overlay) {
+            self.overlay_destroying(r.node);
+        }
         self.layout_rechild(self.nodes.parent(slot));
         let gone = self.nodes.destroy(slot);
         self.forget(&gone);
