@@ -190,4 +190,10 @@ fn keyframes_decode_and_reject_bad_data() {
     let mut huge = keyframes_bytes(0, &[0.0]);
     huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(bad(&huge));
+    // unknown easing, a NaN parameter and a reserved word
+    for (at, word) in [(12usize, 99u32), (16, f32::NAN.to_bits()), (48, 1)] {
+        let mut b = keyframes_bytes(0, &[0.0]);
+        b[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        assert!(bad(&b), "word at {at}");
+    }
 }

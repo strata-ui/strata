@@ -95,6 +95,37 @@
               ]
             ]
           }
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 53,
+          "kind": "keyframes",
+          "keyframes": {
+            "type": 1,
+            "frames": [
+              [
+                0,
+                [
+                  0,
+                  0
+                ],
+                "steps",
+                [
+                  2,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              [
+                1,
+                [
+                  10,
+                  0
+                ]
+              ]
+            ]
+          }
         }
       ]
     },
@@ -288,6 +319,429 @@
           "iterations": 0
         }
       ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 53,
+          "duration": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 17,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 35
+        }
+      ]
+    },
+    {
+      "batch_id": 18,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 7
+        }
+      ]
+    },
+    {
+      "batch_id": 19,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 20,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 52,
+          "duration": 100,
+          "iterations": 2,
+          "flags": "alternate|keep_final"
+        }
+      ]
+    },
+    {
+      "batch_id": 21,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 150
+        }
+      ]
+    },
+    {
+      "batch_id": 22,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 8
+        }
+      ]
+    },
+    {
+      "batch_id": 23,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 24,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 9
+        }
+      ]
+    },
+    {
+      "batch_id": 25,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 52,
+          "duration": 100,
+          "iterations": 2.5
+        }
+      ]
+    },
+    {
+      "batch_id": 26,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 225
+        }
+      ]
+    },
+    {
+      "batch_id": 27,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 28,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 29,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 52,
+          "duration": 100,
+          "delay": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 30,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 31,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 32,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 75
+        }
+      ]
+    },
+    {
+      "batch_id": 33,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 12
+        }
+      ]
+    },
+    {
+      "batch_id": 34,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 35,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "translate",
+          "value": [
+            1,
+            1
+          ]
+        },
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 52,
+          "duration": 100,
+          "flags": "keep_final"
+        }
+      ]
+    },
+    {
+      "batch_id": 36,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 37,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "STOP_ANIMATION",
+          "node": 2,
+          "prop": "translate"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 13
+        }
+      ]
+    },
+    {
+      "batch_id": 38,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 54,
+          "kind": "keyframes",
+          "keyframes": {
+            "type": 1,
+            "frames": [
+              [
+                0,
+                [
+                  0,
+                  0
+                ]
+              ],
+              [
+                1,
+                [
+                  8,
+                  4
+                ]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 54,
+          "duration": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 39,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "ANIMATE_KEYFRAMES",
+          "node": 2,
+          "prop": "translate",
+          "resource": 52,
+          "duration": 100
+        },
+        {
+          "op": "ANIMATE",
+          "node": 2,
+          "prop": "translate",
+          "value": [
+            1,
+            1
+          ],
+          "duration": 100,
+          "easing": "linear"
+        }
+      ]
+    },
+    {
+      "batch_id": 40,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
     }
   ],
   "expect": [
@@ -303,6 +757,10 @@
     {
       "type": "RESOURCE_READY",
       "node": 52
+    },
+    {
+      "type": "RESOURCE_READY",
+      "node": 53
     },
     {
       "type": "QUERY_RESULT",
@@ -399,6 +857,151 @@
       "type": "BATCH_APPLIED",
       "a": 13,
       "b": 3
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 0
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        4,
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 0
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        8,
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 0,
+      "v": [
+        2,
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 0
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
+      "a": 0,
+      "v": [
+        4,
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 0
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 13,
+      "a": 0,
+      "v": [
+        8,
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "UNKNOWN_RESOURCE",
+      "a": 1,
+      "node": 2
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 38,
+      "b": 1
+    },
+    {
+      "type": "RESOURCE_READY",
+      "node": 54
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 1
+    },
+    {
+      "type": "ANIMATION_END",
+      "node": 2,
+      "a": 512,
+      "b": 0
     }
   ]
 }

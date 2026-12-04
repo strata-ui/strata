@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::schema::enums::{pixel_format, resource_kind};
+use crate::schema::enums::{easing, pixel_format, resource_kind};
 
 /// Largest image edge (spec 05.7); larger images are scaled down while decoding.
 pub const MAX_IMAGE_EDGE: u32 = 16384;
@@ -123,10 +123,17 @@ fn decode_keyframes(bytes: &[u8]) -> Result<Loaded, LoadError> {
             return Err(bad("offsets must ascend within 0..1"));
         }
         last = offset;
+        let params = [w(2), w(3), w(4), w(5)].map(f32::from_bits);
+        if w(1) > easing::STEPS || params.iter().any(|p| !p.is_finite()) {
+            return Err(bad("unknown easing or parameter that is not finite"));
+        }
+        if w(10) != 0 || w(11) != 0 {
+            return Err(bad("reserved words must be 0"));
+        }
         frames.push(Keyframe {
             offset,
             easing: w(1),
-            params: [w(2), w(3), w(4), w(5)].map(f32::from_bits),
+            params,
             value: [w(6), w(7), w(8), w(9)],
         });
     }

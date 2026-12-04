@@ -393,8 +393,13 @@ impl Writer {
                         b.extend(u32::try_from(frames.len()).unwrap().to_le_bytes());
                         for frame in frames {
                             b.extend(f(&frame[0]).to_le_bytes());
-                            b.extend(0u32.to_le_bytes()); // linear
-                            b.extend([0u8; 16]); // params
+                            // optional easing and params, else linear
+                            let easing = frame.get(2).map_or(0, |e| enum_value("Easing", e));
+                            b.extend(easing.to_le_bytes());
+                            for i in 0..4 {
+                                let p = frame.get(3).and_then(|p| p.get(i)).map_or(0, f);
+                                b.extend(p.to_le_bytes());
+                            }
                             let mut value = [0u32; 4];
                             for (i, x) in frame[1].as_array().unwrap().iter().enumerate() {
                                 value[i] = f(x);
