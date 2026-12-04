@@ -480,24 +480,33 @@ impl Kernel {
                         && k.behavior_part(id, behavior, part)
                             .is_some_and(|t| path.contains(&t))
                 };
-                let Some(id) = self
+                if let Some(id) = self
                     .instances_with("drag_value")
                     .into_iter()
                     .find(|id| dragged(self, *id, "drag_value", "track"))
-                    .or_else(|| {
-                        self.instances_with("split")
-                            .into_iter()
-                            .find(|id| dragged(self, *id, "split", "handle"))
-                    })
+                {
+                    self.drag_start(pointer, id);
+                    self.drag_to(id, input.position);
+                    return;
+                }
+                // a split keeps the pointer where it grabbed the handle: no jump
+                let Some(id) = self
+                    .instances_with("split")
+                    .into_iter()
+                    .find(|id| dragged(self, *id, "split", "handle"))
                 else {
                     return;
                 };
+                let offset = self.split_grab_offset(id, input.position).unwrap_or(0.0);
                 self.drag_start(pointer, id);
-                self.drag_to(id, input.position);
+                self.grab_start(pointer, offset);
             }
             host_pointer_kind::MOVE => {
                 if let Some(id) = self.drag_of(pointer) {
-                    self.drag_to(id, input.position);
+                    match self.grab_of(pointer) {
+                        Some(offset) => self.split_to(id, input.position, offset),
+                        None => self.drag_to(id, input.position),
+                    }
                 }
             }
             host_pointer_kind::UP | host_pointer_kind::CANCEL => self.drag_end(pointer),
@@ -519,9 +528,26 @@ impl Kernel {
         self.part_node(id, setting(&b.settings, part)?)
     }
 
-    /// `split`: the ratio from a window position inside the instance, within `min` and `max`
-    /// (default 0 and 1), along `axis`.
-    fn split_to(&mut self, id: u32, position: [f32; 2]) {
+    /// The distance along a split's axis from the pointer to its handle's center.
+    fn split_grab_offset(&self, id: u32, position: [f32; 2]) -> Option<f32> {
+        let facts = self.instance_facts(id)?;
+        let block = facts.behaviors.iter().find(|b| b.name == "split")?;
+        let vertical = setting(&block.settings, "axis") == Some("vertical");
+        let handle = self.behavior_part(id, "split", "handle")?;
+        let layout = self.layout.get().and_then(Option::as_ref)?;
+        let h = layout.rect(handle)?;
+        let center = if vertical {
+            h.y + h.height / 2.0
+        } else {
+            h.x + h.width / 2.0
+        };
+        let at = if vertical { position[1] } else { position[0] };
+        Some(center - at)
+    }
+
+    /// `split`: the ratio of the handle's center (the pointer plus its grab offset) along
+    /// `axis` of the instance, within `min` and `max` (default 0 and 1).
+    fn split_to(&mut self, id: u32, position: [f32; 2], offset: f32) {
         let Some(facts) = self.instance_facts(id) else {
             return;
         };
@@ -537,8 +563,13 @@ impl Kernel {
         else {
             return;
         };
-        let local = self.local(id, position);
         let vertical = setting(cfg, "axis") == Some("vertical");
+        let moved = if vertical {
+            [position[0], position[1] + offset]
+        } else {
+            [position[0] + offset, position[1]]
+        };
+        let local = self.local(id, moved);
         let (at, len) = if vertical {
             (local[1], rect.height)
         } else {
@@ -572,10 +603,6 @@ impl Kernel {
 
     /// Sets a `drag_value` from a window position on its track (transforms included).
     fn drag_to(&mut self, id: u32, position: [f32; 2]) {
-        if self.instances_with("split").contains(&id) {
-            self.split_to(id, position);
-            return;
-        }
         let Some(facts) = self.instance_facts(id) else {
             return;
         };

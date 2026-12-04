@@ -118,18 +118,6 @@ impl Kernel {
             .collect()
     }
 
-    /// Whether `node` is `ancestor` or lies below it.
-    fn is_within(&self, node: u32, ancestor: u32) -> bool {
-        let mut cur = self.nodes.slot(NodeId(node));
-        while let Some(s) = cur {
-            if self.nodes.id(s).0 == ancestor {
-                return true;
-            }
-            cur = self.nodes.parent(s);
-        }
-        false
-    }
-
     /// The root of the tree a node hangs in.
     fn root_of(&self, id: u32) -> Option<u32> {
         let mut slot = self.nodes.slot(NodeId(id))?;
@@ -178,6 +166,8 @@ impl Kernel {
 
     /// Before layout: overlays opened or closed by their properties, and `focus_loss`.
     pub(super) fn overlays_sync(&mut self) {
+        // template overlays follow their instance's window
+        self.template_overlay_owners();
         // closed by the app, or moved to another window (it opens again there)
         for id in self.overlays.open.clone() {
             let moved = self.nodes.slot(NodeId(id)).is_some_and(|s| {
@@ -375,12 +365,11 @@ impl Kernel {
             if hit.is_some_and(|h| self.in_overlay(h, id)) {
                 return;
             }
-            // the anchor is the overlay's trigger: it toggles the overlay itself
-            let anchor = self
-                .nodes
-                .slot(NodeId(id))
-                .map_or(0, |s| self.words(s, prop::ANCHOR)[0]);
-            if anchor != 0 && hit.is_some_and(|h| self.is_within(h, anchor)) {
+            // a template overlay's `overlay_trigger` toggles it itself
+            if hit.is_some_and(|h| self.in_overlay_trigger(id, h)) {
+                if self.overlay_modal(id) {
+                    return;
+                }
                 continue;
             }
             let wants = self

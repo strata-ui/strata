@@ -563,3 +563,71 @@ fn an_embedded_surface_asks_for_frames_while_it_moves() {
         types(&last)
     );
 }
+
+/// Rule N6: a chain of template instances, each in a slot inside the overlay of the one
+/// before, is destroyed with one `DESTROY` without recursing once per link.
+#[test]
+fn long_chains_of_template_overlays_are_destroyed_without_deep_recursion() {
+    use crate::schema::enums::resource_kind;
+    use crate::schema::opcode;
+    const LINKS: u32 = 20_000;
+    let template = br#"strata-template version=1
+template "Chain" {
+    slot "next"
+    root {
+        overlay part="o" kind="popover" {
+            node "slot" name="next"
+        }
+    }
+}
+"#;
+    let ctx = started();
+    let mut b = Buf::new(1);
+    let [o, l] = b.data(template);
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        50,
+        resource_kind::TEMPLATE,
+        0,
+        [o, l, 0, 0],
+    );
+    run(&ctx, &b);
+    // the template is registered after its decode
+    for _ in 0..100 {
+        if run(&ctx, &Buf::new(2))
+            .iter()
+            .any(|e| e.ty == event_type::TEMPLATE_REGISTERED)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut b = Buf::new(3);
+    b.create(1, nt::WINDOW);
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 100, 50, 0, [0; 4]);
+    b.append(1, 100);
+    for i in 1..LINKS {
+        b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 100 + i, 50, 0, [0; 4]);
+        b.append(100 + i - 1, 100 + i);
+    }
+    run(&ctx, &b);
+    assert!(
+        ctx.shared
+            .kernel
+            .lock()
+            .unwrap()
+            .nodes()
+            .slot(crate::schema::NodeId(100 + LINKS - 1))
+            .is_some()
+    );
+    let mut b = Buf::new(4);
+    b.rec(opcode::DESTROY, 0, 100, 0, 0, [0; 4]);
+    run(&ctx, &b);
+    let k = ctx.shared.kernel.lock().unwrap();
+    assert!(
+        k.nodes()
+            .slot(crate::schema::NodeId(100 + LINKS - 1))
+            .is_none()
+    );
+}

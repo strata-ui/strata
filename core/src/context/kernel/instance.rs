@@ -67,6 +67,10 @@ pub(super) struct Instances {
     drags: Vec<(u32, u32)>,
     /// The overlays of templates (spec 21.1): overlay root to its instance.
     overlays: IdMap<u32, u32>,
+    /// The template overlays of each instance.
+    overlays_of: IdMap<u32, Vec<u32>>,
+    /// `split` drags: pointer and the offset from the pointer to the handle's center.
+    grabs: Vec<(u32, f32)>,
     /// Template overlays whose instance was destroyed, to destroy after it.
     doomed: Vec<u32>,
 }
@@ -409,6 +413,7 @@ impl Kernel {
                 }
                 self.overlay_created(node);
                 self.instances.overlays.insert(node, id);
+                self.instances.overlays_of.entry(id).or_default().push(node);
                 overlays.push((node, *kind, anchor.clone()));
                 nodes[i] = node;
                 continue;
@@ -653,28 +658,6 @@ impl Kernel {
                 }
             }
         }
-        // spec 16.5: a template overlay opens in the instance's window
-        if let Some(window) = self.window_of_slot(slot) {
-            let mine: Vec<u32> = self
-                .instances
-                .overlays
-                .iter()
-                .filter(|(_, i)| **i == id)
-                .map(|(o, _)| *o)
-                .collect();
-            for o in mine {
-                if let Some(os) = self.nodes.slot(NodeId(o))
-                    && self.words(os, prop::OWNER_WINDOW)[0] != window
-                {
-                    self.store.set(
-                        os,
-                        PropertyId(prop::OWNER_WINDOW),
-                        StateMask::BASE,
-                        Value::Fixed([window, 0, 0, 0]),
-                    );
-                }
-            }
-        }
         if let Some(inst) = self.instances.map.get_mut(&id) {
             inst.applied = applied_now;
             inst.last_state = states;
@@ -908,18 +891,15 @@ impl Kernel {
         self.instances.map.remove(&id);
         self.instances.drags.retain(|(_, i)| *i != id);
         // its overlays are roots of their own: they go after it
-        let mine: Vec<u32> = self
-            .instances
-            .overlays
-            .iter()
-            .filter(|(_, i)| **i == id)
-            .map(|(o, _)| *o)
-            .collect();
-        for o in mine {
+        for o in self.instances.overlays_of.remove(&id).unwrap_or_default() {
             self.instances.overlays.remove(&o);
             self.instances.doomed.push(o);
         }
-        self.instances.overlays.remove(&id);
+        if let Some(owner) = self.instances.overlays.remove(&id)
+            && let Some(list) = self.instances.overlays_of.get_mut(&owner)
+        {
+            list.retain(|o| *o != id);
+        }
     }
 
     /// Template overlays whose instance is gone, to destroy now.
@@ -958,6 +938,79 @@ impl Kernel {
         if let Some(name) = param {
             self.behavior_set(id, &name, Fixed::Words([0; 4]));
         }
+    }
+
+    /// spec 16.5: every template overlay belongs to its instance's current window (0 while
+    /// the instance is in none); a change moves an open overlay (`overlays_sync`).
+    pub(super) fn template_overlay_owners(&mut self) {
+        let pairs: Vec<(u32, u32)> = self
+            .instances
+            .overlays
+            .iter()
+            .map(|(o, i)| (*o, *i))
+            .collect();
+        for (o, i) in pairs {
+            let window = self
+                .nodes
+                .slot(NodeId(i))
+                .and_then(|s| self.window_of_slot(s))
+                .unwrap_or(0);
+            if let Some(os) = self.nodes.slot(NodeId(o))
+                && self.words(os, prop::OWNER_WINDOW)[0] != window
+            {
+                self.store.set(
+                    os,
+                    PropertyId(prop::OWNER_WINDOW),
+                    StateMask::BASE,
+                    Value::Fixed([window, 0, 0, 0]),
+                );
+            }
+        }
+    }
+
+    /// Whether `node` lies in the `overlay_trigger` instance of a template overlay: a press
+    /// there toggles the overlay itself, it is no outside press.
+    pub(super) fn in_overlay_trigger(&self, overlay: u32, node: u32) -> bool {
+        let Some(id) = self.overlay_instance(overlay) else {
+            return false;
+        };
+        let Some(facts) = self.instance_facts(id) else {
+            return false;
+        };
+        let triggers = facts.behaviors.iter().any(|b| {
+            b.name == "overlay_trigger"
+                && b.settings
+                    .iter()
+                    .find(|(k, _)| k == "overlay")
+                    .and_then(|(_, part)| self.part_node(id, part))
+                    == Some(overlay)
+        });
+        if !triggers {
+            return false;
+        }
+        let mut cur = self.nodes.slot(NodeId(node));
+        while let Some(s) = cur {
+            if self.nodes.id(s).0 == id {
+                return true;
+            }
+            cur = self.nodes.parent(s);
+        }
+        false
+    }
+
+    /// A `split` drag of `pointer` starts with the offset to the handle's center.
+    pub(super) fn grab_start(&mut self, pointer: u32, offset: f32) {
+        self.instances.grabs.retain(|(p, _)| *p != pointer);
+        self.instances.grabs.push((pointer, offset));
+    }
+
+    /// The offset of a `split` drag of `pointer`, if it is one.
+    pub(super) fn grab_of(&self, pointer: u32) -> Option<f32> {
+        self.instances
+            .grabs
+            .iter()
+            .find(|(p, _)| *p == pointer)
+            .map(|(_, o)| *o)
     }
 
     /// The instance a template overlay belongs to.
@@ -1109,6 +1162,7 @@ impl Kernel {
     /// The drag of `pointer` ends.
     pub(super) fn drag_end(&mut self, pointer: u32) {
         self.instances.drags.retain(|(p, _)| *p != pointer);
+        self.instances.grabs.retain(|(p, _)| *p != pointer);
     }
 
     /// The nearest instance at or above `node` (the instance a focused part belongs to).
