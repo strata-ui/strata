@@ -266,6 +266,11 @@ impl Kernel {
                 }
             })
             .unwrap_or(cursor::DEFAULT);
+        self.send_cursor(window, wanted);
+    }
+
+    /// Shows `wanted` over `window` unless it shows already.
+    pub(super) fn send_cursor(&mut self, window: u32, wanted: u32) {
         if self
             .cursors
             .get(&window)
@@ -448,6 +453,10 @@ impl Kernel {
         {
             input.button = mouse_button::PRIMARY;
         }
+        // the window buttons and resize borders the core draws come first (spec 16.3)
+        if self.chrome_pointer(&input) {
+            return;
+        }
         // one pointer per type: the mouse is 1 (spec 13.2)
         let id = input.pointer_type + 1;
         let hit = if input.kind == host_pointer_kind::LEAVE {
@@ -514,6 +523,10 @@ impl Kernel {
                         self.input_pointer(h, at, host_pointer_kind::DOWN, shift);
                     }
                 }
+                // spec 16.4: window roles of a window with its own title bar
+                if !blocked {
+                    self.role_press(&input, &path);
+                }
             }
             host_pointer_kind::UP => {
                 self.input_drag(input.window, input.position, host_pointer_kind::UP);
@@ -525,6 +538,7 @@ impl Kernel {
                     && !blocked
                 {
                     self.click(id, &down, &path, &input);
+                    self.role_release(input.window, &down.path, &path, input.button);
                 }
                 self.update_pressed(id, &path);
                 if let Some(s) = self.pointers.get_mut(&id) {

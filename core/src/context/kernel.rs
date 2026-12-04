@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// Title bar state per window (spec 16.3).
+    chrome: titlebar::Chromes,
 }
 
 impl Kernel {
@@ -229,6 +231,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            chrome: titlebar::Chromes::default(),
         }
     }
 
@@ -590,6 +593,7 @@ impl Kernel {
             self.focus_removed(d.id.0);
             self.scroll_removed(d.id.0);
             self.input_removed(d.id.0);
+            self.chrome_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -974,6 +978,7 @@ mod render_pass;
 pub(super) mod resources;
 mod scroll;
 mod text_pass;
+mod titlebar;
 mod windows;
 
 #[cfg(test)]

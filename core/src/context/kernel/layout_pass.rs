@@ -338,6 +338,8 @@ impl Kernel {
             self.events.push(e);
         }
         self.refresh_cursors();
+        // spec 16.3: title bar insets follow size, state, direction and the title bar mode
+        self.report_insets();
     }
 
     fn run_layout(&mut self) {

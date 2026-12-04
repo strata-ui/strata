@@ -105,6 +105,9 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "FocusScope" => enums::focus_scope::from_name(value),
         "LayoutDirection" => enums::layout_direction::from_name(value),
         "InputKind" => enums::input_kind::from_name(value),
+        "Titlebar" => enums::titlebar::from_name(value),
+        "WindowRole" => enums::window_role::from_name(value),
+        "CaptionButtons" => enums::caption_buttons::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
 }
@@ -767,6 +770,21 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
             text,
             "{id}: event {i} text"
         );
+    }
+    // f32 values in the data area (WINDOW_INSETS_CHANGED)
+    if let Some(values) = want.get("data_f32").and_then(Json::as_array) {
+        let got_f: Vec<f32> = got
+            .data
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        assert_eq!(got_f.len(), values.len(), "{id}: event {i} data {got_f:?}");
+        for (k, w) in values.iter().enumerate() {
+            assert!(
+                (f64::from(got_f[k]) - w.as_f64().unwrap()).abs() < 1e-4,
+                "{id}: event {i} data {got_f:?}, expected {values:?}"
+            );
+        }
     }
     // a rect in v (spec 04.1): x, y, width, height
     if let Some(rect) = want.get("rect").and_then(Json::as_array) {

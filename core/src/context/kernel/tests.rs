@@ -412,3 +412,89 @@ fn the_hovered_nodes_cursor_goes_to_the_platform_once() {
         [WindowOp::Request(1, WindowRequest::SetCursor(cursor::MOVE))]
     );
 }
+
+#[test]
+fn window_roles_and_resize_borders_reach_the_platform() {
+    use crate::platform::{ResizeEdge, WindowOp, WindowRequest};
+    use crate::schema::enums::{
+        cursor, host_pointer_kind, mouse_button, pointer_type, window_role,
+    };
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .create(3, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::APPEND, 0, 1, 3, 0, [0; 4]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set(1, prop::TITLEBAR, 0, [enums::titlebar::HIDDEN, 0, 0, 0]);
+    b.set(
+        1,
+        prop::CAPTION_BUTTONS,
+        0,
+        [enums::caption_buttons::CUSTOM, 0, 0, 0],
+    );
+    for (n, role) in [(2, window_role::DRAG), (3, window_role::CAPTION_MINIMIZE)] {
+        b.set(n, prop::WIDTH, 0, [50f32.to_bits(), 0, 0, 0]);
+        b.set(n, prop::HEIGHT, 0, [30f32.to_bits(), 0, 0, 0]);
+        b.set(n, prop::WINDOW_ROLE, 0, [role, 0, 0, 0]);
+    }
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let mouse = pointer_type::MOUSE << 8;
+    let mut p = Buf::new(2);
+    p.flags = flags::QUIET;
+    let mut ptr = |kind: u32, button: u32, x: f32, y: f32| {
+        p.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            kind,
+            mouse | button,
+            [x.to_bits(), y.to_bits(), 0, 0],
+        );
+    };
+    // drag area: move with the primary button, the window menu with the secondary one
+    ptr(host_pointer_kind::DOWN, mouse_button::PRIMARY, 20.0, 15.0);
+    ptr(host_pointer_kind::UP, mouse_button::PRIMARY, 20.0, 15.0);
+    ptr(host_pointer_kind::DOWN, mouse_button::SECONDARY, 30.0, 15.0);
+    ptr(host_pointer_kind::UP, mouse_button::SECONDARY, 30.0, 15.0);
+    // a click on the caption_minimize node
+    ptr(host_pointer_kind::DOWN, mouse_button::PRIMARY, 70.0, 15.0);
+    ptr(host_pointer_kind::UP, mouse_button::PRIMARY, 70.0, 15.0);
+    // the right border: a resize cursor, a press resizes
+    ptr(host_pointer_kind::MOVE, mouse_button::NONE, 196.0, 60.0);
+    ptr(host_pointer_kind::DOWN, mouse_button::PRIMARY, 196.0, 60.0);
+    k.apply(&Batch::new(&p.bytes()).unwrap());
+    let requests: Vec<WindowRequest> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Request(1, r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            WindowRequest::BeginMove,
+            WindowRequest::ShowMenu([30.0, 15.0]),
+            WindowRequest::Minimize,
+            WindowRequest::SetCursor(cursor::EW_RESIZE),
+            WindowRequest::BeginResize(ResizeEdge::East),
+        ]
+    );
+}

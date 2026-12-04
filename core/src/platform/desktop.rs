@@ -15,18 +15,18 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, Physi
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
-    CursorIcon, Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId,
-    WindowLevel,
+    CursorIcon, Fullscreen, ResizeDirection, Theme, UserAttentionType, Window, WindowAttributes,
+    WindowId, WindowLevel,
 };
 
 use super::{
     Backend, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
-    ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
+    ResizeEdge, ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
 };
 use crate::render::Frame;
 use crate::schema::enums::{
-    cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, window_kind,
-    window_state, window_theme,
+    cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
+    window_kind, window_state, window_theme,
 };
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
@@ -266,6 +266,13 @@ fn level(on_top: bool) -> WindowLevel {
     }
 }
 
+/// Whether the system draws a frame: not for splash windows, and outside macOS not with a title
+/// bar of the app's own (spec 16.3; macOS keeps the frame with a full-size content view).
+fn decorated(spec: &WindowSpec) -> bool {
+    spec.kind != window_kind::SPLASH
+        && (cfg!(target_os = "macos") || spec.titlebar == titlebar::NATIVE)
+}
+
 fn attributes(spec: &WindowSpec) -> WindowAttributes {
     let mut attrs = Window::default_attributes()
         .with_title(spec.title.clone())
@@ -274,7 +281,7 @@ fn attributes(spec: &WindowSpec) -> WindowAttributes {
         .with_window_level(level(spec.always_on_top))
         .with_theme(theme(spec.theme))
         .with_transparent(spec.transparent)
-        .with_decorations(spec.kind != window_kind::SPLASH)
+        .with_decorations(decorated(spec))
         // spec 16.1: shown only after the platform state is applied
         .with_visible(false);
     if let Some(s) = size(spec.size) {
@@ -285,6 +292,18 @@ fn attributes(spec: &WindowSpec) -> WindowAttributes {
     }
     if let Some([x, y]) = finite2(spec.position) {
         attrs = attrs.with_position(LogicalPosition::new(x, y));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::WindowAttributesExtMacOS;
+        // spec 16.3: content up to the top edge, the traffic lights stay
+        if spec.titlebar != titlebar::NATIVE {
+            attrs = attrs
+                .with_titlebar_transparent(true)
+                .with_fullsize_content_view(true)
+                .with_title_hidden(true)
+                .with_titlebar_buttons_hidden(!spec.caption_system);
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -703,6 +722,10 @@ impl State {
         if has(field::THEME) {
             w.set_theme(theme(spec.theme));
         }
+        // macOS takes the title bar style only when the window is created
+        if has(field::TITLEBAR) {
+            w.set_decorations(decorated(spec));
+        }
         if has(field::STATE) {
             apply_state(w, spec.state);
         }
@@ -730,6 +753,19 @@ impl State {
                 w.request_user_attention(Some(UserAttentionType::Informational));
             }
             WindowRequest::BeginMove => drop(w.drag_window()),
+            WindowRequest::BeginResize(edge) => drop(w.drag_resize_window(match edge {
+                ResizeEdge::North => ResizeDirection::North,
+                ResizeEdge::South => ResizeDirection::South,
+                ResizeEdge::East => ResizeDirection::East,
+                ResizeEdge::West => ResizeDirection::West,
+                ResizeEdge::NorthEast => ResizeDirection::NorthEast,
+                ResizeEdge::NorthWest => ResizeDirection::NorthWest,
+                ResizeEdge::SouthEast => ResizeDirection::SouthEast,
+                ResizeEdge::SouthWest => ResizeDirection::SouthWest,
+            })),
+            WindowRequest::ShowMenu([x, y]) => {
+                w.show_window_menu(LogicalPosition::new(f64::from(x), f64::from(y)));
+            }
             WindowRequest::SetCursor(c) => {
                 w.set_cursor_visible(c != cursor::NONE);
                 w.set_cursor(cursor_icon(c));
