@@ -263,6 +263,11 @@ impl Kernel {
         }
     }
 
+    /// The active window (keys go there).
+    pub(super) fn active_window(&self) -> Option<u32> {
+        self.focus.active
+    }
+
     /// The focused node of the active window, if it is still focusable there.
     pub(super) fn focused_now(&self) -> Option<(u32, u32, bool)> {
         let window = self.focus.active?;

@@ -203,6 +203,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// What a recording needs (spec 27.4).
     rec: RecordState,
+    /// The agent endpoint's subscriptions (spec 18.7).
+    agent: agent::AgentState,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
     /// Menus shown as overlays (spec 17.4).
@@ -266,6 +268,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             rec: RecordState::default(),
+            agent: agent::AgentState::default(),
             inputs: edit::Inputs::default(),
             menus: menu::Menus::default(),
             draining_overlays: false,
@@ -1268,6 +1271,8 @@ impl Kernel {
 }
 
 mod a11y_pass;
+mod agent;
+pub(crate) use agent::{AgentInfo, tree_changed};
 mod animation;
 mod behavior;
 mod clipboard;

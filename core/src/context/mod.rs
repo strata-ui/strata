@@ -141,6 +141,11 @@ struct Shared {
     tracer: Mutex<Option<trace::Tracer>>,
     /// A trace runs: the stages are timed. Off again after a write failed.
     tracing: AtomicBool,
+    /// The agent endpoint while `agent_access` allows it (spec 18.7).
+    #[cfg(not(target_family = "wasm"))]
+    endpoint: Mutex<Option<platform::agent::Endpoint>>,
+    /// App ID and name of the configuration, for the endpoint.
+    names: (String, String),
 }
 
 impl std::fmt::Debug for Shared {
@@ -258,6 +263,9 @@ impl Context {
             images: Mutex::default(),
             recorder: Mutex::new(recorder),
             tracing: AtomicBool::new(tracer.is_some()),
+            #[cfg(not(target_family = "wasm"))]
+            endpoint: Mutex::new(None),
+            names: (config.app_id.clone(), config.app_name.clone()),
             tracer: Mutex::new(tracer),
         };
         Ok(Self {
@@ -340,6 +348,8 @@ impl Context {
                 kernel.apply(batch);
                 self.record_commands(&kernel, batch);
             }
+            #[cfg(not(target_family = "wasm"))]
+            self.serve_agents(&mut kernel);
             // spec 05.6: loads start now, results arrive in this or a later frame
             let mut done = Vec::new();
             let mut jobs = kernel.take_load_jobs();
@@ -411,6 +421,8 @@ impl Context {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
                 self.record_events(&kernel);
                 self.trace_frame(written.count);
+                #[cfg(not(target_family = "wasm"))]
+                self.notify_agents(&mut kernel);
                 return Ok(FrameOutput {
                     events: written.count,
                     written: written.bytes,
@@ -448,6 +460,69 @@ impl Context {
             && !write(recorder)
         {
             *slot = None;
+        }
+    }
+
+    /// The agent endpoint (spec 18.7): opened or closed as `agent_access` says, requests
+    /// answered with the kernel's state of this frame.
+    #[cfg(not(target_family = "wasm"))]
+    fn serve_agents(&self, kernel: &mut Kernel) {
+        use crate::schema::enums::checked;
+        use platform::agent::{AgentEvent, Endpoint};
+        let access = kernel.agent_access();
+        let mut slot = self
+            .shared
+            .endpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if access == checked::FALSE {
+            *slot = None;
+            return;
+        }
+        if slot.is_none() {
+            *slot = Endpoint::start(&self.shared.names.0, self.shared.waker.clone());
+        }
+        let Some(endpoint) = slot.as_ref() else {
+            return;
+        };
+        let info = kernel::AgentInfo {
+            app_id: &self.shared.names.0,
+            app_name: &self.shared.names.1,
+        };
+        for event in endpoint.take() {
+            match event {
+                // spec 18.7 `mixed` asks the user first; without that dialog yet, no client
+                // gets in
+                AgentEvent::Opened(connection) if access == checked::MIXED => {
+                    endpoint.send(
+                        connection,
+                        "{\"jsonrpc\":\"2.0\",\"method\":\"strata.denied\",\"params\":{\"reason\":\"agent_access mixed needs the permission dialog, which this build lacks\"}}".to_owned(),
+                    );
+                    endpoint.close(connection);
+                }
+                AgentEvent::Opened(_) => {}
+                AgentEvent::Line(connection, line) => {
+                    if let Some(answer) = kernel.agent_request(connection, &line, info) {
+                        endpoint.send(connection, answer);
+                    }
+                }
+                AgentEvent::Closed(connection) => kernel.agent_closed(connection),
+            }
+        }
+    }
+
+    /// `tree.changed` to the subscribed agents after a frame that changed a tree.
+    #[cfg(not(target_family = "wasm"))]
+    fn notify_agents(&self, kernel: &mut Kernel) {
+        let slot = self
+            .shared
+            .endpoint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(endpoint) = slot.as_ref() {
+            for connection in kernel.agent_changes() {
+                endpoint.send(connection, kernel::tree_changed());
+            }
         }
     }
 
