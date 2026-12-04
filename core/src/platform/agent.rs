@@ -43,6 +43,10 @@ pub enum AgentEvent {
     Closed(u64),
 }
 
+/// Connection IDs, counted across every endpoint of the process (spec 18.7 `mixed`: an
+/// answer must never fit a later connection).
+static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+
 /// One client: where its answers go and how to cut it off.
 struct Client {
     answers: SyncSender<String>,
@@ -54,7 +58,6 @@ struct Shared {
     events: Mutex<VecDeque<AgentEvent>>,
     clients: Mutex<HashMap<u64, Client>>,
     stop: Arc<AtomicBool>,
-    next: AtomicU64,
 }
 
 impl Shared {
@@ -192,7 +195,8 @@ fn serve(
         disconnect();
         return;
     }
-    let id = shared.next.fetch_add(1, Ordering::AcqRel);
+    // unique for the process: an endpoint started again never reuses an old connection's ID
+    let id = NEXT_CONNECTION.fetch_add(1, Ordering::AcqRel);
     let (tx, rx) = mpsc::sync_channel::<String>(MAX_UNSENT);
     shared.lock_clients().insert(
         id,
@@ -525,8 +529,8 @@ mod pipe {
         ok.then_some(file)
     }
 
-    /// The file name of the program on the other end of a connected pipe (for the
-    /// question of spec 18.7 `mixed`).
+    /// The path of the program on the other end of a connected pipe (for the question of
+    /// spec 18.7 `mixed`).
     pub(super) fn client_program(file: &std::fs::File) -> Option<String> {
         let mut pid = 0u32;
         // SAFETY: the handle belongs to the File, alive for the call; `pid` is a local.
@@ -547,10 +551,8 @@ mod pipe {
         // SAFETY: the handle came from OpenProcess above and is closed once.
         let _ = unsafe { CloseHandle(process) };
         named.ok()?;
-        let path = String::from_utf16_lossy(buffer.get(..len as usize)?);
-        std::path::Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+        // the whole path: a file name alone is easy to fake from a temporary folder
+        Some(String::from_utf16_lossy(buffer.get(..len as usize)?))
     }
 
     /// Ends a client's connection: its reads fail and the polling reader stops.

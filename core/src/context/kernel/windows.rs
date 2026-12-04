@@ -402,8 +402,13 @@ impl Kernel {
                 status,
                 button,
                 paths,
+                core,
             } => {
-                self.dialog_result(request, status, button, &paths);
+                if core {
+                    self.agent_answered(request, status, button);
+                } else {
+                    self.dialog_result(request, status, button, &paths);
+                }
                 return;
             }
             other => other,

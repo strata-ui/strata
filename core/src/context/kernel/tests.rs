@@ -1313,8 +1313,10 @@ fn agent_access_mixed_asks_the_user_per_connection() {
         })
         .collect();
     assert_eq!(asked.len(), 2);
-    assert!(asked.iter().all(|(r, _)| r & (1 << 31) != 0));
     assert_eq!(asked[0].1, "tool.exe wants to control this app.");
+    assert_eq!(asked[1].1, "An unknown program wants to control this app.");
+    // at most two questions at once: a third connection is refused, not asked
+    assert!(!k.agent_ask(9, Some("again.exe"), "App"));
     // Allow for the first, Deny (or Escape) for the second
     for ((request, _), button) in asked.iter().zip([0, 1]) {
         k.platform_event(PlatformEvent::DialogResult {
@@ -1322,12 +1324,46 @@ fn agent_access_mixed_asks_the_user_per_connection() {
             status: query_status::OK,
             button,
             paths: Vec::new(),
+            core: true,
         });
     }
     assert_eq!(k.take_agent_answers(), [(7, true), (8, false)]);
-    // the questions are the core's: the app hears nothing of them
+    // an app dialog with the same request ID approves nothing
+    assert!(k.agent_ask(10, Some("tool.exe"), "App"));
+    let request = k
+        .take_platform_ops()
+        .into_iter()
+        .find_map(|op| match op {
+            WindowOp::Service(ServiceOp::MessageBox(request, ..)) => Some(request),
+            _ => None,
+        })
+        .unwrap_or_default();
+    k.platform_event(PlatformEvent::DialogResult {
+        request,
+        status: query_status::OK,
+        button: 0,
+        paths: Vec::new(),
+        core: false,
+    });
+    assert!(k.take_agent_answers().is_empty());
+    // a connection that went away while asked: its answer counts for nobody
+    k.agent_closed(10);
+    k.platform_event(PlatformEvent::DialogResult {
+        request,
+        status: query_status::OK,
+        button: 0,
+        paths: Vec::new(),
+        core: true,
+    });
+    assert!(k.take_agent_answers().is_empty());
+    // the questions are the core's: the app hears nothing of them (the app's own dialog
+    // above did reach it)
     let mut out = vec![0u8; 1 << 16];
     let w = k.write_events(&mut out).unwrap();
     let (_, events) = decode(&out[..w.bytes]);
-    assert!(!events.iter().any(|e| e.ty == event_type::DIALOG_RESULT));
+    let results = events
+        .iter()
+        .filter(|e| e.ty == event_type::DIALOG_RESULT)
+        .count();
+    assert_eq!(results, 1);
 }
