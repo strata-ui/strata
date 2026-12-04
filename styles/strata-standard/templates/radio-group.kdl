@@ -9,8 +9,9 @@ template "RadioGroup" {
     slot "items"
 
     root {
-        set flex_direction="column" gap_row="token(spacing/sm)" gap_column="token(spacing/lg)"
-        bind flex_direction="orientation == 'horizontal' ? 'row' : 'column'"
-        node "slot" name="items"
+        node "slot" name="items" {
+            set gap_row="token(spacing/sm)" gap_column="token(spacing/lg)"
+            bind flex_direction="orientation == 'horizontal' ? 'row' : 'column'"
+        }
     }
 }

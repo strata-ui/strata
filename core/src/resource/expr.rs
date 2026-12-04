@@ -37,6 +37,23 @@ impl Val {
     }
 }
 
+/// A value for `format`: numbers with at most two decimals and no trailing zeros, since
+/// they come from f32 values (`0.3 * 100` shows `30`, not `30.000001192092896`).
+fn format_val(v: &Val) -> String {
+    match v {
+        Val::Num(n) if n.is_finite() => {
+            let s = format!("{n:.2}");
+            let s = s.trim_end_matches('0').trim_end_matches('.');
+            if s == "-0" {
+                "0".to_owned()
+            } else {
+                s.to_owned()
+            }
+        }
+        other => other.to_string(),
+    }
+}
+
 impl fmt::Display for Val {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -543,7 +560,7 @@ fn call(name: &str, args: &[Expr], env: &dyn Env, depth: usize) -> Option<Val> {
             let mut rest = pattern.as_str();
             while let Some(i) = rest.find("{}") {
                 out.push_str(&rest[..i]);
-                out.push_str(&arg(next).map(|v| v.to_string()).unwrap_or_default());
+                out.push_str(&arg(next).map(|v| format_val(&v)).unwrap_or_default());
                 next += 1;
                 rest = &rest[i + 2..];
             }

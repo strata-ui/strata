@@ -13,6 +13,8 @@ template "Checkbox" {
     root {
         set flex_direction="row" align_items="center" gap_column="token(spacing/sm)" cursor="pointer"
         bind disabled="disabled" label="label"
+        // assistive technology hears `mixed` from the property
+        set checked="mixed" when="mixed"
 
         node "box" part="box" {
             set width="18px" height="18px" corner_radius="token(radius/sm)" align_items="center" justify_content="center"

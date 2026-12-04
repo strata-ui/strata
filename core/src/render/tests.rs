@@ -167,3 +167,16 @@ fn a_reused_render_context_draws_like_a_fresh_one() {
         assert_eq!(reused, fresh, "{width}x{height} at {scale}, exact {exact}");
     }
 }
+
+#[test]
+fn path_data_is_parsed_with_bounded_work() {
+    assert!(parse_path("M2.5 6.2L5 8.5L9.5 3.5").is_some());
+    assert!(parse_path("M0 0A5 5 0 1 1 10 0z").is_some());
+    // rule N6: a huge arc radius would make millions of curves; a tiny difference trips
+    // kurbo's checks; both draw nothing
+    assert!(parse_path("M0 0A1e40 1e40 0 1 1 1e40 0").is_none());
+    assert!(parse_path("M0 0A1 1 0 0 1 1e-200 0").is_none());
+    assert!(parse_path("M0 0L4 4 not a path").is_none());
+    let many = "L1 1".repeat(200_000);
+    assert!(parse_path(&format!("M0 0{many}")).is_none());
+}
