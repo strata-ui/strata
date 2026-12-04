@@ -491,6 +491,10 @@ impl Kernel {
             }
             self.update_cursor(input.window, &path);
         }
+        // scrollbars and touch pans come before the content (spec 13.2)
+        if !blocked && self.scroll_pointer(&input, id, &path) {
+            return;
+        }
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {
             Some(c) => k.nodes.slot(NodeId(c)).map(|s| (c, s)),
@@ -592,6 +596,29 @@ impl Kernel {
                 }
             }
             _ => self.update_pressed(id, &path),
+        }
+    }
+
+    /// Ends the press of pointer `id` as cancelled: a touch became a pan (spec 13.2).
+    pub(super) fn cancel_press(&mut self, id: u32) {
+        let capture = self.pointers.get(&id).and_then(|s| s.capture);
+        let down = self.pointers.get_mut(&id).and_then(|s| s.down.take());
+        let to = match capture {
+            Some(c) => self.nodes.slot(NodeId(c)).map(|s| (c, s)),
+            None => down
+                .as_ref()
+                .and_then(|d| self.target(&d.path, event_mask::POINTER_BUTTONS)),
+        };
+        if let Some(t) = to {
+            let mut e = Event::new(event_type::POINTER_CANCEL);
+            e.node = t.0;
+            e.node_bound = true;
+            e.a = id;
+            self.events.push(e);
+        }
+        self.update_pressed(id, &[]);
+        if let Some(s) = self.pointers.get_mut(&id) {
+            s.capture = None;
         }
     }
 

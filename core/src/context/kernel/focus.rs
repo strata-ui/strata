@@ -23,12 +23,14 @@ pub(super) mod key {
     pub(in crate::context::kernel) const DELETE: u32 = 0x0011_0004;
     pub(in crate::context::kernel) const HOME: u32 = 0x0011_0006;
     pub(in crate::context::kernel) const END: u32 = 0x0011_0007;
-    pub(super) const SPACE_NAMED: u32 = 0x0011_000A;
+    pub(in crate::context::kernel) const PAGE_UP: u32 = 0x0011_0008;
+    pub(in crate::context::kernel) const PAGE_DOWN: u32 = 0x0011_0009;
+    pub(in crate::context::kernel) const SPACE_NAMED: u32 = 0x0011_000A;
     pub(in crate::context::kernel) const LEFT: u32 = 0x0011_000C;
     pub(in crate::context::kernel) const RIGHT: u32 = 0x0011_000D;
     pub(in crate::context::kernel) const UP: u32 = 0x0011_000E;
     pub(in crate::context::kernel) const DOWN: u32 = 0x0011_000F;
-    pub(super) const SPACE: u32 = 0x20;
+    pub(in crate::context::kernel) const SPACE: u32 = 0x20;
 }
 
 /// `HOST_KEY` `b` bit 31: pressed (else released).
@@ -474,6 +476,9 @@ impl Kernel {
         if let Some(node) = target {
             self.focus.down.insert(pairing(logical, codes[0]), node);
             self.key_event(event_type::KEY_DOWN, node, logical, mods, codes, repeat);
+        } else if plain || mods == modifiers::SHIFT {
+            // nobody asked for the key: scroll keys move the nearest scroll area (spec 11)
+            self.scroll_key(window, focused, logical, mods);
         }
     }
 

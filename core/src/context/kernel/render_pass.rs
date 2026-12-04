@@ -85,6 +85,10 @@ impl scene::Source for Source<'_> {
         self.kernel.may_transform(id)
     }
 
+    fn stretch(&self, id: u32) -> [f32; 2] {
+        self.kernel.stretch_of(id)
+    }
+
     fn input(&self, id: u32, width: f32) -> Option<scene::InputDraw> {
         self.kernel.input_view(id, width)
     }
