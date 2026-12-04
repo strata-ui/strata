@@ -803,41 +803,44 @@ impl Layout {
     pub fn content_size(&self, src: &impl Source, id: u32, width: f32) -> Option<[f32; 3]> {
         let &node = self.map.get(&id)?;
         self.placed.get(&id)?;
-        // the subtree in breadth-first order, with its depth
-        let mut order: Vec<(tf::NodeId, usize)> = vec![(node, 0)];
+        // the subtree in breadth-first order: node, depth, and where its children start
+        let mut order: Vec<(tf::NodeId, usize, std::ops::Range<usize>)> = vec![(node, 0, 0..0)];
         let mut i = 0;
-        while let Some(&(n, level)) = order.get(i) {
+        while let Some(&(n, level, _)) = order.get(i) {
             let kids = self.tree.children(n).unwrap_or_default();
-            order.extend(kids.into_iter().map(|k| (k, level + 1)));
+            let start = order.len();
+            order.extend(kids.into_iter().map(|k| (k, level + 1, 0..0)));
+            let end = order.len();
+            if let Some(entry) = order.get_mut(i) {
+                entry.2 = start..end;
+            }
             i += 1;
         }
-        let depth = order.last().map_or(0, |(_, level)| *level);
+        let depth = order.last().map_or(0, |(_, level, _)| *level);
         let mut scratch: tf::TaffyTree<u32> = tf::TaffyTree::with_capacity(order.len());
         scratch.disable_rounding();
-        let mut copies: std::collections::HashMap<tf::NodeId, tf::NodeId> =
-            std::collections::HashMap::with_capacity(order.len());
-        // children before their parents
-        for &(n, _) in order.iter().rev() {
+        // the copy of each entry of `order`, made children first
+        let mut copies: Vec<Option<tf::NodeId>> = vec![None; order.len()];
+        for (index, (n, _, kids)) in order.iter().enumerate().rev() {
             // the node itself as its properties say, not as its parent or window sized it
-            let style = if n == node {
+            let style = if *n == node {
                 style::of(src, id)
             } else {
-                self.tree.style(n).ok()?.clone()
+                self.tree.style(*n).ok()?.clone()
             };
-            let kids: Vec<tf::NodeId> = self
-                .tree
-                .children(n)
-                .unwrap_or_default()
+            let kids: Vec<tf::NodeId> = copies
+                .get(kids.clone())?
                 .iter()
-                .filter_map(|k| copies.get(k).copied())
+                .flatten()
+                .copied()
                 .collect();
             let copy = scratch.new_with_children(style, &kids).ok()?;
-            if let Some(&context) = self.tree.get_node_context(n) {
+            if let Some(&context) = self.tree.get_node_context(*n) {
                 scratch.set_node_context(copy, Some(context)).ok()?;
             }
-            copies.insert(n, copy);
+            *copies.get_mut(index)? = Some(copy);
         }
-        let root = *copies.get(&node)?;
+        let root = copies.first().copied().flatten()?;
         let red_zone = ((depth + 32) * STACK_PER_LEVEL).min(LAYOUT_STACK);
         let size_at = |scratch: &mut tf::TaffyTree<u32>,
                        space: tf::AvailableSpace|
@@ -859,7 +862,7 @@ impl Layout {
         };
         let min = size_at(&mut scratch, tf::AvailableSpace::MinContent)?.width;
         let max = size_at(&mut scratch, tf::AvailableSpace::MaxContent)?.width;
-        let height = if width.is_finite() {
+        let height = if width < f32::INFINITY {
             // a node without a width of its own fills the width it is given
             let width = width.max(0.0);
             let mut style = scratch.style(root).ok()?.clone();
