@@ -813,6 +813,10 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
     // u32 words at the start of the data area (TEMPLATE_REGISTERED: a ParamList)
     if let Some(values) = want.get("data_u32").and_then(Json::as_array) {
         for (k, w) in values.iter().enumerate() {
+            // null: a word that is not pinned (a DataRef offset)
+            if w.is_null() {
+                continue;
+            }
             let got_w = got.data.get(k * 4..k * 4 + 4).map(|c| word(c, 0));
             assert_eq!(
                 got_w.map(u64::from),

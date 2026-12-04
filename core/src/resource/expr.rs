@@ -122,7 +122,14 @@ impl Expr {
                 a.idents(out);
                 b.idents(out);
             }
-            Self::Call(_, args) => args.iter().for_each(|a| a.idents(out)),
+            // `token(a/b)` and `icon(name)` name a token or icon, not a value
+            Self::Call(name, args) => {
+                let skip = usize::from(
+                    matches!(name.as_str(), "token" | "icon")
+                        && matches!(args.first(), Some(Self::Ident(_))),
+                );
+                args.iter().skip(skip).for_each(|a| a.idents(out));
+            }
         }
     }
 
@@ -165,6 +172,7 @@ pub fn parse(text: &str) -> Result<Expr, ParseError> {
         chars: text.chars().collect(),
         pos: 0,
         depth: 0,
+        naming: false,
     };
     let e = p.cond()?;
     p.space();
@@ -178,6 +186,9 @@ struct Parser {
     chars: Vec<char>,
     pos: usize,
     depth: usize,
+    /// Inside the name argument of `token(...)` or `icon(...)`: `/`, `-` and `.` belong to
+    /// the name.
+    naming: bool,
 }
 
 impl Parser {
@@ -239,10 +250,16 @@ impl Parser {
         next: fn(&mut Self) -> Result<Expr, ParseError>,
     ) -> Result<Expr, ParseError> {
         let mut left = next(self)?;
+        // a long chain nests as deeply as parentheses do
+        let mut chain = 0usize;
         'outer: loop {
             for (s, op) in ops {
                 // `<` must not take the first character of `<=`
                 if self.peek_op(s, ops) && self.eat(s) {
+                    chain += 1;
+                    if chain > MAX_DEPTH {
+                        return Err(self.err("expression too long"));
+                    }
                     let right = next(self)?;
                     left = Expr::Bin(*op, Box::new(left), Box::new(right));
                     continue 'outer;
@@ -351,11 +368,9 @@ impl Parser {
         }
         if c.is_alphabetic() || c == '_' {
             let start = self.pos;
-            while self
-                .chars
-                .get(self.pos)
-                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '/' | '-' | '.'))
-            {
+            while self.chars.get(self.pos).is_some_and(|c| {
+                c.is_alphanumeric() || *c == '_' || (self.naming && matches!(c, '/' | '-' | '.'))
+            }) {
                 self.pos += 1;
             }
             let name: String = self.chars[start..self.pos].iter().collect();
@@ -372,7 +387,10 @@ impl Parser {
                 // `token(spacing/sm)`: a bare name is the argument's text
                 if !self.eat(")") {
                     loop {
-                        args.push(self.cond()?);
+                        self.naming = args.is_empty() && matches!(name.as_str(), "token" | "icon");
+                        let arg = self.cond();
+                        self.naming = false;
+                        args.push(arg?);
                         if self.eat(")") {
                             break;
                         }

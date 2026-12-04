@@ -1,0 +1,13 @@
+strata-template version=1
+
+template "A" {
+    root {
+        node "template" use="B"
+    }
+}
+
+template "B" {
+    root {
+        node "template" use="A"
+    }
+}

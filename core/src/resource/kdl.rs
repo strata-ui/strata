@@ -197,8 +197,15 @@ impl Parser {
                 Some('\\') => {
                     // a line continuation: `\`, optional spaces and a comment, a line break
                     self.bump();
-                    while self.peek().is_some_and(is_space) {
-                        self.bump();
+                    // space and block comments may stand before the line comment or break
+                    loop {
+                        if self.peek().is_some_and(is_space) {
+                            self.bump();
+                        } else if self.starts("/*") {
+                            self.block_comment()?;
+                        } else {
+                            break;
+                        }
                     }
                     if self.starts("//") {
                         while self.peek().is_some_and(|c| !is_newline(c)) {
@@ -354,11 +361,22 @@ impl Parser {
 
     /// An argument or a `key=value` property.
     fn entry(&mut self) -> Result<Entry, Error> {
-        self.annotation()?;
+        let annotated = self.annotation()?;
         let first = self.value_token()?;
         let key_like = matches!(first, Token::Bare(_) | Token::Value(Value::String(_)));
-        if key_like && self.peek() == Some('=') {
+        // `key = value` may have space around `=`
+        let mark = (self.pos, self.line, self.col);
+        self.skip_inline()?;
+        let is_prop = key_like && self.peek() == Some('=');
+        if !is_prop {
+            (self.pos, self.line, self.col) = mark;
+        }
+        if is_prop {
+            if annotated {
+                return Err(self.error("a property name takes no type annotation"));
+            }
             self.bump();
+            self.skip_inline()?;
             self.annotation()?;
             let value = match self.value_token()? {
                 Token::Value(v) => v,
@@ -377,16 +395,21 @@ impl Parser {
     }
 
     /// `(type)` before a node or value: read and dropped.
-    fn annotation(&mut self) -> Result<(), Error> {
+    /// Whether one was there.
+    fn annotation(&mut self) -> Result<bool, Error> {
         if self.peek() != Some('(') {
-            return Ok(());
+            return Ok(false);
         }
         self.bump();
+        self.skip_inline()?;
         let _ = self.value_token()?;
+        self.skip_inline()?;
         if self.bump() != Some(')') {
             return Err(self.error("missing `)`"));
         }
-        Ok(())
+        // space may follow the annotation
+        self.skip_inline()?;
+        Ok(true)
     }
 
     fn value_token(&mut self) -> Result<Token, Error> {
@@ -402,6 +425,11 @@ impl Parser {
                 while let Some(c) = self.peek().filter(|c| is_ident_char(*c)) {
                     s.push(c);
                     self.bump();
+                }
+                // KDL 2: an identifier must not look like a number
+                let tail = s.trim_start_matches(['+', '-']);
+                if tail.starts_with('.') && tail[1..].starts_with(|c: char| c.is_ascii_digit()) {
+                    return Err(self.error(format!("`{s}` is neither a number nor a name")));
                 }
                 if matches!(
                     s.as_str(),
@@ -453,21 +481,28 @@ impl Parser {
             self.bump();
             self.bump();
         }
+        let close = if multi { "\"\"\"" } else { "\"" };
         let mut s = String::new();
         loop {
-            let close = if multi { "\"\"\"" } else { "\"" };
             if self.starts(close) && (0..hashes).all(|i| self.peek_at(close.len() + i) == Some('#'))
             {
                 for _ in 0..close.len() + hashes {
                     self.bump();
                 }
-                return Ok(if multi { dedent(&s) } else { s });
+                return if multi {
+                    multiline(&s, false).map_err(|m| self.error(m))
+                } else {
+                    Ok(s)
+                };
             }
-            match self.bump() {
+            match self.peek() {
                 Some(c) if !multi && is_newline(c) => {
                     return Err(self.error("a raw string ends at the line"));
                 }
-                Some(c) => s.push(c),
+                Some(c) => {
+                    s.push(c);
+                    self.bump();
+                }
                 None => return Err(self.error("unclosed raw string")),
             }
         }
@@ -480,70 +515,38 @@ impl Parser {
             self.bump();
             self.bump();
         }
-        let mut s = String::new();
+        // the text as written; escapes are applied after a multi-line string is dedented
+        let mut raw = String::new();
         loop {
-            if !multi && self.peek().is_some_and(is_newline) {
-                return Err(self.error("a string ends at the line; use `\"\"\"`"));
-            }
             if multi && self.starts("\"\"\"") {
                 for _ in 0..3 {
                     self.bump();
                 }
-                return Ok(dedent(&s));
+                return multiline(&raw, true).map_err(|m| self.error(m));
             }
-            match self.bump() {
-                Some('"') if !multi => return Ok(s),
-                Some('\\') => self.escape(&mut s)?,
+            match self.peek() {
+                Some('"') if !multi => {
+                    self.bump();
+                    return unescape(&raw).map_err(|m| self.error(m));
+                }
                 Some(c) if !multi && is_newline(c) => {
                     return Err(self.error("a string ends at the line; use `\"\"\"`"));
                 }
-                Some(c) => s.push(c),
+                Some('\\') => {
+                    // an escaped character never closes the string
+                    raw.push('\\');
+                    self.bump();
+                    if let Some(c) = self.bump() {
+                        raw.push(c);
+                    }
+                }
+                Some(c) => {
+                    raw.push(c);
+                    self.bump();
+                }
                 None => return Err(self.error("unclosed string")),
             }
         }
-    }
-
-    fn escape(&mut self, s: &mut String) -> Result<(), Error> {
-        let c = self.bump().ok_or_else(|| self.error("unclosed string"))?;
-        match c {
-            'n' => s.push('\n'),
-            'r' => s.push('\r'),
-            't' => s.push('\t'),
-            '\\' => s.push('\\'),
-            '"' => s.push('"'),
-            'b' => s.push('\u{8}'),
-            'f' => s.push('\u{C}'),
-            's' => s.push(' '),
-            'u' => {
-                if self.bump() != Some('{') {
-                    return Err(self.error("`\\u` needs `{`"));
-                }
-                let mut hex = String::new();
-                while let Some(c) = self.peek().filter(char::is_ascii_hexdigit) {
-                    if hex.len() >= 6 {
-                        return Err(self.error("`\\u{...}` has at most 6 digits"));
-                    }
-                    hex.push(c);
-                    self.bump();
-                }
-                if self.bump() != Some('}') {
-                    return Err(self.error("`\\u{...}` needs `}`"));
-                }
-                let ch = u32::from_str_radix(&hex, 16)
-                    .ok()
-                    .and_then(char::from_u32)
-                    .ok_or_else(|| self.error("`\\u{...}` is no character"))?;
-                s.push(ch);
-            }
-            // whitespace escape: `\` followed by whitespace drops all of it
-            c if is_space(c) || is_newline(c) => {
-                while self.peek().is_some_and(|c| is_space(c) || is_newline(c)) {
-                    self.bump();
-                }
-            }
-            other => return Err(self.error(format!("unknown escape `\\{other}`"))),
-        }
-        Ok(())
     }
 
     fn number(&mut self) -> Result<Value, Error> {
@@ -576,6 +579,23 @@ fn parse_number(raw: &str) -> Option<Value> {
     if !body.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
+    // `_` only right after a digit (a hex digit in hex numbers)
+    let hex = body.starts_with("0x");
+    let digits: Vec<char> = body.chars().collect();
+    let digit = |c: char| {
+        if hex {
+            c.is_ascii_hexdigit()
+        } else {
+            c.is_ascii_digit()
+        }
+    };
+    if digits
+        .iter()
+        .enumerate()
+        .any(|(i, c)| *c == '_' && (i == 0 || !digit(digits[i - 1])))
+    {
+        return None;
+    }
     let clean: String = body.chars().filter(|c| *c != '_').collect();
     let radix = match clean.get(..2) {
         Some("0x") => Some(16),
@@ -606,18 +626,91 @@ fn parse_number(raw: &str) -> Option<Value> {
         .then_some(Value::Float(if neg { -v } else { v }))
 }
 
-/// A multi-line string without its first line break and the indentation of its last line.
-fn dedent(s: &str) -> String {
-    let body = s
-        .strip_prefix("\r\n")
-        .or_else(|| s.strip_prefix('\n'))
-        .unwrap_or(s);
-    let (head, last) = body.rsplit_once('\n').unwrap_or(("", body));
-    let indent = if last.chars().all(is_space) { last } else { "" };
-    head.lines()
-        .map(|l| l.strip_prefix(indent).unwrap_or(l.trim_start()))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// A multi-line string (KDL 2): the text starts on the line after the opening quotes, the
+/// closing quotes stand on a line of their own, and their indentation is removed from every
+/// line; lines indented less are an error. Escapes are applied afterwards.
+fn multiline(raw: &str, escapes: bool) -> Result<String, String> {
+    let text: String = raw
+        .replace("\r\n", "\n")
+        .chars()
+        .map(|c| if is_newline(c) { '\n' } else { c })
+        .collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let blank = |l: &str| l.chars().all(is_space);
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return Err("empty multi-line string".into());
+    };
+    if lines.len() < 2 || !blank(first) {
+        return Err("a multi-line string starts on the line after `\"\"\"`".into());
+    }
+    if !blank(last) {
+        return Err("the closing `\"\"\"` stands on a line of its own".into());
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    for line in &lines[1..lines.len() - 1] {
+        if blank(line) {
+            out.push("");
+        } else if let Some(rest) = line.strip_prefix(last) {
+            out.push(rest);
+        } else {
+            return Err("a line is indented less than the closing `\"\"\"`".into());
+        }
+    }
+    let joined = out.join("\n");
+    if escapes {
+        unescape(&joined)
+    } else {
+        Ok(joined)
+    }
+}
+
+/// Applies the escapes of a quoted string.
+fn unescape(raw: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('b') => out.push('\u{8}'),
+            Some('f') => out.push('\u{C}'),
+            Some('s') => out.push(' '),
+            Some('u') => {
+                if chars.next() != Some('{') {
+                    return Err("`\\u` needs `{`".into());
+                }
+                let mut hex = String::new();
+                loop {
+                    match chars.next() {
+                        Some('}') => break,
+                        Some(h) if h.is_ascii_hexdigit() && hex.len() < 6 => hex.push(h),
+                        _ => return Err("`\\u{...}` needs 1 to 6 hex digits and `}`".into()),
+                    }
+                }
+                let ch = u32::from_str_radix(&hex, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .ok_or("`\\u{...}` is no character")?;
+                out.push(ch);
+            }
+            // whitespace escape: `\` and all whitespace after it are dropped
+            Some(w) if is_space(w) || is_newline(w) => {
+                while chars.peek().is_some_and(|c| is_space(*c) || is_newline(*c)) {
+                    chars.next();
+                }
+            }
+            Some(other) => return Err(format!("unknown escape `\\{other}`")),
+            None => return Err("a string ends with `\\`".into()),
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -694,5 +787,30 @@ mod tests {
         ] {
             let _ = parse(s);
         }
+    }
+
+    #[test]
+    fn multi_line_strings_and_spacing_follow_kdl_2() {
+        // the closing indentation goes; the escape applies after the dedent
+        let doc = parse("a \"\"\"\n    foo\n      bar\\n\n\n    \"\"\"\n").unwrap();
+        assert_eq!(doc[0].args, [Value::String("foo\n  bar\n\n".into())]);
+        // raw: CR line breaks count, escapes stay as written
+        let doc = parse("a #\"\"\"\r  x\\n\r  \"\"\"#").unwrap();
+        assert_eq!(doc[0].args, [Value::String("x\\n".into())]);
+        for bad in [
+            "a \"\"\"abc\"\"\"",
+            "a \"\"\"\n  foo\n  bar\"\"\"",
+            "a \"\"\"\n foo\n  \"\"\"",
+            "a .5",
+            "a 1._5",
+            "a 1e_5",
+            "a (t)k=1",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        let doc = parse("a key = 1 (t) 2 \\ /* c */\n  b=3").unwrap();
+        assert_eq!(doc[0].prop("key"), Some(&Value::Int(1)));
+        assert_eq!(doc[0].args, [Value::Int(2)]);
+        assert_eq!(doc[0].prop("b"), Some(&Value::Int(3)));
     }
 }

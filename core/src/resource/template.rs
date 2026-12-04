@@ -13,6 +13,12 @@ const MAX_PARAMS: usize = 256;
 /// Nodes per template at most (instances copy them).
 const MAX_ELEMENTS: usize = 4096;
 
+/// Templates nest at most this deep.
+const MAX_NESTING: usize = 32;
+
+/// An instance has at most this many nodes with all nested templates expanded.
+const MAX_EXPANDED: usize = 65_536;
+
 /// The first dynamic property ID (schema `dynamic_property_range`).
 pub const DYNAMIC_FIRST: u16 = 0x8000;
 
@@ -189,6 +195,13 @@ pub enum Kind {
     Slot(usize),
     /// A nested instance of another template of the same file.
     Use(String),
+    /// An overlay of the template (spec 21.1, 16): its `OverlayKind` and anchor part.
+    Overlay {
+        /// `OverlayKind`.
+        kind: u32,
+        /// The part it is anchored to.
+        anchor: Option<String>,
+    },
 }
 
 /// A node of the template tree.
@@ -234,6 +247,8 @@ pub struct Template {
     pub behaviors: Vec<Behavior>,
     /// The tree, starting with the `root` element.
     pub root: Element,
+    /// The templates it nests, with where they are named.
+    pub uses: Vec<(String, (u32, u32))>,
 }
 
 /// A compiled template file.
@@ -283,28 +298,78 @@ pub fn compile(bytes: &[u8]) -> Result<TemplateFile, CompileError> {
     if templates.is_empty() {
         return Err(err(header.at, "the file has no template"));
     }
-    // nested instances name templates of the same file, without cycles
-    for t in &templates {
-        uses_known(&t.root, &templates, &mut vec![t.name.clone()])?;
-    }
+    check_uses(&templates)?;
     Ok(TemplateFile { templates })
 }
 
-fn uses_known(e: &Element, all: &[Template], stack: &mut Vec<String>) -> Result<(), CompileError> {
-    if let Kind::Use(name) = &e.kind {
-        if stack.contains(name) {
-            return Err(CompileError(format!("template `{name}` uses itself")));
+/// Nested templates name templates of the same file, without cycles, at most `MAX_NESTING`
+/// deep and at most `MAX_EXPANDED` nodes per instance once expanded. One pass over the
+/// templates in dependency order: linear in the file.
+fn check_uses(all: &[Template]) -> Result<(), CompileError> {
+    let index = |name: &str| all.iter().position(|t| t.name == name);
+    let mut edges = Vec::with_capacity(all.len());
+    for t in all {
+        let mut list = Vec::with_capacity(t.uses.len());
+        for (name, at) in &t.uses {
+            let i = index(name).ok_or_else(|| err(*at, format!("unknown template `{name}`")))?;
+            list.push((i, *at));
         }
-        let Some(t) = all.iter().find(|t| &t.name == name) else {
-            return Err(CompileError(format!("unknown template `{name}`")));
-        };
-        stack.push(name.clone());
-        uses_known(&t.root, all, stack)?;
-        stack.pop();
+        edges.push(list);
     }
-    e.children
-        .iter()
-        .try_for_each(|c| uses_known(c, all, stack))
+    // depth and expanded size per template, from the leaves up; 0 = not yet, usize::MAX =
+    // on the current path (a cycle)
+    let mut state = vec![0u8; all.len()];
+    let mut depth = vec![0usize; all.len()];
+    let mut size = vec![0usize; all.len()];
+    for start in 0..all.len() {
+        if state[start] == 2 {
+            continue;
+        }
+        let mut stack = vec![(start, 0usize)];
+        state[start] = 1;
+        while let Some((t, next)) = stack.pop() {
+            if let Some(&(u, at)) = edges[t].get(next) {
+                stack.push((t, next + 1));
+                match state[u] {
+                    1 => return Err(err(at, format!("template `{}` uses itself", all[u].name))),
+                    0 => {
+                        state[u] = 1;
+                        stack.push((u, 0));
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            // all uses of `t` are done
+            state[t] = 2;
+            let own = count(&all[t].root);
+            let (mut d, mut n) = (1usize, own);
+            for &(u, _) in &edges[t] {
+                d = d.max(depth[u] + 1);
+                n = n.saturating_add(size[u]);
+            }
+            let at = all[t].uses.first().map_or((1, 1), |u| u.1);
+            if d > MAX_NESTING {
+                return Err(err(
+                    at,
+                    format!("templates nest more than {MAX_NESTING} deep"),
+                ));
+            }
+            if n > MAX_EXPANDED {
+                return Err(err(
+                    at,
+                    format!("an instance would have more than {MAX_EXPANDED} nodes"),
+                ));
+            }
+            depth[t] = d;
+            size[t] = n;
+        }
+    }
+    Ok(())
+}
+
+fn count(e: &Element) -> usize {
+    1 + e.children.iter().map(count).sum::<usize>()
 }
 
 fn arg_str(node: &Node) -> Result<String, CompileError> {
@@ -331,6 +396,7 @@ fn template(node: &Node) -> Result<Template, CompileError> {
             transitions: Vec::new(),
             children: Vec::new(),
         },
+        uses: Vec::new(),
     };
     let mut root = None;
     for c in &node.children {
@@ -352,7 +418,13 @@ fn template(node: &Node) -> Result<Template, CompileError> {
                 }
                 t.params.push(p);
             }
-            "slot" => t.slots.push(arg_str(c)?),
+            "slot" => {
+                let name = arg_str(c)?;
+                if t.slots.contains(&name) {
+                    return Err(err(c.at, format!("slot `{name}` twice")));
+                }
+                t.slots.push(name);
+            }
             "behavior" => {
                 let name = arg_str(c)?;
                 if !BEHAVIORS.contains(&name.as_str()) {
@@ -395,7 +467,10 @@ fn template(node: &Node) -> Result<Template, CompileError> {
         }
     }
     let mut count = 0usize;
-    t.root = element(root, Kind::Root, &t, &mut count)?;
+    let mut uses = Vec::new();
+    let mut parts = Vec::new();
+    t.root = element(root, Kind::Root, &t, &mut count, &mut uses, &mut parts)?;
+    t.uses = uses;
     Ok(t)
 }
 
@@ -458,11 +533,15 @@ fn param(node: &Node) -> Result<Param, CompileError> {
     })
 }
 
+type Uses = Vec<(String, (u32, u32))>;
+
 fn element(
     node: &Node,
     kind: Kind,
     t: &Template,
     count: &mut usize,
+    uses: &mut Uses,
+    parts: &mut Vec<String>,
 ) -> Result<Element, CompileError> {
     *count += 1;
     if *count > MAX_ELEMENTS {
@@ -470,8 +549,33 @@ fn element(
     }
     let node_type = match &kind {
         Kind::Node(nt) => *nt,
+        Kind::Overlay { .. } => NodeType::Overlay,
         Kind::Root | Kind::Slot(_) | Kind::Use(_) => NodeType::TemplateInstance,
     };
+    // a node takes only the settings of its element (`part`, `name`, `use`, overlay's)
+    let allowed: &[&str] = match &kind {
+        Kind::Root => &[],
+        Kind::Node(_) => &["part"],
+        Kind::Slot(_) => &["part", "name"],
+        Kind::Use(_) => &["part", "use"],
+        Kind::Overlay { .. } => &["part", "kind", "anchor"],
+    };
+    if let Some((k, _)) = node
+        .props
+        .iter()
+        .find(|(k, _)| !allowed.contains(&k.as_str()))
+    {
+        return Err(err(
+            node.at,
+            format!("`{k}` is no setting of this element; use `set`"),
+        ));
+    }
+    if let Some(p) = node.prop("part").and_then(Value::as_str) {
+        if parts.iter().any(|q| q == p) {
+            return Err(err(node.at, format!("part `{p}` twice")));
+        }
+        parts.push(p.to_owned());
+    }
     let mut e = Element {
         kind,
         part: node.prop("part").and_then(Value::as_str).map(str::to_owned),
@@ -482,17 +586,32 @@ fn element(
     };
     for c in &node.children {
         match c.name.as_str() {
-            "set" => sets(c, node_type, &mut e.sets)?,
+            "set" => sets(c, node_type, t, &mut e.sets)?,
             "bind" => binds(c, node_type, t, &mut e.binds)?,
-            "transition" => e.transitions.push(transition(c)?),
-            "node" => e.children.push(child(c, t, count)?),
+            "transition" => e.transitions.push(transition(c, node_type)?),
+            "node" => e.children.push(child(c, t, count, uses, parts)?),
+            "overlay" => {
+                let kind_name = c.prop("kind").and_then(Value::as_str).unwrap_or("popover");
+                let kind = EnumInfo::by_name("OverlayKind")
+                    .and_then(|o| o.value(kind_name))
+                    .ok_or_else(|| err(c.at, format!("unknown overlay kind `{kind_name}`")))?;
+                let anchor = c.prop("anchor").and_then(Value::as_str).map(str::to_owned);
+                let overlay = Kind::Overlay { kind, anchor };
+                e.children.push(element(c, overlay, t, count, uses, parts)?);
+            }
             other => return Err(err(c.at, format!("unknown element `{other}`"))),
         }
     }
     Ok(e)
 }
 
-fn child(c: &Node, t: &Template, count: &mut usize) -> Result<Element, CompileError> {
+fn child(
+    c: &Node,
+    t: &Template,
+    count: &mut usize,
+    uses: &mut Uses,
+    parts: &mut Vec<String>,
+) -> Result<Element, CompileError> {
     let ty = arg_str(c)?;
     let kind = match ty.as_str() {
         "slot" => {
@@ -504,12 +623,15 @@ fn child(c: &Node, t: &Template, count: &mut usize) -> Result<Element, CompileEr
                 .ok_or_else(|| err(c.at, format!("unknown slot `{name}`")))?;
             Kind::Slot(index)
         }
-        "template" => Kind::Use(
-            c.prop("use")
+        "template" => {
+            let name = c
+                .prop("use")
                 .and_then(Value::as_str)
                 .ok_or_else(|| err(c.at, "a nested template needs `use`"))?
-                .to_owned(),
-        ),
+                .to_owned();
+            uses.push((name.clone(), c.at));
+            Kind::Use(name)
+        }
         name => {
             let nt = NodeType::from_name(name)
                 .filter(|nt| nt.creatable() && *nt != NodeType::TemplateInstance)
@@ -518,7 +640,7 @@ fn child(c: &Node, t: &Template, count: &mut usize) -> Result<Element, CompileEr
             Kind::Node(nt)
         }
     };
-    element(c, kind, t, count)
+    element(c, kind, t, count, uses, parts)
 }
 
 fn property(
@@ -537,10 +659,15 @@ fn property(
     Ok(info)
 }
 
-fn sets(c: &Node, node_type: NodeType, out: &mut Vec<Set>) -> Result<(), CompileError> {
+fn sets(
+    c: &Node,
+    node_type: NodeType,
+    t: &Template,
+    out: &mut Vec<Set>,
+) -> Result<(), CompileError> {
     let when = match c.prop("when") {
         None => None,
-        Some(v) => Some(when(&text_of(v)).map_err(|m| err(c.at, m))?),
+        Some(v) => Some(when(&text_of(v), t).map_err(|m| err(c.at, m))?),
     };
     for (key, value) in &c.props {
         if key == "when" {
@@ -576,8 +703,24 @@ fn state_bit(name: &str) -> Option<u32> {
     EnumInfo::by_name("StateMask")?.value(name)
 }
 
-fn when(text: &str) -> Result<When, String> {
+/// Every name an expression reads is a parameter, a state, `mode` or `platform`.
+fn known_names(e: &Expr, t: &Template) -> Result<(), String> {
+    let mut names = Vec::new();
+    e.idents(&mut names);
+    for n in &names {
+        let known = t.params.iter().any(|p| &p.name == n)
+            || state_bit(n).is_some()
+            || matches!(n.as_str(), "mode" | "platform");
+        if !known {
+            return Err(format!("unknown name `{n}`"));
+        }
+    }
+    Ok(())
+}
+
+fn when(text: &str, t: &Template) -> Result<When, String> {
     let e = expr::parse(text).map_err(|e| format!("`when` at {}: {}", e.at, e.message))?;
+    known_names(&e, t).map_err(|m| format!("`when`: {m}"))?;
     if let Some(names) = e.conjunction()
         && let Some(bits) = names
             .iter()
@@ -599,19 +742,16 @@ fn binds(
         let text = text_of(value);
         let e = expr::parse(&text)
             .map_err(|x| err(c.at, format!("`bind {key}` at {}: {}", x.at, x.message)))?;
-        // every identifier is a parameter, a state, `mode` or `platform`
-        let mut names = Vec::new();
-        e.idents(&mut names);
-        for n in &names {
-            let known = t.params.iter().any(|p| &p.name == n)
-                || state_bit(n).is_some()
-                || matches!(n.as_str(), "mode" | "platform");
-            if !known {
-                return Err(err(c.at, format!("`bind {key}`: unknown name `{n}`")));
-            }
-        }
-        // a state name as the target sets that state of the node (`bind checked="checked"`)
+        known_names(&e, t).map_err(|m| err(c.at, format!("`bind {key}`: {m}")))?;
+        // a state name as the target sets that state of the node (`bind checked="checked"`);
+        // states the pointer and focus set are no target
         if let Some(bit) = state_bit(key) {
+            if !matches!(
+                key.as_str(),
+                "checked" | "selected" | "expanded" | "invalid" | "disabled" | "read_only"
+            ) {
+                return Err(err(c.at, format!("`{key}` is set by input, not by `bind`")));
+            }
             out.push(Bind {
                 prop: 0,
                 state: Some(bit),
@@ -619,13 +759,7 @@ fn binds(
             });
             continue;
         }
-        // the label of an instance is its semantic name
-        let target = if key == "label" {
-            "label"
-        } else {
-            key.as_str()
-        };
-        let info = property(target, node_type, c.at)?;
+        let info = property(key, node_type, c.at)?;
         out.push(Bind {
             prop: info.id,
             state: None,
@@ -635,11 +769,11 @@ fn binds(
     Ok(())
 }
 
-fn transition(c: &Node) -> Result<Transition, CompileError> {
+fn transition(c: &Node, node_type: NodeType) -> Result<Transition, CompileError> {
     let name = arg_str(c)?;
     let info = PropertyInfo::by_name(&name)
-        .filter(|i| i.anim)
-        .ok_or_else(|| err(c.at, format!("`{name}` cannot be animated")))?;
+        .filter(|i| i.anim && i.applies_to(node_type))
+        .ok_or_else(|| err(c.at, format!("`{name}` cannot be animated on this node")))?;
     let num = |k: &str| c.prop(k).and_then(Value::as_f64).unwrap_or(0.0);
     #[expect(clippy::cast_possible_truncation, reason = "durations are small")]
     let (duration, delay) = (num("duration") as f32, num("delay") as f32);
@@ -832,6 +966,8 @@ fn convert(ty: ValueType, v: &Value, param: ParamType) -> Result<Fixed, String> 
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     const CHECKBOX: &str = r#"strata-template version=1
@@ -934,6 +1070,132 @@ template "Checkbox" {
         for (text, want) in cases {
             let e = compile(text.as_bytes()).unwrap_err();
             assert!(e.0.contains(want), "{text}: {}", e.0);
+        }
+    }
+
+    fn file(templates: &str) -> String {
+        format!(
+            "strata-template version=1
+{templates}"
+        )
+    }
+
+    #[test]
+    fn nested_uses_are_checked_in_linear_time() {
+        // every template uses the next twice: 2^40 instances if expanded naively
+        let mut fan = String::new();
+        for i in 0..40 {
+            let _ = write!(
+                fan,
+                "template \"T{i}\" {{ root {{ node \"template\" use=\"T{n}\"
+ node \"template\" use=\"T{n}\" }} }}
+",
+                n = i + 1
+            );
+        }
+        fan.push_str(
+            "template \"T40\" { root {} }
+",
+        );
+        let start = std::time::Instant::now();
+        let e = compile(file(&fan).as_bytes()).unwrap_err();
+        assert!(
+            e.0.contains("nest more than") || e.0.contains("more than 65536 nodes"),
+            "{}",
+            e.0
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        // a long chain: no deep recursion
+        let mut chain = String::new();
+        for i in 0..5000 {
+            let _ = writeln!(
+                chain,
+                "template \"C{i}\" {{ root {{ node \"template\" use=\"C{}\" }} }}",
+                i + 1
+            );
+        }
+        chain.push_str(
+            "template \"C5000\" { root {} }
+",
+        );
+        assert!(compile(file(&chain).as_bytes()).is_err());
+        // a wide but shallow fan-out stays within the expansion limit check
+        let mut wide = String::from(
+            "template \"Leaf\" { root { node \"box\"; node \"box\" } }
+",
+        );
+        for i in 0..4 {
+            let _ = write!(wide, "template \"W{i}\" {{ root {{");
+            for _ in 0..60 {
+                let _ = write!(
+                    wide,
+                    " node \"template\" use=\"{}\";",
+                    if i == 0 {
+                        "Leaf".to_owned()
+                    } else {
+                        format!("W{}", i - 1)
+                    }
+                );
+            }
+            wide.push_str(
+                " } }
+",
+            );
+        }
+        let e = compile(file(&wide).as_bytes()).unwrap_err();
+        assert!(e.0.contains("more than 65536 nodes"), "{}", e.0);
+        // cycles and unknown names have a place
+        let e = compile(
+            file(
+                "template \"A\" { root {
+ node \"template\" use=\"B\" } }
+template \"B\" { root { node \"template\" use=\"A\" } }",
+            )
+            .as_bytes(),
+        )
+        .unwrap_err();
+        assert!(
+            e.0.contains("uses itself") && e.0.starts_with(char::is_numeric),
+            "{}",
+            e.0
+        );
+    }
+
+    #[test]
+    fn expressions_read_known_names_only() {
+        let ok = file(
+            "template \"A\" { param \"n\" type=\"f32\"
+ root { bind opacity=\"n-1 > 0 ? token(accent/default) : 1\" } }",
+        );
+        assert!(
+            compile(ok.as_bytes()).is_ok(),
+            "{:?}",
+            compile(ok.as_bytes())
+        );
+        for (bad, want) in [
+            ("root { set opacity=1 when=\"hoverr\" }", "unknown name"),
+            ("root { bind hover=\"true\" }", "by input"),
+            ("root { node \"box\" width=5 }", "no setting"),
+            (
+                "slot \"a\"
+ slot \"a\"
+ root {}",
+                "twice",
+            ),
+            (
+                "root { node \"box\" part=\"p\"; node \"box\" part=\"p\" }",
+                "twice",
+            ),
+            (
+                "root { overlay kind=\"menu\" anchor=\"x\" { node \"box\" } }",
+                "",
+            ),
+        ] {
+            let r = compile(file(&format!("template \"A\" {{ {bad} }}")).as_bytes());
+            match r {
+                Err(e) => assert!(e.0.contains(want) && !want.is_empty(), "{bad}: {}", e.0),
+                Ok(_) => assert!(want.is_empty(), "{bad} compiled"),
+            }
         }
     }
 }

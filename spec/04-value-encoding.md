@@ -379,7 +379,7 @@ repeated:
 u32     param_count
 u32     slot_count
 DataRef slot_names        StringList
-repeated param_count times (36 bytes):
+repeated param_count times (32 bytes):
   u16     prop_id         dynamic property ID (0x8000 to 0xFFFF)
   u16     value_kind      0 f32, 1 i32, 2 u32, 3 bool, 4 color, 5 length, 6 vec2, 7 vec4, 8 string, 9 resource, 10 node, 11 enum, 12 data
   DataRef name

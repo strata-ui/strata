@@ -1,7 +1,7 @@
 {
   "id": "kernel/template-register",
   "spec": "21-templates-widgets.md#211-template-files",
-  "note": "checkbox.kdl is the template of spec 21.1; broken.kdl sets width to a value that is no length (line 6, column 13).",
+  "note": "checkbox.kdl is the template of spec 21.1; broken.kdl sets width to a value that is no length (line 6, column 13); cycle.kdl nests A in B in A. The ParamList: 3 parameters, no slots, the slot list's DataRef, then the first entry: ID 0x8101 with kind bool (3), its name's DataRef, default false, reserved.",
   "batches": [
     {
       "batch_id": 1,
@@ -20,6 +20,12 @@
           "node": 2,
           "kind": "template",
           "path": "templates/broken.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 3,
+          "kind": "template",
+          "path": "templates/cycle.kdl"
         }
       ]
     }
@@ -30,6 +36,16 @@
       "node": 1,
       "data_u32": [
         3,
+        0,
+        null,
+        null,
+        229633,
+        null,
+        7,
+        0,
+        0,
+        0,
+        0,
         0
       ]
     },
@@ -38,6 +54,12 @@
       "node": 2,
       "code_b": "TEMPLATE_ERROR",
       "text": "6:13: `width`: `wide` is no length"
+    },
+    {
+      "type": "RESOURCE_FAILED",
+      "node": 3,
+      "code_b": "TEMPLATE_ERROR",
+      "text": "11:9: template `A` uses itself"
     }
   ]
 }
