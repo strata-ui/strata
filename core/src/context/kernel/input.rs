@@ -376,7 +376,7 @@ impl Kernel {
     }
 
     /// Updates `hover` and the enter and leave events for a new hovered path.
-    fn hover(&mut self, id: u32, path: &[u32]) {
+    pub(super) fn hover(&mut self, id: u32, path: &[u32]) {
         let state = self.pointers.entry(id).or_default();
         let old = std::mem::replace(&mut state.hovered, path.to_vec());
         // innermost first for leave, outermost first for enter
@@ -453,12 +453,21 @@ impl Kernel {
         {
             input.button = mouse_button::PRIMARY;
         }
-        // the window buttons and resize borders the core draws come first (spec 16.3)
-        if self.chrome_pointer(&input) {
-            return;
-        }
         // one pointer per type: the mouse is 1 (spec 13.2)
         let id = input.pointer_type + 1;
+        // the window buttons and resize borders the core draws come first (spec 16.3), unless
+        // the content holds this pointer: a press or a capture keeps getting its moves
+        let busy = self
+            .pointers
+            .get(&id)
+            .is_some_and(|s| s.down.is_some() || s.capture.is_some());
+        if self.chrome_pointer(&input, busy) {
+            // the content under the title bar is no longer hovered
+            if input.kind == host_pointer_kind::MOVE {
+                self.hover(id, &[]);
+            }
+            return;
+        }
         let hit = if input.kind == host_pointer_kind::LEAVE {
             None
         } else {
