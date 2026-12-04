@@ -965,3 +965,69 @@ fn host_surfaces_are_attached_and_detached() {
     k.apply(&Batch::new(&b.bytes()).unwrap());
     assert!(k.take_platform_ops().contains(&WindowOp::Detach(1)));
 }
+
+/// spec 19.5: the semantics tree of a window on a Win32 child window goes to the platform
+/// (UI Automation connects child windows), with the scale the host reported; other host
+/// surfaces have no bridge in the core.
+#[test]
+fn semantics_of_embedded_windows_go_out_for_win32_surfaces_only() {
+    use crate::platform::WindowOp;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    for (window, kind) in [
+        (1, enums::surface_kind::WIN32_HWND),
+        (3, enums::surface_kind::X11_WINDOW),
+    ] {
+        b.create(window, nt::WINDOW).create(window + 1, nt::BOX);
+        b.rec(opcode::APPEND, 0, window, window + 1, 0, [0; 4]);
+        b.set(window + 1, prop::ROLE, 0, [enums::role::BUTTON, 0, 0, 0])
+            .set_text(window + 1, prop::LABEL, "OK")
+            .set_f32(window + 1, prop::WIDTH, 40.0)
+            .set_f32(window + 1, prop::HEIGHT, 20.0);
+        let mut handle = Vec::new();
+        for w in [kind, 0, 0x1234 + window, 0, 0, 0] {
+            handle.extend(u32::to_le_bytes(w));
+        }
+        let [o, l] = b.data(&handle);
+        b.rec(
+            opcode::SET_DATA,
+            prop::HOST_SURFACE,
+            window,
+            0,
+            0,
+            [o, l, 0, 0],
+        );
+        b.rec(
+            opcode::WINDOW_ACTION,
+            0,
+            window,
+            enums::window_action::SHOW,
+            0,
+            [0; 4],
+        );
+        b.rec(
+            opcode::HOST_RESIZE,
+            0,
+            window,
+            0,
+            0,
+            [200f32.to_bits(), 100f32.to_bits(), 2f32.to_bits(), 0],
+        );
+    }
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.scenes();
+    let sent: Vec<(u32, f32)> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Semantics(id, tree) => {
+                assert!(tree.nodes.iter().any(|n| n.id == id + 1), "{tree:?}");
+                Some((id, tree.scale))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [(1, 2.0)]);
+}

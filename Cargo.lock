@@ -2497,6 +2497,7 @@ name = "strata-core"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "accesskit_windows",
  "accesskit_winit",
  "arboard",
  "fearless_simd",
@@ -2510,6 +2511,7 @@ dependencies = [
  "taffy",
  "toml",
  "vello_cpu",
+ "windows",
  "winit",
 ]
 

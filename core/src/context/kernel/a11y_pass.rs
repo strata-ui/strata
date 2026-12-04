@@ -112,11 +112,16 @@ impl Kernel {
     /// Stage 8: the semantics trees of the windows drawn in this frame go to the platform
     /// when they changed (spec 18.4: at the latest with the frame that shows the change).
     pub(super) fn semantics_for(&mut self, window: u32, layout: &crate::layout::Layout) {
-        if self.surface(window).is_some() {
+        // spec 19.5: a Win32 child window gets the tree through UI Automation like a window
+        // of its own; other host surfaces have no bridge in the core
+        if self
+            .surface(window)
+            .is_some_and(|s| s.kind != crate::schema::enums::surface_kind::WIN32_HWND)
+        {
             return;
         }
         let focused = self.focused_now().map(|(_, n, _)| n);
-        let tree = a11y::build(
+        let mut tree = a11y::build(
             &Source {
                 kernel: self,
                 layout: Some(layout),
@@ -124,6 +129,9 @@ impl Kernel {
             window,
             focused,
         );
+        if let Some(&(_, scale)) = self.window_metrics.get(&window) {
+            tree.scale = scale;
+        }
         if self.sent_semantics.get(&window) == Some(&tree) {
             return;
         }
