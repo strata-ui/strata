@@ -552,6 +552,53 @@ pub fn is_system(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    /// WCAG 2.2 contrast of two sRGB colors (alpha ignored).
+    fn contrast(a: [f32; 4], b: [f32; 4]) -> f32 {
+        let lum = |c: [f32; 4]| {
+            let ch = |v: f32| {
+                if v <= 0.039_28 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Spec 18.5: text and controls of the official styles stay readable in every mode;
+    /// Strata Standard's documented deviations (spec 22.5) are its borders.
+    #[test]
+    fn the_official_styles_keep_their_contrast() {
+        let pairs: [(&str, &str, f32, bool); 8] = [
+            ("text/primary", "bg/surface", 4.5, true),
+            ("text/secondary", "bg/surface", 4.5, true),
+            ("accent/text", "bg/surface", 4.5, true),
+            ("text/on-accent", "accent/default", 4.5, true),
+            ("text/on-accent", "accent/hover", 4.5, true),
+            ("text/on-accent", "danger/solid", 4.5, true),
+            ("focus/ring", "bg/canvas", 3.0, true),
+            ("border/strong", "bg/surface", 3.0, false),
+        ];
+        for id in ["strata-standard", "fusion", "fluent-2", "material-3"] {
+            let style = official(id).unwrap_or_default();
+            for mode in ["light", "dark", "high_contrast_light", "high_contrast_dark"] {
+                for (fg, bg, min, everywhere) in pairs {
+                    if !everywhere && id == "strata-standard" && !mode.starts_with("high") {
+                        continue;
+                    }
+                    let (Some(a), Some(b)) = (style.color(fg, mode), style.color(bg, mode)) else {
+                        panic!("{id} {mode}: {fg} or {bg} missing");
+                    };
+                    let ratio = contrast(a, b);
+                    assert!(ratio >= min, "{id} {mode}: {fg} on {bg} is {ratio:.2}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_official_styles_resolve() {
         for id in ["strata-standard", "fusion", "fluent-2", "material-3"] {

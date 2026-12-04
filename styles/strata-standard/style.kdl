@@ -28,8 +28,8 @@ tokens {
     color "text/disabled" light="#A1A1AA" dark="#52525B"
     color "text/on-accent" light="#FFFFFF" dark="#FFFFFF" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
     color "accent/default" light="#5048E5" dark="#5048E5" high_contrast_light="#0037A3" high_contrast_dark="#75A7FF"
-    color "accent/hover" light="#4338CA" dark="#4338CA"
-    color "accent/pressed" light="#3730A3" dark="#3730A3"
+    color "accent/hover" light="#4338CA" dark="#4338CA" high_contrast_light="#002A7A" high_contrast_dark="#9CC0FF"
+    color "accent/pressed" light="#3730A3" dark="#3730A3" high_contrast_light="#001F5C" high_contrast_dark="#B9D3FF"
     color "accent/subtle" light="#EEF0FF" dark="#25235E"
     color "accent/text" light="#4338CA" dark="#A5ABFC"
     color "focus/ring" light="#6366F1" dark="#8189F8" high_contrast_light="#0050FF" high_contrast_dark="#FFD400"
@@ -39,7 +39,7 @@ tokens {
     color "warning/bg" light="#FFFBEB" dark="#3A2106"
     color "danger/fg" light="#B91C1C" dark="#F87171"
     color "danger/bg" light="#FEF2F2" dark="#3B0D0D"
-    color "danger/solid" light="#DC2626" dark="#DC2626"
+    color "danger/solid" light="#DC2626" dark="#DC2626" high_contrast_light="#A30000" high_contrast_dark="#FF9C9C"
     color "shadow/color" light="#12121A1A" dark="#00000073"
 
     // spacing and radii
