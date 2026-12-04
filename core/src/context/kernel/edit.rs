@@ -1172,6 +1172,62 @@ impl Kernel {
         }
     }
 
+    /// An input never edited yet shows its `value` (bullets for a password); nothing else
+    /// changes, unlike `input_ready`.
+    fn input_shown(&self, slot: Slot, style: &Style, multiline: bool, width: f32) {
+        let id = self.nodes.id(slot).0;
+        let Some(engine) = self.text.get() else {
+            return;
+        };
+        if self.content(id).is_some() {
+            return;
+        }
+        let value = self.value_text(slot);
+        let shown = if self.password(slot) {
+            BULLET.to_string().repeat(value.chars().count())
+        } else {
+            value
+        };
+        engine
+            .borrow_mut()
+            .edit_set_text(id, style, multiline, width, &shown);
+    }
+
+    /// `text_hit_test` and `text_caret_rect` on an input (spec 09.3): `local` is relative to
+    /// the border box, `index` a code point; the answer as the query's `v`.
+    pub(super) fn input_text_query(
+        &self,
+        id: u32,
+        local: [f32; 2],
+        index: Option<u32>,
+    ) -> Option<[u32; 4]> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        if !self.is_input(slot) {
+            return None;
+        }
+        let layout = self.layout.get().and_then(Option::as_ref)?;
+        let (content, rect) = (layout.content(id)?, layout.rect(id)?);
+        let (style, multiline, width) = self.input_params_at(slot, content.width);
+        self.input_shown(slot, &style, multiline, width);
+        // the text starts at the content box and is scrolled sideways in one line
+        let scroll_x = self.inputs.map.get(&id).map_or(0.0, |s| s.scroll_x.get());
+        let shift = [content.x - rect.x - scroll_x, content.y - rect.y];
+        let mut engine = self.text.get()?.borrow_mut();
+        Some(match index {
+            None => {
+                let point = [local[0] - shift[0], local[1] - shift[1]];
+                let (at, side) = engine.edit_hit(id, &style, multiline, width, point)?;
+                [at, side, 0, 0]
+            }
+            Some(index) => {
+                let mut r = engine.edit_caret_rect(id, &style, multiline, width, index)?;
+                r[0] += shift[0];
+                r[1] += shift[1];
+                r.map(f32::to_bits)
+            }
+        })
+    }
+
     /// What an input draws at content width `width`: text or placeholder, caret while
     /// focused, selection, and its horizontal scroll (spec 12.7).
     pub(super) fn input_view(&self, id: u32, width: f32) -> Option<InputDraw> {
@@ -1181,17 +1237,7 @@ impl Kernel {
         }
         let (style, multiline, width) = self.input_params_at(slot, width);
         let engine = self.text.get()?;
-        if self.content(id).is_none() {
-            let value = self.value_text(slot);
-            let shown = if self.password(slot) {
-                BULLET.to_string().repeat(value.chars().count())
-            } else {
-                value
-            };
-            engine
-                .borrow_mut()
-                .edit_set_text(id, &style, multiline, width, &shown);
-        }
+        self.input_shown(slot, &style, multiline, width);
         // the caret shows while the input has focus, in the shown half of its blink
         let focused =
             self.state(slot).0 & state_mask::FOCUS != 0 && self.caret_visible(self.now_ms());
