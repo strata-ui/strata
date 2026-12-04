@@ -14,8 +14,19 @@ pub const MAX_TOKENS: usize = 4096;
 /// Modes a style may name at most.
 const MAX_MODES: usize = 16;
 
-/// Entries of one `shadow` token at most (the `box_shadow` limit of spec 05.7).
-const MAX_SHADOWS: usize = 16;
+/// Entries of one `shadow` token at most (the `ShadowList` limit of spec 05.7).
+const MAX_SHADOWS: usize = 64;
+
+/// One entry of a shadow token.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shadow {
+    /// Offset x, offset y, blur, spread in px.
+    pub numbers: [f32; 4],
+    /// The color, or the name of a color token.
+    pub color: Result<[f32; 4], String>,
+    /// `inset`: an inner shadow.
+    pub inset: bool,
+}
 
 /// A typography token (spec 22.4): all font properties at once.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,8 +57,8 @@ pub enum Token {
     Length([u32; 4]),
     /// Font properties.
     Typography(Typography),
-    /// `x y blur spread color` entries separated by commas; colors may be tokens.
-    Shadow(String),
+    /// `x y blur spread color [inset]` entries separated by commas; colors may be tokens.
+    Shadow(Vec<Shadow>),
     /// A duration in ms.
     Duration(f32),
     /// An easing name.
@@ -129,7 +140,9 @@ pub fn parse(bytes: &[u8]) -> Result<Style, String> {
     }
     for block in nodes.iter().filter(|n| n.name == "tokens") {
         for n in &block.children {
-            if style.tokens.len() >= MAX_TOKENS {
+            if style.tokens.len() >= MAX_TOKENS
+                && !style.tokens.contains_key(&first_str(n).unwrap_or_default())
+            {
                 return Err(format!("{}: more than {MAX_TOKENS} tokens", at(n)));
             }
             let name = first_str(n).ok_or_else(|| format!("{}: a token needs a name", at(n)))?;
@@ -212,29 +225,82 @@ fn token(n: &Node, modes: &[String]) -> Result<Token, String> {
                 Some(Value::String(s)) => length(s)?,
                 Some(v) => length(&format!("{}px", v.as_f64().ok_or("`line_height`")?))?,
             };
+            // `line_height` takes auto, px, em and percent (spec 07)
+            if !matches!(
+                line_height[1],
+                unit::AUTO | unit::PX | unit::EM | unit::PERCENT
+            ) {
+                return Err("`line_height` takes auto, px, em or %".into());
+            }
+            let size = num("size", 14.0)?;
+            let weight = num("weight", 400.0)?;
+            if size < 0.0 || !(1.0..=1000.0).contains(&weight) {
+                return Err("`size` must not be negative, `weight` lies in 1..1000".into());
+            }
             Token::Typography(Typography {
                 family,
-                size: num("size", 14.0)?,
+                size,
                 line_height,
-                weight: num("weight", 400.0)?,
+                weight,
                 letter_spacing: num("letter_spacing", 0.0)?,
             })
         }
-        "shadow" => {
-            let s = text()?;
-            if s.split(',').count() > MAX_SHADOWS {
-                return Err(format!("more than {MAX_SHADOWS} shadows"));
+        "shadow" => Token::Shadow(shadows(text()?)?),
+        "duration" => {
+            let ms = finite(
+                second(n)
+                    .and_then(Value::as_f64)
+                    .ok_or("needs a number of ms")?,
+            )?;
+            if ms < 0.0 {
+                return Err("a duration is not negative".into());
             }
-            Token::Shadow(s.to_owned())
+            Token::Duration(ms)
         }
-        "duration" => Token::Duration(finite(
-            second(n)
-                .and_then(Value::as_f64)
-                .ok_or("needs a number of ms")?,
-        )?),
         "easing" => Token::Easing(text()?.to_owned()),
         other => return Err(format!("unknown token kind `{other}`")),
     })
+}
+
+/// Parses `x y blur spread color [inset]` entries separated by commas.
+fn shadows(text: &str) -> Result<Vec<Shadow>, String> {
+    let entries: Vec<&str> = text.split(',').map(str::trim).collect();
+    if entries.len() > MAX_SHADOWS {
+        return Err(format!("more than {MAX_SHADOWS} shadows"));
+    }
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let parts: Vec<&str> = entry.split_whitespace().collect();
+        let (inset, parts) = match parts.split_last() {
+            Some((&"inset", rest)) => (true, rest),
+            _ => (false, parts.as_slice()),
+        };
+        let [x, y, blur, spread, color] = parts else {
+            return Err(format!("`{entry}` is no `x y blur spread color [inset]`"));
+        };
+        let mut numbers = [0.0f32; 4];
+        for (w, p) in numbers.iter_mut().zip([x, y, blur, spread]) {
+            let v: f64 = p
+                .strip_suffix("px")
+                .unwrap_or(p)
+                .parse()
+                .map_err(|_| format!("`{p}` is no number"))?;
+            *w = finite(v)?;
+        }
+        let color = match color
+            .strip_prefix("token(")
+            .and_then(|c| c.strip_suffix(')'))
+        {
+            Some(t) => Err(t.to_owned()),
+            None => Ok(rgba(color)?),
+        };
+        out.push(Shadow {
+            numbers,
+            color,
+            inset,
+        });
+    }
+    Ok(out)
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "token values are f32")]
@@ -248,7 +314,8 @@ fn finite(v: f64) -> Result<f32, String> {
 }
 
 impl Style {
-    /// This style on top of `base` (spec 22.1 `extends`): own tokens win.
+    /// This style on top of `base` (spec 22.1 `extends`): a token the style defines replaces
+    /// the base's whole token, values of every mode included; the rest is inherited.
     #[must_use]
     pub fn over(mut self, base: &Self) -> Self {
         for (k, v) in &base.tokens {
@@ -261,6 +328,26 @@ impl Style {
             self.mapping.clone_from(&base.mapping);
         }
         self
+    }
+
+    /// Checks that color tokens name only modes of the style (after `extends` gave it its
+    /// base's modes).
+    ///
+    /// # Errors
+    ///
+    /// The first token with an unknown mode.
+    pub fn check_modes(&self) -> Result<(), String> {
+        if self.modes.is_empty() {
+            return Ok(());
+        }
+        for (name, t) in &self.tokens {
+            if let Token::Color { modes, .. } = t
+                && let Some((m, _)) = modes.iter().find(|(m, _)| !self.modes.contains(m))
+            {
+                return Err(format!("{name}: unknown mode `{m}`"));
+            }
+        }
+        Ok(())
     }
 
     /// The mode the style uses for `wanted` (spec 22.2 step 4): the mode itself, else the
@@ -335,30 +422,21 @@ impl Style {
 
     /// A shadow token as a `ShadowList` (spec 04.4) in `mode`.
     pub fn shadow_list(&self, name: &str, mode: &str) -> Option<Vec<u8>> {
-        let Token::Shadow(text) = self.tokens.get(name)? else {
+        let Token::Shadow(list) = self.tokens.get(name)? else {
             return None;
         };
-        let entries: Vec<&str> = text.split(',').map(str::trim).collect();
         let mut out = Vec::new();
-        out.extend(u32::try_from(entries.len()).ok()?.to_le_bytes());
-        for entry in entries {
-            let parts: Vec<&str> = entry.split_whitespace().collect();
-            let (nums, rest) = parts.split_at(parts.len().min(4));
-            let mut words = [0.0f32; 4];
-            for (w, p) in words.iter_mut().zip(nums) {
-                *w = p.strip_suffix("px").unwrap_or(p).parse().ok()?;
-            }
-            let c = match rest.first() {
-                Some(c) => match c.strip_prefix("token(").and_then(|c| c.strip_suffix(')')) {
-                    Some(t) => self.color(t, mode)?,
-                    None => rgba(c).ok()?,
-                },
-                None => [0.0, 0.0, 0.0, 0.25],
+        out.extend(u32::try_from(list.len()).ok()?.to_le_bytes());
+        for s in list {
+            let c = match &s.color {
+                Ok(c) => *c,
+                Err(t) => self.color(t, mode)?,
             };
-            for v in words.into_iter().chain(c) {
+            for v in s.numbers.into_iter().chain(c) {
                 out.extend(v.to_bits().to_le_bytes());
             }
-            out.extend([0u8; 8]);
+            out.extend(u32::from(s.inset).to_le_bytes());
+            out.extend([0u8; 4]);
         }
         Some(out)
     }
@@ -432,6 +510,10 @@ tokens {
             "strata-style version=1\nstyle \"x\" { modes \"light\" }\ntokens { color \"a\" dark=\"#000000\" }",
             "strata-style version=1\nstyle \"x\" {}\ntokens { frobnicate \"a\" 1 }",
             "strata-style version=1\nstyle \"x\" {}\ntokens { duration \"a\" #inf }",
+            "strata-style version=1\nstyle \"x\" {}\ntokens { shadow \"a\" \"0 1 3 0 #000000,\" }",
+            "strata-style version=1\nstyle \"x\" {}\ntokens { shadow \"a\" \"0 1 inf 0 #000000\" }",
+            "strata-style version=1\nstyle \"x\" {}\ntokens { typography \"a\" weight=0 }",
+            "strata-style version=1\nstyle \"x\" {}\ntokens { typography \"a\" line_height=\"1fr\" }",
         ] {
             assert!(parse(bad.as_bytes()).is_err(), "{bad}");
         }
