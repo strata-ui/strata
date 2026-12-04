@@ -88,6 +88,8 @@ pub(super) struct Inputs {
     clipboard: String,
     /// When the caret last moved or the focus came: it shows for a blink interval from then.
     caret_since: f64,
+    /// Inputs whose preedit the IME cleared in this frame; without a commit it was a cancel.
+    cleared: Vec<u32>,
     /// Whether the caret was drawn shown in the last frame.
     caret_shown: bool,
     /// `SUBMIT` waiting for the frame's events.
@@ -165,9 +167,24 @@ impl Kernel {
         self.is_input(slot).then_some(node)
     }
 
-    /// Whether a focused input's caret blinks: frames must keep coming.
-    pub(super) fn caret_blinking(&self) -> bool {
+    /// Whether a focused input's caret blinks.
+    pub fn caret_blinking(&self) -> bool {
         CARET_BLINK_MS > 0.0 && self.focused_input().is_some()
+    }
+
+    /// How many ms until the blinking caret shows or hides next.
+    pub fn caret_wake_in(&self) -> Option<f64> {
+        if !self.caret_blinking() {
+            return None;
+        }
+        let since = (self.now_ms() - self.inputs.caret_since).max(0.0);
+        Some(CARET_BLINK_MS - since % CARET_BLINK_MS)
+    }
+
+    /// The caret of an input that just got focus shows at once.
+    fn caret_restart(&mut self) {
+        self.inputs.caret_since = self.now_ms();
+        self.inputs.caret_shown = true;
     }
 
     /// The caret blinks: the focused input draws again when it shows or hides.
@@ -212,6 +229,10 @@ impl Kernel {
         }
         self.input_ready(slot);
         let started = !self.input_composing(id);
+        // the selection a composition starts on goes as an edit of its own (undo, value)
+        if started && self.content(id).is_some_and(|(_, (a, f))| a != f) {
+            self.input_apply(slot, Edit::DeleteSelection, Kind::Typing, "");
+        }
         let shown = if self.password(slot) {
             BULLET.to_string().repeat(text.chars().count())
         } else {
@@ -223,12 +244,29 @@ impl Kernel {
                 .edit(id, &style, multiline, width, Edit::Compose(&shown, cursor));
         }
         self.input_paint(slot);
+        // a full input takes no preedit
+        if !self.input_composing(id) {
+            return;
+        }
         let phase = if started {
             composition_phase::START
         } else {
             composition_phase::UPDATE
         };
         self.composition_event(id, phase, text);
+    }
+
+    /// The IME took its preedit text away; a commit may follow in this frame, otherwise the
+    /// composition was cancelled (reported at the end of the frame).
+    pub(super) fn ime_cleared(&mut self, node: Option<u32>) {
+        let Some(slot) = node.and_then(|n| self.nodes.slot(NodeId(n))) else {
+            return;
+        };
+        let id = self.nodes.id(slot).0;
+        if self.input_composing(id) {
+            self.clear_compose(slot);
+            self.inputs.cleared.push(id);
+        }
     }
 
     /// The IME committed `text`: the preedit goes, the text is typed (spec 12.7).
@@ -240,7 +278,11 @@ impl Kernel {
             return;
         }
         let id = self.nodes.id(slot).0;
-        let was = self.input_composing(id);
+        let cleared = self.inputs.cleared.iter().position(|&n| n == id);
+        if let Some(i) = cleared {
+            self.inputs.cleared.remove(i);
+        }
+        let was = self.input_composing(id) || cleared.is_some();
         self.clear_compose(slot);
         self.input_insert(slot, text, Kind::Typing, false);
         if was {
@@ -336,6 +378,13 @@ impl Kernel {
             }
         }
         Ok(())
+    }
+
+    /// Whether node `id` is a password input.
+    pub(super) fn is_password(&self, id: u32) -> bool {
+        self.nodes
+            .slot(NodeId(id))
+            .is_some_and(|s| self.is_input(s) && self.password(s))
     }
 
     fn password(&self, slot: Slot) -> bool {
@@ -849,6 +898,9 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return;
         };
+        if self.is_input(slot) {
+            self.caret_restart();
+        }
         if keyboard && self.is_input(slot) && self.words(slot, prop::SELECT_ON_FOCUS)[0] != 0 {
             self.input_apply(slot, Edit::SelectAll, Kind::Discrete, "");
         }
@@ -958,6 +1010,12 @@ impl Kernel {
     }
 
     fn input_changes(&mut self) {
+        // a preedit the IME took away without a commit was a cancel
+        for id in std::mem::take(&mut self.inputs.cleared) {
+            if self.nodes.slot(NodeId(id)).is_some() {
+                self.composition_event(id, composition_phase::CANCEL, "");
+            }
+        }
         if self.inputs.map.is_empty() {
             return;
         }
@@ -1083,7 +1141,11 @@ impl Kernel {
     pub(super) fn caret_rect(&self, id: u32) -> Option<[f32; 4]> {
         let content = self.layout.get().and_then(Option::as_ref)?.content(id)?;
         let draw = self.input_view(id, content.width)?;
-        let [x, y, w, h] = draw.view.focus?;
+        // a preedit with a hidden cursor: the IME window goes to the preedit
+        let [x, y, w, h] = draw
+            .view
+            .focus
+            .or_else(|| draw.view.compose.first().copied())?;
         Some([content.x + x - draw.scroll_x, content.y + y, w, h])
     }
 

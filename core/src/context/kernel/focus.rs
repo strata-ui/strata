@@ -301,6 +301,10 @@ impl Kernel {
     /// 13.3).
     pub(super) fn window_activated(&mut self, window: u32, active: bool) {
         if !active {
+            // a composition does not outlive the window's activation
+            if let Some(node) = self.focused_node(window) {
+                self.ime_cancel(node);
+            }
             if self.focus.active == Some(window) {
                 self.focus.active = None;
             }

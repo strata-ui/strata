@@ -142,6 +142,8 @@ pub enum WindowRequest {
     ImeAllowed(bool),
     /// Where the caret is, for the IME's candidate window: x, y, width, height.
     ImeArea([f32; 4]),
+    /// The focused input is a password: the IME limits itself to Latin input (spec 12.7).
+    ImePassword(bool),
 }
 
 /// What the kernel asks the platform to do, in order.
@@ -187,6 +189,8 @@ pub enum ImeReport {
     /// Preedit text with the IME's caret or selection in it, in code points; `None` hides the
     /// caret. Empty text ends the composition.
     Preedit(String, Option<(u32, u32)>),
+    /// The IME took its preedit away (before a commit, or to cancel).
+    PreeditCleared,
     /// Text the IME committed.
     Commit(String),
     /// The IME went away.

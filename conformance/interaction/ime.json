@@ -134,6 +134,161 @@
           "end": 0
         }
       ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 2,
+          "start": 0,
+          "end": 2
+        },
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "z",
+          "start": 1,
+          "end": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "cancel",
+          "text": "",
+          "start": 0,
+          "end": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "z",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "commit",
+          "text": "Q",
+          "start": 0,
+          "end": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "read_only",
+          "value": true
+        },
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "y",
+          "start": 1,
+          "end": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "input_kind",
+          "value": "password"
+        },
+        {
+          "op": "FOCUS",
+          "node": 3
+        },
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "p",
+          "start": 1,
+          "end": 1
+        },
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "commit",
+          "text": "pw",
+          "start": 0,
+          "end": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_IME",
+          "node": 1,
+          "phase": "start",
+          "text": "q",
+          "start": 1,
+          "end": 1
+        },
+        {
+          "op": "FOCUS",
+          "node": 2
+        }
+      ]
     }
   ],
   "expect": [
@@ -189,6 +344,80 @@
       "node": 2,
       "a": 0,
       "b": 0
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 0,
+      "text": "z"
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "b"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 2,
+      "sub": 3,
+      "text": ""
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "aかb"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 2
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "Qb"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 3,
+      "sub": 0,
+      "text": "p"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 3,
+      "sub": 2,
+      "text": "pw"
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 3,
+      "text": "pw"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 2,
+      "b": 2
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 3,
+      "sub": 0,
+      "text": "q"
+    },
+    {
+      "type": "COMPOSITION",
+      "node": 3,
+      "sub": 3,
+      "text": ""
     }
   ]
 }
