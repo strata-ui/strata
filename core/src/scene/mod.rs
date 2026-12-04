@@ -343,7 +343,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             }
             Step::Node(id) => id,
         };
-        // display none and nodes outside the window have no rectangle (spec 11.2)
+        // display none and nodes not in a laid-out window have no rectangle (spec 11.2)
         let Some(rect) = src.rect(id) else {
             continue;
         };
@@ -368,6 +368,11 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         // transforms act after layout and do not create a layer (spec 11.1, 14.2)
         let transformed = transform(rect, |p| src.fixed(id, p));
         if let Some(m) = transformed {
+            // a transform that collapses the plane (scale 0, skew 90 degrees) shows nothing of
+            // the subtree, as the hit test finds nothing there (spec 13.1)
+            if invert(m).is_none() {
+                continue;
+            }
             items.push(Item::PushTransform(m));
             stack.push(Step::PopTransform);
         }

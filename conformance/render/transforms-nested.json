@@ -1,0 +1,532 @@
+{
+  "id": "render/transforms-nested",
+  "spec": "07-properties.md#transform-0x0200-to-0x027f",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            48,
+            48
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            0.2,
+            0.2,
+            0.2,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "overflow",
+          "value": "clip"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "rotate",
+          "value": 45
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 32
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 32
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "background_color",
+          "value": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 28
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "background_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "transform_origin",
+          "value": [
+            0,
+            0
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "scale",
+          "value": [
+            2,
+            2
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_left",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_top",
+          "value": 28
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "translate",
+          "value": [
+            4,
+            0
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 5,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "translate",
+          "value": [
+            0,
+            4
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "inset_left",
+          "value": 28
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "inset_top",
+          "value": 28
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "skew",
+          "value": [
+            90,
+            0
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 8,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 8
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "inset_left",
+          "value": 36
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "inset_top",
+          "value": 28
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "width",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "height",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "background_color",
+          "value": [
+            1,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "skew",
+          "value": [
+            45,
+            0
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "transforms-nested.png",
+    "pixels": [
+      [
+        12,
+        12,
+        [
+          0,
+          255,
+          0,
+          255
+        ]
+      ],
+      [
+        5,
+        5,
+        [
+          51,
+          51,
+          51,
+          255
+        ]
+      ],
+      [
+        42,
+        18,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        9,
+        33,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        13,
+        29,
+        [
+          0,
+          0,
+          255,
+          255
+        ]
+      ],
+      [
+        31,
+        31,
+        [
+          51,
+          51,
+          51,
+          255
+        ]
+      ],
+      [
+        33,
+        28,
+        [
+          255,
+          0,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

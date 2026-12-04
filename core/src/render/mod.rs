@@ -257,7 +257,8 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 ctx.set_fill_rule(Fill::NonZero);
                 for run in runs {
                     ctx.set_paint(paint(run.color));
-                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions
+                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions;
+                    // under a transform the snap happens before it (transforms are not rounded)
                     let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
                         id: g.id,
                         x: origin[0] + g.x,
