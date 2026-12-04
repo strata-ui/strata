@@ -482,7 +482,7 @@ fn outer_shadows(shape: Shape, list: &[u8]) -> Vec<Item> {
     let Some(count) = word(0).and_then(|c| usize::try_from(c).ok()) else {
         return Vec::new();
     };
-    let count = count.min(list.len() / 40);
+    let count = count.min(list.len().saturating_sub(4) / 40);
     let radius = shape.radii.iter().flatten().fold(0.0f32, |a, r| a.max(*r));
     let mut out = Vec::new();
     for i in (0..count).rev() {
@@ -494,6 +494,8 @@ fn outer_shadows(shape: Shape, list: &[u8]) -> Vec<Item> {
         if inset || ink[3] <= 0.0 || ![dx, dy, blur, spread].iter().all(|v| v.is_finite()) {
             continue;
         }
+        let spread = spread.clamp(-MAX_GROW, MAX_GROW);
+        let (dx, dy) = (dx.clamp(-MAX_GROW, MAX_GROW), dy.clamp(-MAX_GROW, MAX_GROW));
         let r = shape.rect;
         let rect = Rect {
             x: r.x + dx - spread,
@@ -503,12 +505,28 @@ fn outer_shadows(shape: Shape, list: &[u8]) -> Vec<Item> {
         };
         out.push(Item::Shadow {
             rect,
-            radius: (radius + spread).max(0.0),
+            radius: spread_radius(radius, spread),
             std_dev: (blur.clamp(0.0, MAX_BLUR)) / 2.0,
             color: ink,
         });
     }
     out
+}
+
+/// Offsets, spreads and outline sizes are held within this (rule N6: no infinities).
+const MAX_GROW: f32 = 1.0e6;
+
+/// A corner radius grown by a shadow's spread as in CSS (Backgrounds 3, 7.1.1): a radius
+/// smaller than a positive spread grows less, so square corners stay square.
+fn spread_radius(radius: f32, spread: f32) -> f32 {
+    if spread <= 0.0 {
+        return (radius + spread).max(0.0);
+    }
+    if radius >= spread {
+        return radius + spread;
+    }
+    let ratio = radius / spread - 1.0;
+    (radius + spread * (1.0 + ratio * ratio * ratio)).max(0.0)
 }
 
 /// The outline (spec 14.1 step 10): a ring `width` wide, `offset` outside the border box,
@@ -517,7 +535,8 @@ fn outline(shape: Shape, width: f32, offset: f32, c: Color) -> Option<Item> {
     if !(width.is_finite() && width > 0.0 && offset.is_finite() && c[3] > 0.0) {
         return None;
     }
-    let grow = offset + width;
+    let width = width.min(MAX_GROW);
+    let grow = offset.clamp(-MAX_GROW, MAX_GROW) + width;
     let r = shape.rect;
     let rect = Rect {
         x: r.x - grow,
@@ -528,9 +547,10 @@ fn outline(shape: Shape, width: f32, offset: f32, c: Color) -> Option<Item> {
     if rect.width <= 0.0 || rect.height <= 0.0 {
         return None;
     }
+    // square corners stay square; rounded ones grow with the ring
     let radii = shape
         .radii
-        .map(|[a, b]| [(a + grow).max(0.0), (b + grow).max(0.0)]);
+        .map(|corner| corner.map(|r| if r > 0.0 { (r + grow).max(0.0) } else { 0.0 }));
     Some(Item::Border(Shape { rect, radii }, [width; 4], c))
 }
 

@@ -261,3 +261,31 @@ fn transforms_compose_around_the_origin_and_invert() {
     let flat = transform(rect, words([0.0, 0.0], 0.0, [0.0, 0.0])).unwrap();
     assert_eq!(invert(flat), None);
 }
+
+#[test]
+fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
+    // CSS Backgrounds 3, 7.1.1
+    assert_eq!(super::spread_radius(0.0, 10.0).to_bits(), 0.0f32.to_bits());
+    assert_eq!(
+        super::spread_radius(12.0, 10.0).to_bits(),
+        22.0f32.to_bits()
+    );
+    assert_eq!(super::spread_radius(5.0, -8.0).to_bits(), 0.0f32.to_bits());
+    let r = super::spread_radius(5.0, 10.0);
+    assert!(r > 5.0 && r < 15.0, "{r}");
+    let shape = Shape {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        },
+        radii: [[0.0; 2], [3.0; 2], [0.0; 2], [0.0; 2]],
+    };
+    let Some(Item::Border(ring, widths, _)) = super::outline(shape, 2.0, 1.0, [1.0; 4]) else {
+        panic!("no outline");
+    };
+    assert_eq!(widths.map(f32::to_bits), [2.0f32.to_bits(); 4]);
+    assert_eq!(ring.radii[0].map(f32::to_bits), [0.0f32.to_bits(); 2]);
+    assert_eq!(ring.radii[1].map(f32::to_bits), [6.0f32.to_bits(); 2]);
+}
