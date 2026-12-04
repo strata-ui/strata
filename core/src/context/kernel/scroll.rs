@@ -40,6 +40,8 @@ pub(super) struct ScrollState {
     into_view: Vec<(u32, u32, u32)>,
     /// The scroll node the current wheel gesture belongs to, and when it last scrolled.
     latched: Option<(u32, f64)>,
+    /// The row range last reported with `VISIBLE_RANGE` per virtual list.
+    ranges: IdMap<u32, (u32, u32)>,
 }
 
 impl ScrollState {
@@ -365,6 +367,54 @@ impl Kernel {
                 self.events.push(e);
             }
         }
+        self.report_ranges();
+    }
+
+    /// The settings of a vertical virtual list (spec 11.9); horizontal ones are not virtual
+    /// yet (docs/implementation-status.md).
+    pub(super) fn virtual_spec(&self, id: u32) -> Option<crate::layout::VirtualSpec> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        if !self.is_scroll(slot) || self.scroll_axes(slot) != [false, true] {
+            return None;
+        }
+        let count = self.words(slot, prop::VIRTUAL_COUNT)[0];
+        (count > 0).then(|| crate::layout::VirtualSpec {
+            count,
+            first: self.words(slot, prop::VIRTUAL_FIRST_INDEX)[0],
+            estimate: f32::from_bits(self.words(slot, prop::VIRTUAL_ESTIMATED_SIZE)[0]),
+            overscan: self.words(slot, prop::VIRTUAL_OVERSCAN)[0],
+            anchoring: self.words(slot, prop::SCROLL_ANCHORING)[0] != 0,
+        })
+    }
+
+    /// `RESET` of `virtual_count` drops the measured row sizes (spec 11.9).
+    pub(super) fn virtual_reset(&mut self, id: u32) {
+        if let Some(Some(layout)) = self.layout.get_mut() {
+            layout.virtual_reset(id);
+        }
+        self.scroll.ranges.remove(&id);
+    }
+
+    /// `VISIBLE_RANGE` when the rows a virtual list needs changed (spec 08, 11.9).
+    fn report_ranges(&mut self) {
+        let Some(layout) = self.layout.get().and_then(Option::as_ref) else {
+            return;
+        };
+        let mut ranges: Vec<(u32, (u32, u32))> = layout
+            .virtual_nodes()
+            .filter_map(|id| layout.visible_range(id).map(|r| (id, r)))
+            .collect();
+        ranges.sort_unstable();
+        for (id, range) in ranges {
+            if self.scroll.ranges.insert(id, range) != Some(range) {
+                let mut e = Event::new(event_type::VISIBLE_RANGE);
+                e.node = id;
+                e.node_bound = true;
+                e.a = range.0;
+                e.b = range.1;
+                self.events.push(e);
+            }
+        }
     }
 
     /// `scroll_state` (spec 09.3): position and maximum.
@@ -379,6 +429,7 @@ impl Kernel {
         self.scroll.reported.remove(&id);
         self.scroll.smooth.remove(&id);
         self.scroll.at_end.remove(&id);
+        self.scroll.ranges.remove(&id);
     }
 
     /// The scroll state, for a `STRICT` snapshot.

@@ -777,6 +777,9 @@ impl Kernel {
         let before = self.window_spec(slot);
         self.store.reset(slot, prop, mask);
         self.transitions_after_set(r.node, prop.map(|p| p.0));
+        if prop.is_none_or(|p| p.0 == prop::VIRTUAL_COUNT) {
+            self.virtual_reset(r.node);
+        }
         if prop.is_none_or(|p| p.0 == prop::SHORTCUT) {
             self.shortcut_index(r.node);
         }

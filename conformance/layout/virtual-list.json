@@ -1,0 +1,304 @@
+{
+  "id": "layout/virtual-list",
+  "spec": "11-layout.md#119-virtualized-lists",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "scroll"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "virtual_count",
+          "value": 1000
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "virtual_estimated_size",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "virtual_overscan",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 12
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 13
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 14
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "scroll_state",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 0,
+          "y": 500
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "virtual_first_index",
+          "value": 22
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "virtual_count",
+          "value": 10
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 2,
+      "a": 0,
+      "b": 6
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        19910
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 2,
+      "v": [
+        0,
+        500,
+        0,
+        19910
+      ]
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 2,
+      "a": 22,
+      "b": 31
+    },
+    {
+      "type": "SCROLL",
+      "node": 2,
+      "v": [
+        0,
+        510,
+        0,
+        19920
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        0,
+        -60,
+        50,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        -40,
+        50,
+        30
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 2,
+      "v": [
+        0,
+        100,
+        0,
+        100
+      ]
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 2,
+      "a": 3,
+      "b": 9
+    }
+  ]
+}
