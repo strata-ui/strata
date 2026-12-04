@@ -733,13 +733,14 @@ impl State {
                 )
             });
             window.set_visible(spec.visible);
-            let (size, scale) = logical_size(&window);
-            self.events.push(PlatformEvent::Resized(id, size, scale));
-            self.ids.insert(window.id(), id);
+            // the state first: a maximized size is not the window's normal size
             let state = current_state(&window);
             if state != window_state::NORMAL {
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
+            let (size, scale) = logical_size(&window);
+            self.events.push(PlatformEvent::Resized(id, size, scale));
+            self.ids.insert(window.id(), id);
             let mut native = Native::new(window, state);
             native.a11y = adapter;
             native.a11y_latest = latest;

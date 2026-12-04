@@ -144,6 +144,75 @@
           "request": 4
         }
       ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "53574731000096430000c8420000484400001644000000000100000000000000000000000000f04400008744"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "53574731000020410000a0410000fa430000c843000000000100000000000000000000000000f04400008744"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            700,
+            500
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 6
+        }
+      ]
     }
   ],
   "expect": [
@@ -258,6 +327,11 @@
       ]
     },
     {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 2
+    },
+    {
       "type": "WINDOW_RESIZED",
       "node": 1,
       "v": [
@@ -275,11 +349,6 @@
       ]
     },
     {
-      "type": "WINDOW_STATE_CHANGED",
-      "node": 1,
-      "a": 2
-    },
-    {
       "type": "QUERY_RESULT",
       "node": 1,
       "b": 4,
@@ -291,6 +360,83 @@
         1142947840,
         1139802112,
         2,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 0
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        800,
+        600,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        300,
+        100
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 5,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1133903872,
+        1120403456,
+        1145569280,
+        1142292480,
+        0,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        700,
+        500,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        10,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 6,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1092616192,
+        1101004800,
+        1143930880,
+        1140457472,
+        0,
         1,
         0,
         0,
