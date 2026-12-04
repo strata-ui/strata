@@ -113,7 +113,9 @@ impl Kernel {
         self.cursors.remove(&d.id.0);
         self.cursor_at.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
-            self.ops.push(WindowOp::Close(d.id.0));
+            if self.surface(d.id.0).is_none() {
+                self.ops.push(WindowOp::Close(d.id.0));
+            }
             let mut e = Event::new(event_type::WINDOW_CLOSED);
             e.node = d.id.0;
             self.events.push(e);
@@ -198,6 +200,9 @@ impl Kernel {
         if self.surface(id).is_none() {
             self.ops.push(WindowOp::Close(id));
         }
+        // reopened, it reports its cursor and caret again
+        self.cursors.remove(&id);
+        self.embed_closed(id);
         let mut e = Event::new(event_type::WINDOW_CLOSED);
         e.node = id;
         e.node_bound = true;

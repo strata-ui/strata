@@ -51,6 +51,8 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(window)) else {
             return;
         };
+        // a window without a surface is no embedded one, whatever came before
+        self.embedding.surfaces.remove(&window);
         let Some(Value::Data(d)) =
             self.store
                 .own(slot, PropertyId(prop::HOST_SURFACE), StateMask::BASE)
@@ -73,15 +75,21 @@ impl Kernel {
         }
     }
 
+    /// `HOST_*` commands need a window on a host surface, or a headless one (spec 06.11).
     fn embedded_window(&self, r: Record, what: &str) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
-        if self.nodes.node_type(slot) == Some(NodeType::Window) {
+        let hosted = self.surface(r.node).is_some()
+            || self.info.platform == crate::schema::enums::platform::HEADLESS;
+        if self.nodes.node_type(slot) == Some(NodeType::Window) && hosted {
             Ok(())
         } else {
             Err(diag(
                 D::WrongNodeType,
                 r.node,
-                format!("node {}: {what} needs a window", r.node),
+                format!(
+                    "node {}: {what} needs an embedded or headless window",
+                    r.node
+                ),
             ))
         }
     }
@@ -116,10 +124,8 @@ impl Kernel {
         self.embedded_window(r, "HOST_FOCUS")?;
         let window = r.node;
         match r.a {
-            host_focus::LEAVE => {
-                self.blur_window(window, true);
-                self.window_activated(window, false);
-            }
+            // like a deactivated window: the focus is kept for enter_restore (spec 13.3)
+            host_focus::LEAVE => self.window_activated(window, false),
             host_focus::ENTER_FIRST | host_focus::ENTER_LAST => {
                 self.focus_window_only(window);
                 let back = r.a == host_focus::ENTER_LAST;
@@ -224,6 +230,11 @@ impl Kernel {
             e.node_bound = true;
             self.events.push(e);
         }
+    }
+
+    /// A closed window reports its caret again when it opens.
+    pub(super) fn embed_closed(&mut self, id: u32) {
+        self.embedding.carets.remove(&id);
     }
 
     /// Forgets a destroyed window's surface (spec 19.1 step 5).
