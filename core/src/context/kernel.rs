@@ -161,6 +161,7 @@ pub struct Kernel {
     states: Vec<StateMask>,
     events: EventQueue,
     debug_flags: u32,
+    debug: debug_pass::DebugState,
     lints: lint_pass::Lints,
     clock_ms: f64,
     info: PlatformInfo,
@@ -242,6 +243,7 @@ impl Kernel {
             states: Vec::new(),
             events: EventQueue::default(),
             debug_flags: 0,
+            debug: debug_pass::DebugState::default(),
             lints: lint_pass::Lints::default(),
             clock_ms: 0.0,
             info,
@@ -634,7 +636,7 @@ impl Kernel {
                 Ok(())
             }
             opcode::DEBUG_SET => {
-                self.debug_flags = r.a;
+                self.debug_set(r.a);
                 Ok(())
             }
             opcode::DEBUG_ADVANCE_TIME => self.advance_time(r),
@@ -1297,6 +1299,7 @@ mod behavior;
 mod clipboard;
 mod datagrid;
 mod datagrid_input;
+mod debug_pass;
 mod edit;
 mod embed;
 mod focus;

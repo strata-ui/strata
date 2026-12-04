@@ -194,6 +194,8 @@ impl Kernel {
                 );
                 scene.items.extend(layer.items);
             }
+            // spec 06 DEBUG_SET: outlines, focus path, repaint tint and timings on top
+            scene.items.extend(self.debug_items(id, &layout));
             // spec 18.4: the semantics tree goes with the frame that shows the change
             self.semantics_for(id, &layout);
             // an opaque window starts white until styles give it a background

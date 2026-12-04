@@ -1,0 +1,142 @@
+{
+  "id": "render/debug-overlays",
+  "spec": "06-commands.md#610-diagnostics",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 19
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            120,
+            80
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_left",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_top",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 2
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "debug-overlays.png",
+    "pixels": [
+      [
+        60,
+        60,
+        [
+          217,
+          255,
+          217,
+          255
+        ]
+      ],
+      [
+        20,
+        20,
+        [
+          217,
+          38,
+          0,
+          255
+        ]
+      ],
+      [
+        0,
+        40,
+        [
+          215,
+          153,
+          16,
+          255
+        ]
+      ]
+    ]
+  }
+}
