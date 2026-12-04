@@ -48,6 +48,8 @@ struct AgentGate {
     allowed: std::collections::HashSet<u64>,
     /// Asked about, with the lines that came meanwhile.
     waiting: std::collections::HashMap<u64, Vec<String>>,
+    /// The `agent_access` these connections were made under.
+    mode: u32,
 }
 
 /// How often hot reload looks at the watched files.
@@ -558,8 +560,22 @@ impl Context {
             .endpoint
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let mut gate = self
+            .shared
+            .agent_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // every change of mode starts over: the old endpoint and all its connections go, so
+        // nobody connected under `true` keeps listening under `mixed` (spec 18.7)
+        if gate.mode != access {
+            gate.mode = access;
+            gate.allowed.clear();
+            gate.waiting.clear();
+            if slot.take().is_some() {
+                kernel.agent_reset();
+            }
+        }
         if access != checked::TRUE && access != checked::MIXED {
-            *slot = None;
             return;
         }
         let mixed = access == checked::MIXED;
@@ -567,6 +583,9 @@ impl Context {
             // `None` again while an earlier endpoint of this process is still going away;
             // the next frame tries again
             *slot = Endpoint::start(&self.shared.names.0, self.shared.waker.clone());
+            kernel.agent_reset();
+            gate.allowed.clear();
+            gate.waiting.clear();
         }
         let Some(endpoint) = slot.as_ref() else {
             return;
@@ -575,11 +594,6 @@ impl Context {
             app_id: &self.shared.names.0,
             app_name: &self.shared.names.1,
         };
-        let mut gate = self
-            .shared
-            .agent_gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
         // spec 18.7 `mixed`: the user's answers; a connection waits until then
         for (connection, allowed) in kernel.take_agent_answers() {
             let held = gate.waiting.remove(&connection).unwrap_or_default();

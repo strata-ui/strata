@@ -99,6 +99,7 @@ pub(super) fn message_box_spec(entry: &[u8], area: &[u8]) -> Result<MessageBoxSp
         buttons: list_at(&mut c, area, &mut budget)?,
         default_button: c.u32().map_err(|_| short())?,
         cancel_button: c.u32().map_err(|_| short())?,
+        core: false,
     };
     // no buttons: one OK button (spec 04.4)
     let count = u32::try_from(spec.buttons.len().max(1)).unwrap_or(u32::MAX);
@@ -387,10 +388,6 @@ impl Kernel {
         button: u32,
         paths: &[String],
     ) {
-        // the core's own question for an agent (spec 18.7) is not the app's
-        if self.agent_answered(request, status, button) {
-            return;
-        }
         if let Some(i) = self.dialogs.iter().position(|d| *d == request) {
             self.dialogs.remove(i);
         }
@@ -460,6 +457,7 @@ mod tests {
                 buttons: vec!["Yes".into(), "No".into()],
                 default_button: 1,
                 cancel_button: 1,
+                core: false,
             })
         );
         assert!(message_box_spec(&entry[..36], &area).is_err());

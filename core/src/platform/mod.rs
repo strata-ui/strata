@@ -221,6 +221,8 @@ pub enum PlatformEvent {
         button: u32,
         /// The chosen paths of a file dialog.
         paths: Vec<String>,
+        /// The core asked (spec 18.7 `mixed`); the app hears nothing of it.
+        core: bool,
     },
 }
 
