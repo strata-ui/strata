@@ -57,10 +57,29 @@ impl Policy {
         let Some(root) = &self.allow_files else {
             return false;
         };
+        // a network path would be opened just to resolve it (an SMB connection on Windows);
+        // the core refuses such paths anyway (N7). Local verbatim paths (`\\?\C:\...`) pass.
+        if is_network(path) {
+            return false;
+        }
         // relative paths resolve against the host's working directory, as the core does
         // without a resource_root; the link-free form must stay inside the directory
         path.canonicalize().is_ok_and(|p| p.starts_with(root))
     }
+}
+
+/// A UNC, device or other non-disk path, or one starting with two separators.
+fn is_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        return !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_));
+    }
+    let text = path.to_string_lossy();
+    let mut start = text.chars();
+    matches!(
+        (start.next(), start.next()),
+        (Some('/' | '\\'), Some('/' | '\\'))
+    )
 }
 
 #[cfg(test)]
@@ -119,6 +138,17 @@ mod tests {
                 .check(&buffer(resource_flags::DATA_IS_URL, b"file:///x"))
                 .is_err()
         );
+        for network in [
+            &br"\\server\share\x"[..],
+            b"//server/share/x",
+            br"\/server/x",
+        ] {
+            assert!(
+                allowed
+                    .check(&buffer(resource_flags::DATA_IS_PATH, network))
+                    .is_err()
+            );
+        }
         assert!(remote.check(&buffer(0, b"inline bytes")).is_ok());
         let _ = std::fs::remove_file(inside);
     }
