@@ -217,9 +217,19 @@ impl TextEngine {
     }
 
     /// The content of an input and its selection as `(anchor, focus)` in code points.
+    /// Preedit text of an IME is no content: it is left out, and the selection sits where it
+    /// starts.
     pub fn edit_content(&self, node: u32) -> Option<(String, (u32, u32))> {
         let e = self.editors.get(&node)?;
-        let text = e.inner.raw_text().to_owned();
+        let raw = e.inner.raw_text();
+        if let Some(r) = e.inner.raw_compose() {
+            let mut text = String::with_capacity(raw.len() - r.len());
+            text.push_str(&raw[..r.start]);
+            text.push_str(&raw[r.end..]);
+            let at = cp_of(raw, r.start);
+            return Some((text, (at, at)));
+        }
+        let text = raw.to_owned();
         let sel = e.inner.raw_selection();
         let anchor = cp_of(&text, sel.anchor().index());
         let focus = cp_of(&text, sel.focus().index());
@@ -269,9 +279,15 @@ impl TextEngine {
             }
             _ => None,
         };
-        // the selection being replaced makes room too
+        // the selection being replaced makes room too; so does a preedit being replaced
         let sel = e.inner.raw_selection().text_range();
         let used = e.inner.raw_text().len() - sel.len();
+        let preedit = e
+            .inner
+            .raw_compose()
+            .as_ref()
+            .map_or(0, std::ops::Range::len);
+        let used_composing = e.inner.raw_text().len() - preedit;
         let mut d = e.inner.driver(fonts, layouts);
         match op {
             Edit::Insert(s) => {
@@ -328,10 +344,12 @@ impl TextEngine {
             Edit::WordAt([x, y]) => d.select_word_at_point(x, y),
             Edit::LineAt([x, y]) => d.select_line_at_point(x, y),
             Edit::Compose(text, cursor) => {
+                let room = if preedit > 0 { used_composing } else { used };
+                let text = bounded_to(text, super::MAX_TEXT.saturating_sub(room));
+                // a full input has no room for preedit text either
                 if text.is_empty() {
                     d.clear_compose();
                 } else {
-                    let text = bounded_to(text, super::MAX_TEXT.saturating_sub(used));
                     let cursor = cursor.map(|(a, b)| (byte_of(text, a), byte_of(text, b)));
                     d.set_compose(text, cursor);
                 }

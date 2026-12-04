@@ -223,6 +223,14 @@ impl Kernel {
                     self.ops
                         .push(WindowOp::Request(window, WindowRequest::ImeAllowed(true)));
                 }
+                // a password input limits the IME (the area moves with every new input)
+                let password = self
+                    .focused_node(window)
+                    .is_some_and(|n| self.is_password(n));
+                self.ops.push(WindowOp::Request(
+                    window,
+                    WindowRequest::ImePassword(password),
+                ));
                 self.ops
                     .push(WindowOp::Request(window, WindowRequest::ImeArea(rect)));
             }

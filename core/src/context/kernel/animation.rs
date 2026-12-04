@@ -595,7 +595,6 @@ impl Kernel {
             || self.focus.timed()
             || self.scroll.active()
             || self.scroll_input.active()
-            || self.caret_blinking()
     }
 
     /// The displayed value of a running animation on `slot`, the first step of the effective

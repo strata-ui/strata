@@ -771,6 +771,11 @@ impl State {
                 w.set_cursor(cursor_icon(c));
             }
             WindowRequest::ImeAllowed(on) => w.set_ime_allowed(on),
+            WindowRequest::ImePassword(on) => w.set_ime_purpose(if on {
+                winit::window::ImePurpose::Password
+            } else {
+                winit::window::ImePurpose::Normal
+            }),
             WindowRequest::ImeArea([x, y, width, height]) => w.set_ime_cursor_area(
                 LogicalPosition::new(f64::from(x), f64::from(y)),
                 LogicalSize::new(f64::from(width), f64::from(height)),
@@ -863,10 +868,16 @@ impl ApplicationHandler for State {
             // spec 08.5 stage 1: the IME composes; positions arrive in bytes
             WindowEvent::Ime(ime) => {
                 let report = match ime {
+                    // winit clears the preedit before every commit
+                    Ime::Preedit(text, _) if text.is_empty() => Some(ImeReport::PreeditCleared),
                     Ime::Preedit(text, cursor) => {
+                        // byte offsets off a character boundary count from the one before
                         let cp = |b: usize| {
-                            u32::try_from(text.get(..b).map_or(0, |t| t.chars().count()))
-                                .unwrap_or(u32::MAX)
+                            let mut b = b.min(text.len());
+                            while !text.is_char_boundary(b) {
+                                b -= 1;
+                            }
+                            u32::try_from(text[..b].chars().count()).unwrap_or(u32::MAX)
                         };
                         let cursor = cursor.map(|(a, b)| (cp(a), cp(b)));
                         Some(ImeReport::Preedit(text, cursor))

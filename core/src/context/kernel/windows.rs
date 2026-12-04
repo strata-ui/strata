@@ -350,6 +350,7 @@ impl Kernel {
                         crate::platform::ImeReport::Preedit(text, cursor) => {
                             self.ime_preedit(focused, &text, cursor);
                         }
+                        crate::platform::ImeReport::PreeditCleared => self.ime_cleared(focused),
                         crate::platform::ImeReport::Commit(text) => {
                             self.ime_commit(focused, &text);
                         }
