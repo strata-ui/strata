@@ -188,6 +188,11 @@ impl Batch {
         })
     }
 
+    /// The whole buffer as submitted.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     /// The checked header.
     pub fn header(&self) -> Header {
         self.header

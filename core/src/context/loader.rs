@@ -152,6 +152,11 @@ impl Loader {
         }
     }
 
+    /// The bytes of a resource source as the loader would read them (recording, spec 27.5).
+    pub(super) fn read_source(&self, source: &Source) -> Option<Arc<[u8]>> {
+        read(self.root.as_deref(), source).ok()
+    }
+
     /// Starts jobs; with a worker the results arrive later through [`Loader::finished`].
     pub(super) fn start(&self, jobs: Vec<LoadJob>, now: &mut Vec<LoadResult>) {
         for job in jobs {
