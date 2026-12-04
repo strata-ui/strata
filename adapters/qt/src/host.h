@@ -3,12 +3,15 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QKeyEvent>
 #include <QObject>
 #include <QPointer>
 #include <QRect>
+#include <QTimer>
 #include <QWidget>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "strata_qt.h"
@@ -45,8 +48,10 @@ public:
     void requestFrame();
     /// Submits a batch of the Qt core's own and asks for a frame.
     void submit(const Batch& batch);
+    /// Submits a batch and runs one frame at once (spec 19.1 step 5: before a surface goes).
+    void submitNow(const Batch& batch);
     void addSurface(uint32_t window, Surface* surface);
-    void removeSurface(uint32_t window);
+    void removeSurface(uint32_t window, Surface* surface);
 
 signals:
     /// One event buffer, in order, on the UI thread (spec 19.8).
@@ -55,15 +60,27 @@ signals:
 private slots:
     void pump();
 
+public:
+    /// strata_qt_host_destroy: no core call after this; the object goes with deleteLater,
+    /// so a destroy from inside an eventsReady slot is safe.
+    void shutdown();
+
 private:
+    void runFrames();
     void handleAdapterEvents(const QByteArray& buffer);
 
+    /// Null after shutdown().
     StrataContext* context_;
     StrataQtCoreApi api_;
     bool pending_ = false;
+    bool pumping_ = false;
+    /// A pump came while one ran (a nested event loop): run again when it is done.
+    bool again_ = false;
     bool redraw_ = false;
     uint32_t batch_id_ = 0x5100'0000;
     QHash<uint32_t, QPointer<Surface>> surfaces_;
+    /// One redraw at the next display refresh at a time (REDRAW_REQUESTED).
+    QTimer refresh_;
     std::vector<uint8_t> events_;
 };
 
@@ -88,8 +105,11 @@ public:
     void setCaret(const QRect& rect);
     /// CURSOR_CHANGED.
     void setStrataCursor(uint32_t cursor);
+    /// KEY_UNHANDLED: Strata did not use the key; the parent widgets get it (spec 19.2).
+    void keyUnhandled(uint32_t logical);
 
 protected:
+    bool event(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -118,10 +138,12 @@ private:
     uint32_t window_;
     bool attached_ = false;
     QRect caret_;
+    /// Key presses not answered yet, by logical key, for KEY_UNHANDLED.
+    QHash<uint32_t, std::shared_ptr<QKeyEvent>> pressed_;
 };
 
 }  // namespace strata::qt
 
 struct StrataQtHost {
-    strata::qt::Host* host;
+    QPointer<strata::qt::Host> host;
 };

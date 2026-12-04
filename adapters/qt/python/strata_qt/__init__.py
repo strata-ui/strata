@@ -9,6 +9,7 @@ Qt objects. PySide6 is used through `shiboken6.wrapInstance`, PyQt6 through
 from __future__ import annotations
 
 import ctypes
+import functools
 import os
 import sys
 from typing import TYPE_CHECKING, NamedTuple
@@ -124,13 +125,12 @@ class QtHost:
         def deliver(buffer: object) -> None:
             slot(bytes(buffer))  # type: ignore[call-overload]
 
-        qt = _qt()
-        signal = getattr(self.qobject, "eventsReady", None)
-        if signal is not None:
-            signal.connect(deliver)
-            return
-        # the signal of a C++ object the binding does not know as a class
-        qt.core.QObject.connect(self.qobject, qt.core.SIGNAL("eventsReady(QByteArray)"), deliver)
+        # the binding finds the signal in the C++ object's meta-object
+        signal = getattr(self.qobject, "eventsReady", None) if self.qobject else None
+        if signal is None:
+            msg = "the Qt binding does not expose the host's eventsReady signal"
+            raise StrataQtError(msg)
+        signal.connect(deliver)
 
     def request_frame(self) -> None:
         """After the app's own submit: one pump in this event loop iteration."""
@@ -146,23 +146,46 @@ class QtHost:
         return qt.wrap(pointer, qt.widgets.QWidget)
 
     def close(self) -> None:
-        """Destroys the host; the context stays."""
+        """Destroys the host; the context stays.
+
+        Destroy the host before the context: the Qt core calls the context until then.
+        """
         if self._host:
             self._lib.strata_qt_host_destroy(self._host)
             self._host = ctypes.c_void_p()
+            self.qobject = None
 
 
-class StrataWidget(_qt().widgets.QWidget):  # type: ignore[misc, name-defined]
-    """A `QWidget` container for one Strata window (spec 19.8).
+@functools.cache
+def _strata_widget() -> type:
+    """`StrataWidget`, built on the `QWidget` of the binding the app imported.
 
-    Its only child and focus proxy is the C++ surface; put it into layouts like any widget.
+    It is made on first use, so importing this package imports no Qt binding itself.
     """
+    qt = _qt()
 
-    def __init__(self, host: QtHost, window: int, parent: object = None) -> None:
-        """Shows window node `window` (created by the app before) in this widget."""
-        super().__init__(parent)
-        layout = _qt().widgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.surface = host.surface(self, window)
-        layout.addWidget(self.surface)
-        self.setFocusProxy(self.surface)
+    class StrataWidget(qt.widgets.QWidget):  # type: ignore[misc, name-defined]
+        """A `QWidget` container for one Strata window (spec 19.8).
+
+        Its only child and focus proxy is the C++ surface; put it into layouts like any
+        widget. Destroying the widget destroys the window node (spec 19.1 step 5).
+        """
+
+        def __init__(self, host: QtHost, window: int, parent: object = None) -> None:
+            """Shows window node `window` (created by the app before) in this widget."""
+            super().__init__(parent)
+            layout = qt.widgets.QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            self.surface = host.surface(self, window)
+            layout.addWidget(self.surface)
+            self.setFocusProxy(self.surface)
+
+    return StrataWidget
+
+
+def __getattr__(name: str) -> object:
+    """`StrataWidget` on first access (PEP 562)."""
+    if name == "StrataWidget":
+        return _strata_widget()
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
