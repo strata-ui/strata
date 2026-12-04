@@ -1,0 +1,24 @@
+strata-template version=1
+
+// Tooltip (spec 21.4): text, placement; wraps its target (slot `target`), the core opens it
+// after hover or keyboard focus on the target (spec 16.5)
+template "Tooltip" {
+    role "group"
+    param "text" type="string" default="" id=0x8320
+    param "placement" type="enum:Placement" default="top" id=0x8321
+    slot "target"
+
+    root {
+        node "slot" name="target"
+        overlay part="tip" kind="tooltip" {
+            set padding_left="token(spacing/sm)" padding_right="token(spacing/sm)"
+            set padding_top="token(spacing/xs)" padding_bottom="token(spacing/xs)"
+            set corner_radius="token(radius/sm)" background_color="token(text/primary)"
+            bind placement="placement" label="text"
+            node "text" part="text" {
+                set style="token(type/caption)" color="token(bg/surface)"
+                bind text="text"
+            }
+        }
+    }
+}

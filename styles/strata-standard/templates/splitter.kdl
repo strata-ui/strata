@@ -1,0 +1,33 @@
+strata-template version=1
+
+// Splitter (spec 21.4): ratio between slots first and second, orientation, min, max
+template "Splitter" {
+    role "group"
+    param "ratio" type="f32" default=0.5 id=0x8440
+    param "orientation" type="string" default="horizontal" id=0x8441
+    param "min" type="f32" default=0.1 id=0x8442
+    param "max" type="f32" default=0.9 id=0x8443
+    slot "first"
+    slot "second"
+    behavior "split" param="ratio" handle="handle"
+
+    root {
+        set align_self="stretch" flex_grow=1
+        bind flex_direction="orientation == 'vertical' ? 'column' : 'row'"
+        node "slot" name="first" {
+            set flex_basis="0px" overflow="clip"
+            bind flex_grow="clamp(ratio, 0, 1)"
+        }
+        node "box" part="handle" {
+            set background_color="token(border/default)" flex_shrink=0 cursor="col_resize" role="splitter"
+            set background_color="token(accent/default)" when="hover"
+            bind width="orientation == 'vertical' ? 'auto' : 4"
+            bind height="orientation == 'vertical' ? 4 : 'auto'"
+            bind cursor="orientation == 'vertical' ? 'row_resize' : 'col_resize'"
+        }
+        node "slot" name="second" {
+            set flex_basis="0px" overflow="clip"
+            bind flex_grow="1 - clamp(ratio, 0, 1)"
+        }
+    }
+}
