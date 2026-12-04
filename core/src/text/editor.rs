@@ -47,6 +47,12 @@ pub enum Edit<'a> {
     BackspaceWord,
     /// Deletes the selection or on to the word end.
     DeleteWord,
+    /// Deletes the selection or back to the start of the line.
+    DeleteToLineStart,
+    /// Deletes the selection or on to the end of the line.
+    DeleteToLineEnd,
+    /// Deletes the selection; nothing without one.
+    DeleteSelection,
     /// Moves the caret; `true` extends the selection.
     Move(Motion, bool),
     /// Selects everything.
@@ -184,6 +190,17 @@ impl TextEngine {
         self.editors = saved.0;
     }
 
+    /// The selection of an input as `(anchor, focus)` in code points, without copying its text.
+    pub fn edit_selection(&self, node: u32) -> Option<(u32, u32)> {
+        let e = self.editors.get(&node)?;
+        let text = e.inner.raw_text();
+        let sel = e.inner.raw_selection();
+        Some((
+            cp_of(text, sel.anchor().index()),
+            cp_of(text, sel.focus().index()),
+        ))
+    }
+
     /// The content of an input and its selection as `(anchor, focus)` in code points.
     pub fn edit_content(&self, node: u32) -> Option<(String, (u32, u32))> {
         let e = self.editors.get(&node)?;
@@ -229,13 +246,36 @@ impl TextEngine {
         let Some(e) = self.editors.get_mut(&node) else {
             return;
         };
-        let text = e.inner.raw_text().to_owned();
+        // byte positions are needed only to select
+        let select = match op {
+            Edit::Select(anchor, focus) => {
+                let text = e.inner.raw_text();
+                Some((byte_of(text, anchor), byte_of(text, focus)))
+            }
+            _ => None,
+        };
+        // the selection being replaced makes room too
+        let sel = e.inner.raw_selection().text_range();
+        let used = e.inner.raw_text().len() - sel.len();
         let mut d = e.inner.driver(fonts, layouts);
         match op {
             Edit::Insert(s) => {
-                let room = super::MAX_TEXT.saturating_sub(text.len());
+                let room = super::MAX_TEXT.saturating_sub(used);
                 d.insert_or_replace_selection(bounded_to(s, room));
             }
+            Edit::DeleteToLineStart => {
+                if d.editor.raw_selection().is_collapsed() {
+                    d.select_to_line_start();
+                }
+                d.delete_selection();
+            }
+            Edit::DeleteToLineEnd => {
+                if d.editor.raw_selection().is_collapsed() {
+                    d.select_to_line_end();
+                }
+                d.delete_selection();
+            }
+            Edit::DeleteSelection => d.delete_selection(),
             Edit::Backspace => d.backdelete(),
             Edit::Delete => d.delete(),
             Edit::BackspaceWord => d.backdelete_word(),
@@ -263,8 +303,10 @@ impl TextEngine {
                 (Motion::Down, true) => d.select_down(),
             },
             Edit::SelectAll => d.select_all(),
-            Edit::Select(anchor, focus) => {
-                d.select_byte_range(byte_of(&text, anchor), byte_of(&text, focus));
+            Edit::Select(..) => {
+                if let Some((a, f)) = select {
+                    d.select_byte_range(a, f);
+                }
             }
             Edit::Place([x, y]) => d.move_to_point(x, y),
             Edit::ExtendTo([x, y]) => d.extend_selection_to_point(x, y),

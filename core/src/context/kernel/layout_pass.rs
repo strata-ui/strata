@@ -133,6 +133,8 @@ fn affects_layout(id: u16) -> Option<bool> {
         | prop::VIRTUAL_OVERSCAN
         | prop::SCROLL_ANCHORING
         | prop::WINDOW_SIZE
+        // an input is one line high, or three with `multiline` (spec 11.3)
+        | prop::INPUT_KIND
         | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")

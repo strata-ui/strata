@@ -469,6 +469,228 @@
           "text": "Y"
         }
       ]
+    },
+    {
+      "batch_id": 18,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 2,
+          "y": 5
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 5
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 150,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 19,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "z"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Enter",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 20,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 3
+        },
+        {
+          "op": "INPUT_SET_SELECTION",
+          "node": 3,
+          "start": 0,
+          "end": 1
+        },
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "Q"
+        }
+      ]
+    },
+    {
+      "batch_id": 21,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Backspace",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 22,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "z",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 23,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "End",
+          "pressed": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Backspace",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 24,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "INPUT_REPLACE",
+          "node": 4,
+          "start": 1,
+          "end": 1,
+          "text": ""
+        },
+        {
+          "op": "INPUT_REPLACE",
+          "node": 4,
+          "start": 0,
+          "end": 2,
+          "text": ""
+        },
+        {
+          "op": "INPUT_REPLACE",
+          "node": 4,
+          "start": 0,
+          "end": 0,
+          "text": "x"
+        }
+      ]
+    },
+    {
+      "batch_id": 25,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "read_only",
+          "value": true
+        },
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "9"
+        },
+        {
+          "op": "INPUT_REPLACE",
+          "node": 4,
+          "start": 0,
+          "end": 1,
+          "text": ""
+        }
+      ]
+    },
+    {
+      "batch_id": 26,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "select_on_focus",
+          "value": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 27,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "input_kind",
+          "value": "multiline"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 1
+        }
+      ]
     }
   ],
   "expect": [
@@ -577,10 +799,6 @@
       "b": 7
     },
     {
-      "type": "SUBMIT",
-      "node": 5
-    },
-    {
       "type": "TEXT_CHANGED",
       "node": 5,
       "text": "a\nb"
@@ -590,6 +808,10 @@
       "node": 5,
       "a": 3,
       "b": 3
+    },
+    {
+      "type": "SUBMIT",
+      "node": 5
     },
     {
       "type": "SELECTION_CHANGED",
@@ -625,6 +847,110 @@
       "node": 2,
       "a": 1,
       "b": 1
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 1
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "z"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "SUBMIT",
+      "node": 2
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 3,
+      "text": "Q1pwXbc"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 3,
+      "text": "1pwXbc"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 0,
+      "b": 0
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 3,
+      "text": "Q1pwXbc"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 3,
+      "text": ""
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 0,
+      "b": 0
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 4,
+      "text": "x2.5e3"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 4,
+      "a": 1,
+      "b": 1
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 4,
+      "text": "2.5e3"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 4,
+      "a": 0,
+      "b": 0
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 5,
+      "a": 0,
+      "b": 3
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        200,
+        57
+      ]
     }
   ]
 }
