@@ -50,7 +50,8 @@ pub trait Source {
 
 /// Scrollbar thumbs: thickness, distance from the edge and color (spec 11, `scrollbar`).
 const BAR: f32 = 4.0;
-const BAR_INSET: f32 = 2.0;
+/// Distance of a scrollbar from the edge of its scroll node.
+pub const BAR_INSET: f32 = 2.0;
 const BAR_MIN: f32 = 16.0;
 const BAR_COLOR: Color = [0.5, 0.5, 0.5, 0.6];
 /// Extra width of the band in which a press grabs a scrollbar.

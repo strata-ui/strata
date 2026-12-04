@@ -408,6 +408,32 @@
       ],
       "ops": [
         {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "PageDown",
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 300
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
           "op": "HOST_POINTER",
           "node": 1,
           "kind": "down",
@@ -436,7 +462,7 @@
       ]
     },
     {
-      "batch_id": 6,
+      "batch_id": 8,
       "flags": [
         "QUIET"
       ],
@@ -462,7 +488,7 @@
       ]
     },
     {
-      "batch_id": 7,
+      "batch_id": 9,
       "flags": [
         "QUIET"
       ],
@@ -474,7 +500,7 @@
       ]
     },
     {
-      "batch_id": 8,
+      "batch_id": 10,
       "flags": [
         "QUIET"
       ],
@@ -514,7 +540,7 @@
       ]
     },
     {
-      "batch_id": 9,
+      "batch_id": 11,
       "flags": [
         "QUIET"
       ],
@@ -562,7 +588,7 @@
       ]
     },
     {
-      "batch_id": 10,
+      "batch_id": 12,
       "flags": [
         "QUIET"
       ],
@@ -574,7 +600,7 @@
       ]
     },
     {
-      "batch_id": 11,
+      "batch_id": 13,
       "flags": [
         "QUIET"
       ],
@@ -598,7 +624,7 @@
       ]
     },
     {
-      "batch_id": 12,
+      "batch_id": 14,
       "flags": [
         "QUIET"
       ],
@@ -610,7 +636,7 @@
       ]
     },
     {
-      "batch_id": 13,
+      "batch_id": 15,
       "flags": [
         "QUIET"
       ],
