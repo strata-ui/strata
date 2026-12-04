@@ -15,7 +15,13 @@ template "Tab" {
         set border_color="token(accent/default)" when="selected"
         set background_color="token(bg/hover)" when="hover"
         set outline_width="2px" outline_offset="-2px" outline_color="token(focus/ring)" when="focus_visible"
+        set gap_column="token(spacing/xs)" flex_direction="row"
         bind label="label"
+        node "image" part="icon" {
+            set width="16px" height="16px"
+            bind image="icon"
+            bind display="icon != 0 ? 'flex' : 'none'"
+        }
         node "text" part="label" {
             set style="token(type/body-strong)" color="token(text/secondary)"
             set color="token(accent/text)" when="selected"
