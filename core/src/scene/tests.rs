@@ -265,13 +265,10 @@ fn transforms_compose_around_the_origin_and_invert() {
 #[test]
 fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
     // CSS Backgrounds 3, 7.1.1
-    assert_eq!(super::spread_radius(0.0, 10.0).to_bits(), 0.0f32.to_bits());
-    assert_eq!(
-        super::spread_radius(12.0, 10.0).to_bits(),
-        22.0f32.to_bits()
-    );
-    assert_eq!(super::spread_radius(5.0, -8.0).to_bits(), 0.0f32.to_bits());
-    let r = super::spread_radius(5.0, 10.0);
+    assert_eq!(spread_radius(0.0, 10.0).to_bits(), 0.0f32.to_bits());
+    assert_eq!(spread_radius(12.0, 10.0).to_bits(), 22.0f32.to_bits());
+    assert_eq!(spread_radius(5.0, -8.0).to_bits(), 0.0f32.to_bits());
+    let r = spread_radius(5.0, 10.0);
     assert!(r > 5.0 && r < 15.0, "{r}");
     let shape = Shape {
         rect: Rect {
@@ -282,7 +279,7 @@ fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
         },
         radii: [[0.0; 2], [3.0; 2], [0.0; 2], [0.0; 2]],
     };
-    let Some(Item::Border(ring, widths, _)) = super::outline(shape, 2.0, 1.0, [1.0; 4]) else {
+    let Some(Item::Border(ring, widths, _)) = outline(shape, 2.0, 1.0, [1.0; 4]) else {
         panic!("no outline");
     };
     assert_eq!(widths.map(f32::to_bits), [2.0f32.to_bits(); 4]);
