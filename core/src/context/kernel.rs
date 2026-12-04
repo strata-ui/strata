@@ -186,6 +186,8 @@ pub struct Kernel {
     cursor_at: crate::nodes::IdMap<u32, [f32; 2]>,
     /// Layout, the tree or a `cursor` changed since the cursor was found.
     cursor_dirty: bool,
+    /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
+    inputs: edit::Inputs,
 }
 
 impl Kernel {
@@ -226,6 +228,7 @@ impl Kernel {
             transformed: crate::nodes::IdSet::default(),
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
+            inputs: edit::Inputs::default(),
         }
     }
 
@@ -335,6 +338,7 @@ impl Kernel {
                     self.focus_snapshot(),
                     self.scroll_snapshot(),
                     (self.cursors.clone(), self.cursor_at.clone()),
+                    self.input_snapshot(),
                 ),
             )
         });
@@ -368,6 +372,7 @@ impl Kernel {
             self.focus_restore(queries.5);
             self.scroll_restore(queries.6);
             (self.cursors, self.cursor_at) = queries.7;
+            self.input_restore(queries.8);
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -486,6 +491,9 @@ impl Kernel {
             opcode::HOST_KEY => self.host_key(batch, r),
             opcode::SCROLL_TO => self.scroll_to(r),
             opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
+            opcode::HOST_TEXT => self.host_text(batch, r),
+            opcode::INPUT_SET_SELECTION => self.input_set_selection(r),
+            opcode::INPUT_REPLACE => self.input_replace(batch, r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -581,6 +589,7 @@ impl Kernel {
             self.animations_removed(d.id.0);
             self.focus_removed(d.id.0);
             self.scroll_removed(d.id.0);
+            self.input_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -734,6 +743,9 @@ impl Kernel {
         if prop_id == prop::CURSOR {
             self.cursor_dirty = true;
         }
+        if prop_id == prop::INPUT_KIND {
+            self.input_kind_set(slot);
+        }
         Ok(dropped)
     }
 
@@ -771,6 +783,9 @@ impl Kernel {
         if r.prop == prop::SHORTCUT {
             self.shortcut_index(r.node);
         }
+        if r.prop == prop::VALUE {
+            self.input_value_set(slot);
+        }
         Ok(())
     }
 
@@ -796,6 +811,12 @@ impl Kernel {
         }
         if prop.is_none_or(|p| p.0 == prop::SHORTCUT) {
             self.shortcut_index(r.node);
+        }
+        if prop.is_none_or(|p| p.0 == prop::VALUE) {
+            self.input_value_set(slot);
+        }
+        if prop.is_none_or(|p| p.0 == prop::INPUT_KIND) {
+            self.input_kind_set(slot);
         }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
@@ -945,6 +966,7 @@ impl Kernel {
 }
 
 mod animation;
+mod edit;
 mod focus;
 mod input;
 mod layout_pass;

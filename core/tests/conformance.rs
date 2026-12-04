@@ -104,6 +104,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Severity" => enums::severity::from_name(value),
         "FocusScope" => enums::focus_scope::from_name(value),
         "LayoutDirection" => enums::layout_direction::from_name(value),
+        "InputKind" => enums::input_kind::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
 }
@@ -404,6 +405,20 @@ impl Writer {
                 let v = [u(op, "code"), u(op, "location"), 0, 0];
                 self.rec(opcode::HOST_KEY, 0, node, logical_key(&op["key"]), b, v);
             }
+            // spec 06.11: committed text for the focused node of a window
+            "HOST_TEXT" => {
+                let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
+                self.rec(opcode::HOST_TEXT, 0, node, 0, 0, [o, l, 0, 0]);
+            }
+            "INPUT_SET_SELECTION" => {
+                let (a, b) = (u(op, "start"), u(op, "end"));
+                self.rec(opcode::INPUT_SET_SELECTION, 0, node, a, b, [0; 4]);
+            }
+            "INPUT_REPLACE" => {
+                let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
+                let (a, b) = (u(op, "start"), u(op, "end"));
+                self.rec(opcode::INPUT_REPLACE, 0, node, a, b, [o, l, 0, 0]);
+            }
             "SCROLL_TO" => {
                 let behavior = enum_value("ScrollBehavior", &op["behavior"]);
                 let v = [f(&op["x"]), f(&op["y"]), 0, 0];
@@ -671,6 +686,9 @@ struct Event {
     a: u32,
     b: u32,
     v: [u32; 4],
+    /// The bytes `v[2..3]` point to as a `DataRef` (spec 03.4), when they fit the buffer;
+    /// meaningful only for events with data.
+    data: Vec<u8>,
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -688,6 +706,13 @@ fn decode(buf: &[u8]) -> Vec<Event> {
                 a: word(buf, at + 8),
                 b: word(buf, at + 12),
                 v: [16, 20, 24, 28].map(|k| word(buf, at + k)),
+                data: {
+                    let start = word(buf, 12) as usize + word(buf, at + 24) as usize;
+                    let len = word(buf, at + 28) as usize;
+                    buf.get(start..start.saturating_add(len))
+                        .unwrap_or_default()
+                        .to_vec()
+                },
             }
         })
         .collect()
@@ -734,6 +759,14 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
                 );
             }
         }
+    }
+    // UTF-8 text in the data area (TEXT_CHANGED, TEXT_INPUT)
+    if let Some(text) = want.get("text").and_then(Json::as_str) {
+        assert_eq!(
+            String::from_utf8_lossy(&got.data),
+            text,
+            "{id}: event {i} text"
+        );
     }
     // a rect in v (spec 04.1): x, y, width, height
     if let Some(rect) = want.get("rect").and_then(Json::as_array) {
