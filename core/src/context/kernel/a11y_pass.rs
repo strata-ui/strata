@@ -136,6 +136,8 @@ impl Kernel {
             return;
         }
         self.sent_semantics.insert(window, tree.clone());
+        // spec 18.7: agents that subscribed hear about it
+        self.agent.version += 1;
         self.ops.push(WindowOp::Semantics(window, Box::new(tree)));
     }
 

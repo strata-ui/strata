@@ -1066,3 +1066,98 @@ fn recording_marks_password_records_as_they_are_applied() {
     assert!(k.secret_node(2));
     assert!(!k.secret_node(3));
 }
+
+/// spec 18.7: the agent endpoint's JSON-RPC on a kernel: hello, the tree with `test_id`,
+/// find, actions with source `agent`, `set_text` and password fields, keys, errors.
+#[test]
+fn the_agent_protocol_answers_from_the_semantics_tree() {
+    use super::AgentInfo;
+    use crate::schema::enums::{activate_source, checked, focusable};
+    let info = AgentInfo {
+        app_id: "dev.strata.tests",
+        app_name: "Tests",
+    };
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .create(3, nt::INPUT);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::APPEND, 0, 1, 3, 0, [0; 4]);
+    b.set(2, prop::ROLE, 0, [enums::role::BUTTON, 0, 0, 0])
+        .set_text(2, prop::LABEL, "Save")
+        .set_text(2, prop::TEST_ID, "save")
+        .set_f32(2, prop::WIDTH, 40.0)
+        .set_f32(2, prop::HEIGHT, 20.0);
+    b.set(2, prop::ACTIVATABLE, 0, [1, 0, 0, 0]);
+    b.set(3, prop::FOCUSABLE, 0, [focusable::TAB, 0, 0, 0]);
+    b.set(
+        3,
+        prop::INPUT_KIND,
+        0,
+        [enums::input_kind::PASSWORD, 0, 0, 0],
+    );
+    b.set(
+        0xFFFF_FFFF,
+        prop::AGENT_ACCESS,
+        0,
+        [checked::MIXED, 0, 0, 0],
+    );
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    let _ = run(&mut k, &b);
+    k.layout();
+    let _ = k.scenes();
+    let ask = |k: &mut Kernel, body: &str| -> serde_json::Value {
+        let line = format!("{{\"jsonrpc\":\"2.0\",\"id\":7,{body}}}");
+        let answer = k.agent_request(1, &line, info).unwrap_or_default();
+        serde_json::from_str(&answer).unwrap_or_default()
+    };
+    let hello = ask(&mut k, r#""method":"strata.hello","params":{"client":"t"}"#);
+    assert_eq!(hello["result"]["app_id"], "dev.strata.tests");
+    assert_eq!(hello["result"]["windows"], serde_json::json!([1]));
+    let found = ask(
+        &mut k,
+        r#""method":"tree.find","params":{"test_id":"save"}"#,
+    );
+    assert_eq!(found["result"][0]["id"], 2);
+    assert_eq!(found["result"][0]["name"], "Save");
+    let tree = ask(&mut k, r#""method":"tree.get","params":{"depth":0}"#);
+    assert_eq!(tree["result"][0]["children"], serde_json::json!([]));
+    // click: ACTIVATE with source agent
+    let clicked = ask(
+        &mut k,
+        r#""method":"node.action","params":{"id":2,"action":"click"}"#,
+    );
+    assert_eq!(clicked["result"], true);
+    let mut out = vec![0u8; 1 << 16];
+    let written = k.write_events(&mut out).unwrap();
+    let events = decode(&out[..written.bytes]).1;
+    assert!(
+        events
+            .iter()
+            .any(|e| e.ty == event_type::ACTIVATE && e.node == 2 && e.a == activate_source::AGENT)
+    );
+    // a password field refuses set_text with agent_access mixed
+    let refused = ask(
+        &mut k,
+        r#""method":"node.set_text","params":{"id":3,"text":"x"}"#,
+    );
+    assert_eq!(refused["error"]["code"], -32000);
+    let unknown = ask(&mut k, r#""method":"nope""#);
+    assert_eq!(unknown["error"]["code"], -32601);
+    let bad = k.agent_request(1, "{not json", info).unwrap_or_default();
+    assert!(bad.contains("-32700"), "{bad}");
+    // a notification (no id) gets no answer
+    assert!(
+        k.agent_request(1, r#"{"jsonrpc":"2.0","method":"tree.subscribe"}"#, info)
+            .is_none()
+    );
+}
