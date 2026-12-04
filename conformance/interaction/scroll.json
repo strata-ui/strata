@@ -1,6 +1,6 @@
 {
   "id": "interaction/scroll",
-  "spec": "06-commands.md#67-focus-and-input",
+  "spec": "11-layout.md#112-layout-modes",
   "batches": [
     {
       "batch_id": 1,
@@ -200,6 +200,27 @@
       ],
       "ops": [
         {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 400
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 10,
+          "y": 10,
+          "dx": 0,
+          "dy": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
           "op": "SET",
           "node": 2,
           "prop": "scroll_offset",
@@ -211,7 +232,7 @@
       ]
     },
     {
-      "batch_id": 6,
+      "batch_id": 7,
       "flags": [
         "QUIET"
       ],
@@ -226,7 +247,7 @@
       ]
     },
     {
-      "batch_id": 7,
+      "batch_id": 8,
       "flags": [
         "QUIET"
       ],
@@ -258,7 +279,7 @@
       ]
     },
     {
-      "batch_id": 8,
+      "batch_id": 9,
       "flags": [
         "QUIET"
       ],
@@ -272,7 +293,7 @@
       ]
     },
     {
-      "batch_id": 9,
+      "batch_id": 10,
       "flags": [
         "QUIET"
       ],
@@ -291,7 +312,7 @@
       ]
     },
     {
-      "batch_id": 10,
+      "batch_id": 11,
       "flags": [
         "QUIET"
       ],
@@ -314,7 +335,7 @@
       ]
     },
     {
-      "batch_id": 11,
+      "batch_id": 12,
       "flags": [
         "QUIET"
       ],
@@ -350,7 +371,253 @@
       ]
     },
     {
-      "batch_id": 12,
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "events",
+          "value": "scroll"
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "flex_shrink",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 12
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "height",
+          "value": 300
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SCROLL_TO",
+          "node": 10,
+          "behavior": "instant",
+          "x": 0,
+          "y": 300
+        }
+      ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "stick_to_end",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "scroll_offset",
+          "value": [
+            0,
+            350
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 10,
+          "behavior": "smooth",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 300
+        }
+      ]
+    },
+    {
+      "batch_id": 17,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 13
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SCROLL_INTO_VIEW",
+          "node": 13,
+          "behavior": "instant",
+          "align": "end"
+        }
+      ]
+    },
+    {
+      "batch_id": 18,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "disabled",
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 60,
+          "y": 10,
+          "dx": 0,
+          "dy": 30
+        }
+      ]
+    },
+    {
+      "batch_id": 19,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "margin_bottom",
+          "value": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "scroll_state",
+          "request": 6
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "scroll_state",
+          "request": 7
+        }
+      ]
+    },
+    {
+      "batch_id": 20,
       "flags": [
         "QUIET"
       ],
@@ -518,6 +785,72 @@
       ]
     },
     {
+      "type": "SCROLL",
+      "node": 10,
+      "v": [
+        0,
+        300,
+        0,
+        350
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 10,
+      "v": [
+        0,
+        350,
+        0,
+        350
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 10,
+      "v": [
+        0,
+        0,
+        0,
+        350
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 10,
+      "v": [
+        0,
+        400,
+        0,
+        400
+      ]
+    },
+    {
+      "type": "SCROLL",
+      "node": 10,
+      "v": [
+        0,
+        370,
+        0,
+        400
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        0,
+        370,
+        0,
+        420
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 2
+    },
+    {
       "type": "DIAGNOSTIC",
       "code": "WRONG_NODE_TYPE",
       "a": 0,
@@ -525,7 +858,7 @@
     },
     {
       "type": "BATCH_APPLIED",
-      "a": 12,
+      "a": 20,
       "b": 1
     }
   ]

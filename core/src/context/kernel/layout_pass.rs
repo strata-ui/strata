@@ -275,6 +275,11 @@ impl Kernel {
         }
         if self.layout_dirty.any() {
             self.run_layout();
+            self.cursor_dirty = true;
+        }
+        // SCROLL_INTO_VIEW needs this frame's rectangles; what it moves is laid out at once
+        if self.reveal_after_layout() && self.layout_dirty.any() {
+            self.run_layout();
         }
         for q in std::mem::take(&mut self.layout_queries) {
             let mut e = Event::new(event_type::QUERY_RESULT);
@@ -291,7 +296,8 @@ impl Kernel {
                         e.v = v;
                         query_status::OK
                     }
-                    None => query_status::NOT_FOUND,
+                    // a node that exists but does not scroll
+                    None => query_status::UNSUPPORTED,
                 }
             } else if q.kind == query_kind::HIT_TEST {
                 // spec 09.3: u32[0] topmost interactive node or 0
@@ -311,6 +317,7 @@ impl Kernel {
             };
             self.events.push(e);
         }
+        self.refresh_cursors();
     }
 
     fn run_layout(&mut self) {

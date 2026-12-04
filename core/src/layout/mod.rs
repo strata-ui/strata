@@ -577,9 +577,10 @@ impl Layout {
     ) -> [f32; 2] {
         let mut far = [0.0f32; 2];
         for kid in self.tree.children(node).unwrap_or_default() {
+            // the end margin belongs to the scrollable content (as in CSS)
             if let Ok(l) = self.tree.layout(kid) {
-                far[0] = far[0].max(l.location.x + l.size.width);
-                far[1] = far[1].max(l.location.y + l.size.height);
+                far[0] = far[0].max(l.location.x + l.size.width + l.margin.right);
+                far[1] = far[1].max(l.location.y + l.size.height + l.margin.bottom);
             }
         }
         [

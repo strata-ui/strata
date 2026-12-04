@@ -13,6 +13,10 @@ use crate::style::anim::Curve;
 /// Length of a smooth scroll (`ScrollBehavior smooth`).
 const SMOOTH_MS: f64 = 200.0;
 
+/// Wheel events this close together are one gesture: it stays with the scroll node that took
+/// it and is not handed outward at its edge (spec 13.2).
+const GESTURE_MS: f64 = 300.0;
+
 /// A smooth scroll in progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Smooth {
@@ -32,6 +36,10 @@ pub(super) struct ScrollState {
     smooth: IdMap<u32, Smooth>,
     /// Whether the node sat at its end on each axis after the last layout (`stick_to_end`).
     at_end: IdMap<u32, [bool; 2]>,
+    /// `SCROLL_INTO_VIEW` waiting for this frame's layout: node, behavior, align.
+    into_view: Vec<(u32, u32, u32)>,
+    /// The scroll node the current wheel gesture belongs to, and when it last scrolled.
+    latched: Option<(u32, f64)>,
 }
 
 impl ScrollState {
@@ -67,7 +75,9 @@ impl Kernel {
             let w = self.words(slot, prop::SCROLL_OFFSET);
             [f32::from_bits(w[0]), f32::from_bits(w[1])]
         });
-        let stick = self.words(slot, prop::STICK_TO_END)[0] != 0;
+        // a smooth scroll leads; it may be leaving the end
+        let stick =
+            self.words(slot, prop::STICK_TO_END)[0] != 0 && !self.scroll.smooth.contains_key(&id);
         let at_end = self.scroll.at_end.get(&id).copied().unwrap_or([false; 2]);
         for i in 0..2 {
             if !axes[i] {
@@ -113,15 +123,39 @@ impl Kernel {
     /// that way consumes it (spec 08 `WHEEL`). A positive delta points to the top and left, as
     /// the platforms report it.
     pub(super) fn scroll_wheel(&mut self, path: &[u32], delta: [f32; 2]) -> bool {
+        let now = self.now_ms();
+        // a gesture stays with its scroll node, even at the edge (spec 13.2)
+        if let Some((id, at)) = self.scroll.latched
+            && now - at <= GESTURE_MS
+            && path.contains(&id)
+        {
+            self.scroll.latched = Some((id, now));
+            if let Some(slot) = self.nodes.slot(NodeId(id)) {
+                self.wheel_on(slot, id, delta);
+            }
+            return true;
+        }
+        self.scroll.latched = None;
         for &id in path {
             let Some(slot) = self.nodes.slot(NodeId(id)) else {
                 continue;
             };
-            if !self.is_scroll(slot) || self.disabled_node(slot) {
+            if !self.is_scroll(slot) || self.disabled(slot) {
                 continue;
             }
+            if self.wheel_on(slot, id, delta) {
+                self.scroll.latched = Some((id, now));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Moves one scroll node by a wheel delta; false when it cannot move that way.
+    fn wheel_on(&mut self, slot: Slot, id: u32, delta: [f32; 2]) -> bool {
+        {
             let Some((pos, max)) = self.layout_scroll(id) else {
-                continue;
+                return false;
             };
             let axes = self.scroll_axes(slot);
             let mut next = pos;
@@ -137,10 +171,6 @@ impl Kernel {
             }
         }
         false
-    }
-
-    fn disabled_node(&self, slot: Slot) -> bool {
-        self.state(slot).0 & crate::schema::enums::state_mask::DISABLED != 0
     }
 
     /// `SCROLL_TO` (spec 06): clamped to the valid range; smooth scrolls over 200 ms.
@@ -159,10 +189,9 @@ impl Kernel {
     }
 
     fn scroll_by_behavior(&mut self, slot: Slot, id: u32, target: [f32; 2], behavior: u32) {
-        let clamped = match self.layout_scroll(id) {
-            Some((_, max)) => [target[0].clamp(0.0, max[0]), target[1].clamp(0.0, max[1])],
-            None => target.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }),
-        };
+        // layout clamps against the content of this frame (it may have just grown); only
+        // what no content can make valid is dropped here
+        let clamped = target.map(|v| if v.is_nan() { 0.0 } else { v.max(0.0) });
         if behavior == scroll_behavior::SMOOTH {
             let from = self.layout_scroll(id).map_or([0.0; 2], |(pos, _)| pos);
             let start_ms = self.now_ms();
@@ -183,12 +212,32 @@ impl Kernel {
     /// `SCROLL_INTO_VIEW` (spec 06): every enclosing scroll node moves so the node is visible,
     /// aligned per `ScrollAlign`.
     pub(super) fn scroll_into_view(&mut self, r: Record) -> Result<(), Diagnostic> {
-        let slot = self.slot(r.node)?;
-        let Some(layout) = self.layout.get().and_then(Option::as_ref) else {
-            return Ok(());
+        self.slot(r.node)?;
+        // the node may be new in this batch: it is placed after this frame's layout
+        self.scroll.into_view.push((r.node, r.a, r.b));
+        Ok(())
+    }
+
+    /// Runs the `SCROLL_INTO_VIEW` commands of this frame after its layout; true when one
+    /// moved something, so layout runs again.
+    pub(super) fn reveal_after_layout(&mut self) -> bool {
+        let pending = std::mem::take(&mut self.scroll.into_view);
+        let mut moved = false;
+        for (node, behavior, align) in pending {
+            moved |= self.reveal_now(node, behavior, align);
+        }
+        moved
+    }
+
+    fn reveal_now(&mut self, node: u32, behavior: u32, align: u32) -> bool {
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return false;
         };
-        let Some(mut target) = layout.rect(r.node) else {
-            return Ok(());
+        let Some(layout) = self.layout.get().and_then(Option::as_ref) else {
+            return false;
+        };
+        let Some(mut target) = layout.rect(node) else {
+            return false;
         };
         let mut moves = Vec::new();
         let mut cur = self.nodes.parent(slot);
@@ -198,7 +247,7 @@ impl Kernel {
                 && let (Some(view), Some((pos, max))) = (layout.content(id), layout.scroll(id))
             {
                 let axes = self.scroll_axes(s);
-                let along = |start: f32, len: f32, vstart: f32, vlen: f32| match r.b {
+                let along = |start: f32, len: f32, vstart: f32, vlen: f32| match align {
                     scroll_align::START => start - vstart,
                     scroll_align::CENTER => (start + len / 2.0) - (vstart + vlen / 2.0),
                     scroll_align::END => (start + len) - (vstart + vlen),
@@ -224,10 +273,11 @@ impl Kernel {
             }
             cur = self.nodes.parent(s);
         }
+        let moved = !moves.is_empty();
         for (s, id, next) in moves {
-            self.scroll_by_behavior(s, id, next, r.a);
+            self.scroll_by_behavior(s, id, next, behavior);
         }
-        Ok(())
+        moved
     }
 
     /// Advances smooth scrolls to the time of this frame.
@@ -252,6 +302,14 @@ impl Kernel {
             };
             let t = ((now - s.start_ms) / SMOOTH_MS).clamp(0.0, 1.0);
             let k = curve.ease(t);
+            // the target as far as the content of the last layout reaches
+            let s = match self.layout_scroll(id) {
+                Some((_, max)) => Smooth {
+                    to: [s.to[0].min(max[0]), s.to[1].min(max[1])],
+                    ..s
+                },
+                None => s,
+            };
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "positions lie between two f32 values"
@@ -261,6 +319,11 @@ impl Kernel {
             });
             if t >= 1.0 {
                 self.scroll.smooth.remove(&id);
+            }
+            // leaving the end ends stick_to_end, as with every other move
+            if let Some((_, max)) = self.layout_scroll(id) {
+                let at_end = [pos[0] >= max[0] - 0.5, pos[1] >= max[1] - 0.5];
+                self.scroll.at_end.insert(id, at_end);
             }
             self.scroll.pos.insert(id, pos);
             self.layout_touch(slot, Some(prop::SCROLL_OFFSET));
