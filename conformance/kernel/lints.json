@@ -224,6 +224,201 @@
           "value": "Lints"
         }
       ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "input"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 11,
+          "prop": "label",
+          "value": "S"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "hit_slop",
+          "value": [
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "tray"
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 13,
+          "prop": "text",
+          "value": "dim"
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "opacity",
+          "value": 0.1
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 15,
+          "prop": "text",
+          "value": "ink"
+        },
+        {
+          "op": "APPEND",
+          "node": 14,
+          "child": 15
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
     }
   ],
   "expect": [
@@ -261,6 +456,31 @@
       "type": "DIAGNOSTIC",
       "node": 3,
       "code": "LINT_SMALL_TARGET"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 10,
+      "code": "LINT_MISSING_LABEL"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 10,
+      "code": "LINT_SMALL_TARGET"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 13,
+      "code": "LINT_LOW_CONTRAST"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 15,
+      "code": "LINT_LOW_CONTRAST"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 15,
+      "code": "LINT_LOW_CONTRAST"
     }
   ]
 }

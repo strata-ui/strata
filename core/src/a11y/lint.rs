@@ -28,6 +28,14 @@ pub enum Lint {
     Orphan,
 }
 
+impl Lint {
+    /// The lint as one bit, for the kernel's per-node bookkeeping.
+    #[must_use]
+    pub fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
 /// One finding: the node, the check and a message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finding {
@@ -82,26 +90,44 @@ pub fn contrast(a: [f32; 4], b: [f32; 4]) -> f32 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-/// The lint findings in the tree below `root`, whose background is `background`.
+/// The lint findings in the tree below `root`. `backdrop` is what lies behind the root
+/// (`None`: unknown, a transparent window); contrast is only checked where an opaque
+/// background is known.
 #[must_use]
-pub fn check(src: &dyn Source, root: u32, background: [f32; 4]) -> Vec<Finding> {
+pub fn check(src: &dyn Source, root: u32, backdrop: Option<[f32; 4]>) -> Vec<Finding> {
     let mut out = Vec::new();
-    // node, the opaque color behind it, whether it is shown, depth
-    let mut stack = vec![(root, over(background, [1.0; 4]), true, 0usize)];
-    while let Some((id, behind, shown, depth)) = stack.pop() {
+    // node, the opaque color behind it, the product of the opacities above, shown, depth
+    let mut stack = vec![(root, backdrop, 1.0_f32, true, 0usize)];
+    while let Some((id, behind, alpha, shown, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
             continue;
         }
         let shown = shown && src.fixed(id, prop::VISIBLE)[0] != 0;
-        let bg = over(color(src.fixed(id, prop::BACKGROUND_COLOR)), behind);
+        let opacity = f32_of(src.fixed(id, prop::OPACITY), 0);
+        let alpha = alpha
+            * if opacity.is_finite() {
+                opacity.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+        let mut own = color(src.fixed(id, prop::BACKGROUND_COLOR));
+        own[3] *= alpha;
+        let bg = match behind {
+            Some(b) => Some(over(own, b)),
+            None if own[3] >= 1.0 => Some(own),
+            None => None,
+        };
         if !src.internal(id) {
             check_interactive(src, id, shown, &mut out);
         }
-        if src.node_type(id) == Some(NodeType::Text) && shown {
-            check_contrast(src, id, bg, &mut out);
+        if src.node_type(id) == Some(NodeType::Text)
+            && shown
+            && let Some(bg) = bg
+        {
+            check_contrast(src, id, bg, alpha, &mut out);
         }
         for child in src.children(id).into_iter().rev() {
-            stack.push((child, bg, shown, depth + 1));
+            stack.push((child, bg, alpha, shown, depth + 1));
         }
     }
     out
@@ -109,7 +135,7 @@ pub fn check(src: &dyn Source, root: u32, background: [f32; 4]) -> Vec<Finding> 
 
 /// Role, name, target size and reachability of a focusable or activatable node.
 fn check_interactive(src: &dyn Source, id: u32, shown: bool, out: &mut Vec<Finding>) {
-    let focus = src.fixed(id, prop::FOCUSABLE)[0] != focusable::NONE;
+    let focus = src.focus_mode(id) != focusable::NONE;
     let activatable = src.fixed(id, prop::ACTIVATABLE)[0] != 0;
     if !focus && !activatable {
         return;
@@ -142,25 +168,33 @@ fn check_interactive(src: &dyn Source, id: u32, shown: bool, out: &mut Vec<Findi
             format!("node {id}: focusable but hidden or disabled"),
         );
     }
-    if let Some(rect) = rect.filter(|_| shown)
-        && (rect.width < MIN_TARGET || rect.height < MIN_TARGET)
-    {
-        add(
-            Lint::SmallTarget,
-            format!(
-                "node {id}: interactive area {}x{} px is below 24x24",
-                rect.width, rect.height
-            ),
+    // the hit area: the border box grown by `hit_slop` (top, right, bottom, left)
+    let slop = src.fixed(id, prop::HIT_SLOP).map(|w| {
+        let v = f32::from_bits(w);
+        if v.is_finite() { v } else { 0.0 }
+    });
+    if let Some(rect) = rect.filter(|_| shown) {
+        let (w, h) = (
+            rect.width + slop[1] + slop[3],
+            rect.height + slop[0] + slop[2],
         );
+        if w < MIN_TARGET || h < MIN_TARGET {
+            add(
+                Lint::SmallTarget,
+                format!("node {id}: interactive area {w}x{h} px is below 24x24"),
+            );
+        }
     }
 }
 
 /// Text contrast against the background behind it (WCAG 2.2 AA).
-fn check_contrast(src: &dyn Source, id: u32, bg: [f32; 4], out: &mut Vec<Finding>) {
+fn check_contrast(src: &dyn Source, id: u32, bg: [f32; 4], alpha: f32, out: &mut Vec<Finding>) {
     if src.content(id).is_none_or(|t| t.trim().is_empty()) || src.rect(id).is_none() {
         return;
     }
-    let fg = over(color(src.fixed(id, prop::COLOR)), bg);
+    let mut fg = color(src.fixed(id, prop::COLOR));
+    fg[3] *= alpha;
+    let fg = over(fg, bg);
     let size = f32_of(src.fixed(id, prop::FONT_SIZE), 0);
     let weight = f32_of(src.fixed(id, prop::FONT_WEIGHT), 0);
     // large text: 24 px, or 18.66 px bold

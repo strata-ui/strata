@@ -82,7 +82,7 @@ fn pairing(logical: u32, physical: u32) -> u64 {
 
 impl Kernel {
     /// The `focusable` mode of a node: `input` defaults to `tab` (spec 13.3).
-    fn focus_mode(&self, slot: Slot) -> u32 {
+    pub(super) fn focus_mode(&self, slot: Slot) -> u32 {
         let set = self.store.own(
             slot,
             crate::schema::PropertyId(prop::FOCUSABLE),
