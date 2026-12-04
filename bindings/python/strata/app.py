@@ -35,6 +35,9 @@ class StrataError(RuntimeError):
 class Context:
     """One Strata context. Create it on the thread that runs `frame` (the UI thread)."""
 
+    wait_poll_ms = 0
+    """How long one frame of a seemingly synchronous query waits (spec 09.2: 0 in-process)."""
+
     def __init__(
         self,
         app_id: str,

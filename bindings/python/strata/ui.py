@@ -40,6 +40,7 @@ from strata.app import Context
 
 if TYPE_CHECKING:
     from strata._generated.reader import Event
+    from strata.transport import HostContext
 
 __all__ = [
     "App",
@@ -512,10 +513,13 @@ class App:
         *,
         headless: bool = False,
         library: str | None = None,
-        context: Context | None = None,
+        context: Context | HostContext | None = None,
     ) -> None:
         """Creates the context (or uses `context`) and renders the first description."""
-        self.context = context or Context(app_id, app_name, headless=headless, library=library)
+        # spec 20.1: a HostContext swaps the transport, nothing else
+        self.context: Context | HostContext = context or Context(
+            app_id, app_name, headless=headless, library=library
+        )
         self._root = root
         self._ids = itertools.count(_FIRST_ID)
         self._id_lock = threading.Lock()
@@ -643,12 +647,15 @@ class App:
         the next frame.
         """
         frames = 0
+        # in-process a frame with timeout 0 runs the core; over a transport the answer
+        # travels, so a frame there may wait a little for it
+        poll_ms = self.context.wait_poll_ms
         while not future.done():
             frames += 1
             if frames > max_frames:
                 msg = f"no answer after {max_frames} frames"
                 raise TimeoutError(msg)
-            for event in self.context.frame(0):
+            for event in self.context.frame(poll_ms):
                 if not self._answer(event):
                     self._pending.append(event)
         return future.result()
