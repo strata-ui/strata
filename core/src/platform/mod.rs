@@ -134,6 +134,25 @@ pub enum PlatformEvent {
     OcclusionChanged(u32, bool),
     /// Mouse, pen or touch input in a window.
     Pointer(u32, PointerReport),
+    /// A key press or release in a window.
+    Key(u32, KeyReport),
+}
+
+/// Keyboard input as the platform reports it (spec 04.5 key encoding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyReport {
+    /// Logical key.
+    pub logical: u32,
+    /// USB HID usage, `(page << 16) | id`; 0 when unknown.
+    pub physical: u32,
+    /// 0 standard, 1 left, 2 right, 3 numpad.
+    pub location: u32,
+    /// Flags `Modifiers`.
+    pub modifiers: u32,
+    /// Pressed (else released).
+    pub pressed: bool,
+    /// An auto-repeat of a held key.
+    pub repeat: bool,
 }
 
 /// Pointer input as the platform reports it; the values are schema enums.

@@ -36,6 +36,9 @@ pub struct Diagnostic {
     pub node: u32,
     /// English developer message.
     pub message: String,
+    /// Reported as a warning although the code is an error (spec 06.7 `FOCUS`): it neither
+    /// counts as an error of the batch nor rejects a `STRICT` batch.
+    pub warning: bool,
 }
 
 fn diag(code: D, node: u32, message: impl Into<String>) -> Diagnostic {
@@ -43,6 +46,7 @@ fn diag(code: D, node: u32, message: impl Into<String>) -> Diagnostic {
         code,
         node,
         message: message.into(),
+        warning: false,
     }
 }
 
@@ -168,6 +172,8 @@ pub struct Kernel {
     animations: animation::Animations,
     /// The system setting "reduce motion" (spec 15.6, 17.1); no platform reports it yet.
     reduce_motion: bool,
+    /// Focus per window and keyboard state (spec 13.3, 08.5).
+    focus: focus::FocusState,
 }
 
 impl Kernel {
@@ -202,6 +208,7 @@ impl Kernel {
             frames: HashMap::new(),
             animations: animation::Animations::default(),
             reduce_motion: false,
+            focus: focus::FocusState::default(),
         }
     }
 
@@ -296,6 +303,7 @@ impl Kernel {
                     self.resources.clone(),
                     self.pointers.clone(),
                     self.animation_snapshot(),
+                    self.focus_snapshot(),
                 ),
             )
         });
@@ -326,6 +334,7 @@ impl Kernel {
             // input state belongs to the node states restored above
             self.pointers = queries.3;
             self.animation_restore(queries.4);
+            self.focus_restore(queries.5);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -348,7 +357,7 @@ impl Kernel {
     }
 
     fn report(&mut self, st: &mut BatchState, index: u32, op: u16, d: &Diagnostic) {
-        if d.code.severity() == enums::severity::ERROR {
+        if d.code.severity() == enums::severity::ERROR && !d.warning {
             st.errors += 1;
         }
         let entry = st.per_code.entry(d.code).or_insert((0, 0, op));
@@ -378,7 +387,12 @@ impl Kernel {
     fn push_diag(&mut self, st: &BatchState, index: u32, op: u16, d: &Diagnostic) {
         // spec 24.2: sub severity, a command index, b code, v batch, opcode, DataRef message
         let mut e = Event::new(event_type::DIAGNOSTIC);
-        e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
+        let severity = if d.warning {
+            enums::severity::WARNING
+        } else {
+            d.code.severity()
+        };
+        e.sub = u16::try_from(severity).unwrap_or(0);
         e.node = d.node;
         e.a = index;
         e.b = d.code as u32;
@@ -433,6 +447,8 @@ impl Kernel {
             opcode::ANIMATE => self.animate(batch, r),
             opcode::STOP_ANIMATION => self.stop_animation(r),
             opcode::ANIMATE_KEYFRAMES => self.animate_keyframes(r),
+            opcode::FOCUS => self.focus_command(r),
+            opcode::HOST_KEY => self.host_key(batch, r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -526,6 +542,7 @@ impl Kernel {
         for d in gone {
             self.forget_window(d);
             self.animations_removed(d.id.0);
+            self.focus_removed(d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
                 p.forget(d.id.0);
@@ -859,6 +876,7 @@ impl Kernel {
 }
 
 mod animation;
+mod focus;
 mod input;
 mod layout_pass;
 mod render_pass;

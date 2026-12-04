@@ -98,8 +98,44 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Easing" => enums::easing::from_name(value),
         "AnimationFlags" => enums::animation_flags::from_name(value),
         "PointerEvents" => enums::pointer_events::from_name(value),
+        "Focusable" => enums::focusable::from_name(value),
+        "Severity" => enums::severity::from_name(value),
+        "FocusScope" => enums::focus_scope::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
+}
+
+/// A logical key (spec 04.5): one character, or the name of a named key.
+fn logical_key(k: &Json) -> u32 {
+    const NAMED: [&str; 16] = [
+        "Enter",
+        "Tab",
+        "Backspace",
+        "Escape",
+        "Delete",
+        "Insert",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "Space",
+        "Clear",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+    ];
+    if let Some(n) = k.as_u64() {
+        return u32::try_from(n).unwrap();
+    }
+    let name = k.as_str().unwrap();
+    if let Some(i) = NAMED.iter().position(|n| *n == name) {
+        return 0x0011_0000 + u32::try_from(i).unwrap();
+    }
+    let mut chars = name.chars();
+    let c = chars.next().unwrap();
+    assert!(chars.next().is_none(), "runner: unknown key {name}");
+    u32::from(c)
 }
 
 /// easing, flags and params of a `TransitionSpec` or `AnimationSpec` (spec 04.4).
@@ -244,6 +280,18 @@ impl Writer {
             "SET_DATA" => {
                 let info = prop(op);
                 let bytes = match &op["value"] {
+                    // spec 04.4 KeyChordList: [[key, modifiers], ...]
+                    Json::Array(items)
+                        if info.ty == ValueType::Data(strata::schema::DataFormat::KeyChordList) =>
+                    {
+                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                        for chord in items {
+                            out.extend(logical_key(&chord[0]).to_le_bytes());
+                            let mods = chord.get(1).map_or(0, |m| enum_value("Modifiers", m));
+                            out.extend(mods.to_le_bytes());
+                        }
+                        out
+                    }
                     // spec 04.4 StringList
                     Json::Array(items) => {
                         let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
@@ -342,6 +390,20 @@ impl Writer {
                 ];
                 let res = u(op, "resource");
                 self.rec(opcode::ANIMATE_KEYFRAMES, info.id, node, res, flags, v);
+            }
+            // spec 04.5: "key" is one character or a named key; bit 31 of b = pressed
+            "HOST_KEY" => {
+                let pressed = op.get("pressed").and_then(Json::as_bool).unwrap_or(true);
+                let mods = op
+                    .get("modifiers")
+                    .map_or(0, |m| enum_value("Modifiers", m));
+                let b = mods | if pressed { 1 << 31 } else { 0 };
+                let v = [u(op, "code"), u(op, "location"), 0, 0];
+                self.rec(opcode::HOST_KEY, 0, node, logical_key(&op["key"]), b, v);
+            }
+            "FOCUS" => {
+                let ring = u32::from(op.get("ring").and_then(Json::as_bool).unwrap_or(false));
+                self.rec(opcode::FOCUS, 0, node, 0, ring, [0; 4]);
             }
             "STOP_ANIMATION" => {
                 let id = op.get("prop").map_or(0, |_| prop(op).id);
@@ -629,11 +691,11 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
     if let Some(code) = want.get("code") {
         let code = DiagnosticCode::from_name(code.as_str().unwrap()).unwrap();
         assert_eq!(got.b, code as u32, "{id}: event {i} diagnostic code");
-        assert_eq!(
-            u32::from(got.sub),
-            code.severity(),
-            "{id}: event {i} severity"
-        );
+        // the code's severity unless the case names another (FOCUS warns, spec 06.7)
+        let severity = want.get("severity").map_or(code.severity(), |s| {
+            lookup_enum("Severity", s.as_str().unwrap()).unwrap()
+        });
+        assert_eq!(u32::from(got.sub), severity, "{id}: event {i} severity");
     }
     for (key, value) in [
         ("node", got.node),
