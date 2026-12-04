@@ -190,6 +190,8 @@ pub struct Kernel {
     inputs: edit::Inputs,
     /// Title bar state per window (spec 16.3).
     chrome: titlebar::Chromes,
+    /// Thumb drags, touch pans, flings and stretched edges (spec 13.2).
+    scroll_input: scroll_input::ScrollInput,
 }
 
 impl Kernel {
@@ -232,6 +234,7 @@ impl Kernel {
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
             chrome: titlebar::Chromes::default(),
+            scroll_input: scroll_input::ScrollInput::default(),
         }
     }
 
@@ -594,6 +597,7 @@ impl Kernel {
             self.scroll_removed(d.id.0);
             self.input_removed(d.id.0);
             self.chrome_removed(d.id.0);
+            self.scroll_input_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -977,6 +981,7 @@ mod layout_pass;
 mod render_pass;
 pub(super) mod resources;
 mod scroll;
+mod scroll_input;
 mod text_pass;
 mod titlebar;
 mod windows;

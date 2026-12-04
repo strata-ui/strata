@@ -5,7 +5,7 @@
 use crate::layout::Rect;
 use crate::resource::Image;
 use crate::schema::enums::{image_rendering, object_fit};
-use crate::schema::enums::{overflow, scroll_axis, scrollbar};
+use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
 use crate::schema::prop;
 use crate::text::GlyphRun;
 
@@ -35,6 +35,12 @@ pub trait Source {
         let _ = (id, width);
         None
     }
+    /// How far a `scroll` node's content is pulled past its edge (overscroll bounce), in
+    /// position px; zero for other nodes.
+    fn stretch(&self, id: u32) -> [f32; 2] {
+        let _ = id;
+        [0.0; 2]
+    }
     /// A `scroll` node's position and maximum; `None` for other nodes.
     fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
         let _ = id;
@@ -47,15 +53,31 @@ const BAR: f32 = 4.0;
 const BAR_INSET: f32 = 2.0;
 const BAR_MIN: f32 = 16.0;
 const BAR_COLOR: Color = [0.5, 0.5, 0.5, 0.6];
+/// Extra width of the band in which a press grabs a scrollbar.
+const BAR_GRAB: f32 = 4.0;
 
-/// The scrollbar thumbs of a scroll node inside its border.
-fn scrollbars(
+/// A scrollbar of a scroll node in window coordinates: its axis, its track and its thumb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thumb {
+    /// 0 horizontal, 1 vertical.
+    pub axis: usize,
+    /// The band the bar lies in, across the whole track; presses there belong to the bar.
+    pub track: Rect,
+    /// The thumb.
+    pub thumb: Rect,
+    /// How many px of scrolling one px of thumb movement is.
+    pub ratio: f32,
+}
+
+/// The scrollbars of a scroll node inside its border; `pos` counts from the visual start (the
+/// left also with right to left).
+pub fn thumbs(
     rect: Rect,
     widths: [f32; 4],
     pos: [f32; 2],
     max: [f32; 2],
     axes: [bool; 2],
-) -> Vec<Item> {
+) -> Vec<Thumb> {
     let [top, right, bottom, left] = widths;
     let inner = Rect {
         x: rect.x + left,
@@ -67,6 +89,8 @@ fn scrollbars(
     // with two thumbs each leaves the corner to the other
     let both = (0..2).all(|i| axes[i] && max[i] > 0.0);
     let corner = if both { BAR + BAR_INSET } else { 0.0 };
+    // the band a press grabs the bar in is wider than the bar
+    let band = BAR + 2.0 * BAR_INSET + BAR_GRAB;
     for axis in 0..2 {
         if !axes[axis] || max[axis] <= 0.0 {
             continue;
@@ -83,30 +107,69 @@ fn scrollbars(
         let thumb = (track * view / (view + max[axis])).clamp(BAR_MIN.min(track), track);
         let at = start + BAR_INSET + (track - thumb) * (pos[axis] / max[axis]).clamp(0.0, 1.0);
         let across = cross_start + cross_len - BAR - BAR_INSET;
-        let r = if axis == 1 {
-            Rect {
-                x: across,
-                y: at,
-                width: BAR,
-                height: thumb,
-            }
+        let band_at = (cross_start + cross_len - band).max(cross_start);
+        let (thumb_rect, track_rect) = if axis == 1 {
+            (
+                Rect {
+                    x: across,
+                    y: at,
+                    width: BAR,
+                    height: thumb,
+                },
+                Rect {
+                    x: band_at,
+                    y: start,
+                    width: cross_start + cross_len - band_at,
+                    height: view - corner,
+                },
+            )
         } else {
-            Rect {
-                x: at,
-                y: across,
-                width: thumb,
-                height: BAR,
-            }
+            (
+                Rect {
+                    x: at,
+                    y: across,
+                    width: thumb,
+                    height: BAR,
+                },
+                Rect {
+                    x: start,
+                    y: band_at,
+                    width: view - corner,
+                    height: cross_start + cross_len - band_at,
+                },
+            )
         };
-        out.push(Item::Fill(
-            Shape {
-                rect: r,
-                radii: [[BAR / 2.0; 2]; 4],
-            },
-            BAR_COLOR,
-        ));
+        let free = track - thumb;
+        out.push(Thumb {
+            axis,
+            track: track_rect,
+            thumb: thumb_rect,
+            ratio: if free > 0.0 { max[axis] / free } else { 0.0 },
+        });
     }
     out
+}
+
+/// The scrollbar thumbs of a scroll node inside its border.
+fn scrollbars(
+    rect: Rect,
+    widths: [f32; 4],
+    pos: [f32; 2],
+    max: [f32; 2],
+    axes: [bool; 2],
+) -> Vec<Item> {
+    thumbs(rect, widths, pos, max, axes)
+        .into_iter()
+        .map(|t| {
+            Item::Fill(
+                Shape {
+                    rect: t.thumb,
+                    radii: [[BAR / 2.0; 2]; 4],
+                },
+                BAR_COLOR,
+            )
+        })
+        .collect()
 }
 
 /// A straight-alpha sRGB color (spec 04.3).
@@ -539,6 +602,11 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 scroll_axis::BOTH => [true, true],
                 _ => [false, true],
             };
+            // with right to left the horizontal start is the right
+            let mut pos = pos;
+            if src.fixed(id, prop::LAYOUT_DIRECTION)[0] == layout_direction::RTL {
+                pos[0] = max[0] - pos[0];
+            }
             let bars = scrollbars(rect, widths, pos, max, axes);
             if !bars.is_empty() {
                 stack.push(Step::Items(bars));
@@ -550,6 +618,25 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 clip: Some(inner(shape, widths)),
             });
             stack.push(Step::Pop);
+        }
+        // an edge pulled past its end shifts the content inside the clip (spec 13.2)
+        let stretch = if scroll.is_some() {
+            src.stretch(id)
+        } else {
+            [0.0; 2]
+        };
+        if stretch.iter().any(|s| s.abs() > 0.0) {
+            let rtl = src.fixed(id, prop::LAYOUT_DIRECTION)[0] == layout_direction::RTL;
+            let dx = if rtl { stretch[0] } else { -stretch[0] };
+            items.push(Item::PushTransform([
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                f64::from(dx),
+                f64::from(-stretch[1]),
+            ]));
+            stack.push(Step::PopTransform);
         }
         // spec 11.8: tree order, reordered stably by z_index; the stack pops the last first
         let mut kids: Vec<(i32, u32)> = src
