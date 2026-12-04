@@ -107,6 +107,16 @@ impl Kernel {
         self.layout_touch(slot, Some(prop::SCROLL_OFFSET));
     }
 
+    /// Ends a smooth scroll of a scroll node where it is.
+    pub(super) fn stop_smooth(&mut self, id: u32) {
+        self.scroll.smooth.remove(&id);
+    }
+
+    /// Where a smooth scroll of a scroll node goes, if one runs.
+    fn smooth_target(&self, id: u32) -> Option<[f32; 2]> {
+        self.scroll.smooth.get(&id).map(|s| s.to)
+    }
+
     /// The position a scroll node moves to (also what this batch moved it to already), within
     /// the maximum of the last layout pass, and that maximum.
     pub(super) fn scroll_now(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
@@ -225,9 +235,13 @@ impl Kernel {
             if !self.is_scroll(slot) || self.disabled(slot) {
                 continue;
             }
-            let Some((pos, max)) = self.layout_scroll(id) else {
+            // a running key scroll goes on from where it goes, so held keys keep pace
+            let Some((pos, max)) = self.scroll_now(id) else {
                 continue;
             };
+            let pos = self
+                .smooth_target(id)
+                .map_or(pos, |t| [t[0].clamp(0.0, max[0]), t[1].clamp(0.0, max[1])]);
             let view = self
                 .layout
                 .get()
@@ -246,8 +260,9 @@ impl Kernel {
                 key::PAGE_UP => (1, pos[1] - page),
                 key::SPACE | key::SPACE_NAMED if shift => (1, pos[1] - page),
                 key::PAGE_DOWN | key::SPACE | key::SPACE_NAMED => (1, pos[1] + page),
-                key::HOME => (1, 0.0),
-                key::END => (1, max[1]),
+                // Home and End go along the axis the area scrolls (vertical first)
+                key::HOME => (usize::from(axes[1]), 0.0),
+                key::END => (usize::from(axes[1]), max[usize::from(axes[1])]),
                 _ => return,
             };
             let target = target.clamp(0.0, max[axis]);

@@ -730,4 +730,28 @@ fn a_touch_pan_cancels_the_press_and_bounces_at_the_edge() {
         k.tick_scroll();
     }
     assert_eq!(k.stretch_of(2).map(f32::to_bits), [0; 2]);
+    // the same pull in steps of 10 px stretches as far as in one move
+    let mut steps = Buf::new(6);
+    steps.flags = flags::QUIET;
+    for (kind, y) in [
+        (host_pointer_kind::DOWN, 20.0f32),
+        (host_pointer_kind::MOVE, 30.0),
+        (host_pointer_kind::MOVE, 40.0),
+        (host_pointer_kind::MOVE, 50.0),
+        (host_pointer_kind::MOVE, 60.0),
+    ] {
+        steps.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            kind,
+            touch,
+            [50f32.to_bits(), y.to_bits(), 0, 0],
+        );
+    }
+    let _ = run(&mut k, &steps);
+    assert_eq!(
+        k.stretch_of(2).map(f32::to_bits),
+        [0.0, -20.0f32].map(f32::to_bits)
+    );
 }

@@ -22,6 +22,9 @@ const VELOCITY_MS: f64 = 100.0;
 const FLING_MIN: f32 = 50.0;
 const FLING_STOP: f32 = 15.0;
 
+/// The fastest fling in px per second.
+const MAX_SPEED: f32 = 50_000.0;
+
 /// Time constant of the fling's slowdown in ms (close to the platforms' default friction).
 const FLING_DECAY_MS: f64 = 325.0;
 
@@ -133,9 +136,9 @@ impl Kernel {
         let touch = input.pointer_type == pointer_type::TOUCH;
         match input.kind {
             host_pointer_kind::DOWN if touch => {
-                // a touch catches a fling under it
-                for n in path {
-                    self.scroll_input.flings.remove(n);
+                // a touch catches a fling or smooth scroll under it
+                for &n in path {
+                    self.scroll_stop(n);
                 }
                 let now = self.now_ms();
                 self.scroll_input.pans.insert(
@@ -166,7 +169,7 @@ impl Kernel {
                     return true;
                 }
                 if touch {
-                    return self.pan_move(id, p);
+                    return self.pan_move(id, input.window, p);
                 }
                 false
             }
@@ -188,8 +191,14 @@ impl Kernel {
                     .nodes
                     .slot(NodeId(node))
                     .is_some_and(|s| self.scroll_rtl(s));
-                // the content follows the finger: the position moves the other way
+                // the content follows the finger: the position moves the other way; axes the
+                // node does not scroll keep still
+                let axes = self
+                    .nodes
+                    .slot(NodeId(node))
+                    .map_or([false; 2], |s| self.scroll_axes(s));
                 let v = [if rtl { v[0] } else { -v[0] }, -v[1]];
+                let v = [0, 1].map(|i| if axes[i] { v[i] } else { 0.0 });
                 if input.kind == host_pointer_kind::UP && v.iter().any(|c| c.abs() > FLING_MIN) {
                     self.scroll_input.flings.insert(node, v);
                 } else {
@@ -228,6 +237,15 @@ impl Kernel {
             } else {
                 p[0] >= t.thumb.x && p[0] < t.thumb.x + t.thumb.width
             };
+            // the track pages only where the bar is drawn; the rest of the band is content
+            let on_bar = if t.axis == 1 {
+                p[0] >= t.thumb.x - scene::BAR_INSET
+            } else {
+                p[1] >= t.thumb.y - scene::BAR_INSET
+            };
+            if !grabbed && !on_bar {
+                continue;
+            }
             if grabbed {
                 self.scroll_input.thumb = Some(ThumbDrag {
                     pointer,
@@ -263,7 +281,7 @@ impl Kernel {
 
     /// A touch moved: past the slop it pans the innermost scroll node that can go that way
     /// (or bounces), and the press on the content is cancelled.
-    fn pan_move(&mut self, pointer: u32, p: [f32; 2]) -> bool {
+    fn pan_move(&mut self, pointer: u32, window: u32, p: [f32; 2]) -> bool {
         let now = self.now_ms();
         let Some(pan) = self.scroll_input.pans.get_mut(&pointer) else {
             return false;
@@ -290,7 +308,7 @@ impl Kernel {
             pan.node = Some(n);
         }
         // the press becomes a pan: the content's press ends (spec 13.2)
-        self.cancel_press(pointer);
+        self.cancel_press(pointer, window, p);
         // the whole way since the press counts
         self.pan_by(n, moved);
         true
@@ -360,7 +378,8 @@ impl Kernel {
             }
             let d = if i == 0 && rtl { delta[i] } else { -delta[i] };
             // a stretched edge gives way first
-            let want = pos[i] + stretch[i] + d;
+            // the stretch shows a share of the pull: the pull itself builds up
+            let want = pos[i] + stretch[i] / RUBBER + d;
             let clamped = want.clamp(0.0, max[i]);
             to[i] = clamped;
             stretch[i] = if bounce {
@@ -445,13 +464,20 @@ impl Kernel {
             let mut v = v.map(|c| c * decay);
             let mut to = pos;
             let mut stretch = self.stretch_of(id);
+            let axes = self.scroll_axes(slot);
+            let view = self.view_of(id);
             for i in 0..2 {
+                if !axes[i] {
+                    v[i] = 0.0;
+                    continue;
+                }
                 let want = pos[i] + v[i] * secs;
                 to[i] = want.clamp(0.0, max[i]);
                 if to[i].to_bits() != want.to_bits() {
                     // the edge: a bouncing node takes the rest of the speed as a stretch
                     if bounce {
-                        stretch[i] = (v[i] * 0.03).clamp(-60.0, 60.0);
+                        let limit = (view[i] / 4.0).min(60.0);
+                        stretch[i] = (v[i] * 0.03).clamp(-limit, limit);
                     }
                     v[i] = 0.0;
                 }
@@ -534,7 +560,8 @@ impl Kernel {
         let layout = self.layout.get().and_then(Option::as_ref)?;
         let (pos, max) = layout.scroll(id)?;
         let content = layout.content(id)?;
-        let aim = aim.unwrap_or(pos);
+        // the position this batch moved to, not the one of the last layout
+        let aim = aim.unwrap_or_else(|| self.scroll_now(id).map_or(pos, |(p, _)| p));
         let axes = self.scroll_axes(slot);
         let rtl = self.scroll_rtl(slot);
         let mut best = [None::<f32>; 2];
@@ -575,9 +602,29 @@ impl Kernel {
         Some([best[0].unwrap_or(pos[0]), best[1].unwrap_or(pos[1])])
     }
 
-    /// Stops what moves a scroll node on its own (a fling).
+    /// Whether pointer `id` drags a thumb or pans: the title bar leaves it alone.
+    pub(super) fn scroll_held(&self, id: u32) -> bool {
+        self.scroll_input.thumb.is_some_and(|d| d.pointer == id)
+            || self
+                .scroll_input
+                .pans
+                .get(&id)
+                .is_some_and(|p| p.node.is_some())
+    }
+
+    /// The size of a scroll node's content box.
+    fn view_of(&self, id: u32) -> [f32; 2] {
+        self.layout
+            .get()
+            .and_then(Option::as_ref)
+            .and_then(|l| l.content(id))
+            .map_or([0.0; 2], |c| [c.width, c.height])
+    }
+
+    /// Stops what moves a scroll node on its own (a fling or a smooth scroll).
     fn scroll_stop(&mut self, id: u32) {
         self.scroll_input.flings.remove(&id);
+        self.stop_smooth(id);
     }
 
     /// Forgets a destroyed node.
@@ -614,8 +661,16 @@ fn velocity(samples: &[(f64, [f32; 2])], now: f64) -> [f32; 2] {
     }
     #[expect(clippy::cast_possible_truncation, reason = "sample spans are small")]
     let secs = (dt / 1000.0) as f32;
+    // far-off coordinates give no endless speed (rule N6)
     [
         (last.1[0] - first.1[0]) / secs,
         (last.1[1] - first.1[1]) / secs,
     ]
+    .map(|v| {
+        if v.is_finite() {
+            v.clamp(-MAX_SPEED, MAX_SPEED)
+        } else {
+            0.0
+        }
+    })
 }
