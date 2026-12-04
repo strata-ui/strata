@@ -6,6 +6,7 @@ mod kernel;
 mod loader;
 mod platform_info;
 pub mod record;
+mod trace;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -136,6 +137,10 @@ struct Shared {
     images: Mutex<crate::render::ImageCache>,
     /// `STRATA_RECORD` (spec 27.4); `None` without one or after a write failed.
     recorder: Mutex<Option<record::Recorder>>,
+    /// `STRATA_TRACE` (spec 27.4); `None` without one or after a write failed.
+    tracer: Mutex<Option<trace::Tracer>>,
+    /// A trace was started: the stages are timed.
+    tracing: bool,
 }
 
 impl std::fmt::Debug for Shared {
@@ -231,6 +236,10 @@ impl Context {
             backend.waker(),
         );
         let recorder = start_recording(config);
+        let tracer = std::env::var("STRATA_TRACE")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| trace::Tracer::create(&p));
         let mut kernel = Kernel::new(backend.info(), renderer);
         if recorder.is_some() {
             kernel.start_recording();
@@ -248,6 +257,8 @@ impl Context {
             loader,
             images: Mutex::default(),
             recorder: Mutex::new(recorder),
+            tracing: tracer.is_some(),
+            tracer: Mutex::new(tracer),
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -323,6 +334,7 @@ impl Context {
             self.report(&mut reports)?;
             // stage 2: apply pending batches in arrival order (spec 10.1)
             let batches = self.take_pending()?;
+            let begin = Instant::now();
             let mut kernel = self.kernel()?;
             for batch in &batches {
                 kernel.apply(batch);
@@ -343,16 +355,26 @@ impl Context {
                 kernel.finish_load(result);
             }
             drop(kernel);
+            if !batches.is_empty() {
+                self.trace_span("apply", begin);
+            }
+            let begin = Instant::now();
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
             // spec 15.5: animations advance to the time of this frame, before layout reads them
             kernel.tick_animations();
             kernel.tick_input();
             kernel.tick_scroll();
+            self.trace_span("platform and animation", begin);
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
+            let begin = Instant::now();
             kernel.layout();
+            self.trace_span("layout", begin);
+            let begin = Instant::now();
             let drawings = kernel.scenes();
+            self.trace_span("scene", begin);
             if !drawings.is_empty() {
+                let begin = Instant::now();
                 drop(kernel);
                 let mut images = self
                     .shared
@@ -367,6 +389,7 @@ impl Context {
                 }
                 images.sweep();
                 drop(images);
+                self.trace_span("render", begin);
                 kernel = self.kernel()?;
             }
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
@@ -385,6 +408,7 @@ impl Context {
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
                 self.record_events(&kernel);
+                self.trace_frame(written.count);
                 return Ok(FrameOutput {
                     events: written.count,
                     written: written.bytes,
@@ -420,6 +444,33 @@ impl Context {
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(recorder) = slot.as_mut()
             && !write(recorder)
+        {
+            *slot = None;
+        }
+    }
+
+    /// One stage of the frame in the trace (spec 27.4 `STRATA_TRACE`).
+    fn trace_span(&self, name: &str, begin: Instant) {
+        if self.shared.tracing {
+            self.with_tracer(|t| t.span(name, begin));
+        }
+    }
+
+    /// The end of a frame: its event count, then the trace goes to disk.
+    fn trace_frame(&self, events: u32) {
+        if self.shared.tracing {
+            self.with_tracer(|t| t.counter("events", u64::from(events)) && t.flush());
+        }
+    }
+
+    fn with_tracer(&self, write: impl FnOnce(&mut trace::Tracer) -> bool) {
+        let mut slot = self
+            .shared
+            .tracer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(tracer) = slot.as_mut()
+            && !write(tracer)
         {
             *slot = None;
         }
