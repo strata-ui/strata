@@ -1,0 +1,43 @@
+{
+  "id": "kernel/template-register",
+  "spec": "21-templates-widgets.md#211-template-files",
+  "note": "checkbox.kdl is the template of spec 21.1; broken.kdl sets width to a value that is no length (line 6, column 13).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 1,
+          "kind": "template",
+          "path": "templates/checkbox.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 2,
+          "kind": "template",
+          "path": "templates/broken.kdl"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 1,
+      "data_u32": [
+        3,
+        0
+      ]
+    },
+    {
+      "type": "RESOURCE_FAILED",
+      "node": 2,
+      "code_b": "TEMPLATE_ERROR",
+      "text": "6:13: `width`: `wide` is no length"
+    }
+  ]
+}

@@ -60,6 +60,8 @@ pub enum Loaded {
     Font(Arc<[u8]>),
     /// Keyframes for `ANIMATE_KEYFRAMES` (spec 04.4).
     Keyframes(Keyframes),
+    /// A compiled template file (spec 21.1).
+    Template(Arc<template::TemplateFile>),
 }
 
 /// One keyframe (spec 04.4).
@@ -152,6 +154,8 @@ pub enum LoadError {
     Decode(String),
     /// Too large (`LIMIT_EXCEEDED`).
     Limit,
+    /// A template file that does not compile (`TEMPLATE_ERROR`, spec 21.1).
+    Template(String),
 }
 
 fn premultiply(mut rgba: Vec<u8>) -> Vec<u8> {
@@ -177,6 +181,9 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
     match kind {
         resource_kind::IMAGE => decode_image(bytes),
         resource_kind::KEYFRAMES => decode_keyframes(bytes),
+        resource_kind::TEMPLATE => template::compile(bytes)
+            .map(|f| Loaded::Template(Arc::new(f)))
+            .map_err(|e| LoadError::Template(e.0)),
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();
@@ -328,6 +335,10 @@ pub fn write(image: &mut Option<Image>, format: u32, data: &[u8]) -> Result<(), 
     });
     Ok(())
 }
+
+pub mod expr;
+pub mod kdl;
+pub mod template;
 
 #[cfg(test)]
 mod tests;
