@@ -216,3 +216,85 @@ def test_run_async_lets_asyncio_tasks_run() -> None:
 
     with App(APP_ID, "UI test", describe, headless=True) as app:
         assert asyncio.run(main(app)) == ids.QueryStatus.OK
+
+
+class Probe(Component):
+    """Counts its hooks; placed directly as an instance."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hooks: list[str] = []
+
+    @override
+    def render(self) -> Element:
+        return label("probe")
+
+    @override
+    def mounted(self) -> None:
+        self.hooks.append("mounted")
+
+    @override
+    def unmounted(self) -> None:
+        self.hooks.append("unmounted")
+
+
+def test_a_component_instance_keeps_its_node_when_it_moves() -> None:
+    """An instance child moved by a sibling stays mounted once and keeps its owner."""
+    _needs_core()
+    probe = Probe()
+    header = [True]
+
+    def describe() -> Element:
+        return h(ids.NodeType.WINDOW, key="window")(
+            label("header", key="header") if header[0] else None, probe
+        )
+
+    with App(APP_ID, "UI test", describe, headless=True) as app:
+        header[0] = False
+        app.render()
+        assert probe.owner is app
+        assert probe.hooks == ["mounted"]
+
+
+def test_the_app_quits_when_its_windows_go_and_kept_events_do_not_wait() -> None:
+    """A window removed on WINDOW_CLOSED ends `run`; `step(-1)` delivers kept events now."""
+    _needs_core()
+    shown = [True]
+    seen: list[int] = []
+    apps: list[App] = []
+
+    def close(_: Event) -> None:
+        shown[0] = False
+        apps[0].invalidate()
+
+    def describe() -> list[Element]:
+        if not shown[0]:
+            return []
+        return [
+            h(ids.NodeType.WINDOW, key="window", on_window_closed=close)(
+                button(
+                    "go",
+                    key="go",
+                    width=60.0,
+                    height=30.0,
+                    on_activate=lambda e: seen.append(e.node),
+                )
+            )
+        ]
+
+    with App(APP_ID, "UI test", describe, headless=True) as app:
+        apps.append(app)
+        window, go = app.find("window"), app.find("go")
+        assert window
+        assert go
+        _click(app, window, go)
+        app.wait(app.query(ids.QueryKind.NODE_STATE, go))
+        app.wait(app.query(ids.QueryKind.NODE_STATE, go))
+        # the click is kept; a blocking step must not wait for another event
+        app.step(-1)
+        assert seen == [go]
+        closing = Batch()
+        closing.window_action(node=window, a=ids.WindowAction.CLOSE)
+        app.context.submit(closing)
+        app.run()
+        assert app.find("window") is None

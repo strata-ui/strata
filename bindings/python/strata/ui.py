@@ -130,6 +130,9 @@ def h(
             except KeyError:
                 msg = f"{name}: the schema has no event {name[3:].upper()}"
                 raise TypeError(msg) from None
+            if not callable(value):
+                msg = f"{name}: a handler must be callable"
+                raise TypeError(msg)
             handlers[event] = value
         else:
             plain[name] = value
@@ -260,8 +263,10 @@ def _kind(element: Element | Component) -> object:
 
 
 def _key(element: Element | Component, index: int) -> object:
-    key = None if isinstance(element, Component) else element.key
-    return ("#", index, _kind(element)) if key is None else ("k", key)
+    # a component instance placed directly is the same child wherever it moves
+    if isinstance(element, Component):
+        return ("i", id(element))
+    return ("#", index, _kind(element)) if element.key is None else ("k", element.key)
 
 
 _SETTERS: dict[str, tuple[Callable[..., Batch], bool]] = {}
@@ -480,6 +485,13 @@ class _Reconciler:
 _MISSING = object()
 
 
+def _is_window(mounted: _Mounted) -> bool:
+    while mounted.rendered is not None:
+        mounted = mounted.rendered
+    element = mounted.element
+    return isinstance(element, Element) and element.type == ids.NodeType.WINDOW
+
+
 # --- the app -----------------------------------------------------------------------------
 
 
@@ -514,12 +526,15 @@ class App:
         self._mounted: list[_Mounted] = []
         self._windows: set[int] = set()
         self._closed: set[int] = set()
+        self._had_windows = False
         self._dirty = True
         self._running = False
         self._batch_ids = itertools.count(1)
         if isinstance(root, Component):
             root.owner = self
         self.render()
+        if isinstance(root, Component):
+            root.mounted()
 
     # -- IDs, handlers, instances
 
@@ -589,9 +604,9 @@ class App:
         reconciler = _Reconciler(self)
         self._mounted = reconciler.children(0, self._mounted, self._describe())
         for mounted in self._mounted:
-            node = mounted.node_id()
-            if node not in self._windows:
-                self._windows.add(node)
+            if _is_window(mounted):
+                self._windows.add(mounted.node_id())
+                self._had_windows = True
         batch = reconciler.batch
         if batch.finish()[8:12] != b"\0\0\0\0":
             batch.batch_id = next(self._batch_ids)
@@ -606,7 +621,12 @@ class App:
     def query(
         self, kind: int, node: int = 0, v: tuple[int, int, int, int] = (0, 0, 0, 0)
     ) -> Future[Event]:
-        """Sends `QUERY` now; the future gets the `QUERY_RESULT` during a later frame."""
+        """Sends `QUERY` now; the future gets the `QUERY_RESULT` during a later frame.
+
+        A render still due goes first, so the query sees the nodes the description has now.
+        """
+        if self._dirty:
+            self.render()
         request = next(self._request_ids) & 0xFFFF_FFFF
         future: Future[Event] = Future()
         self._queries[request] = future
@@ -645,8 +665,9 @@ class App:
 
     def dispatch(self, events: Iterable[Event]) -> None:
         """Calls the handlers of `events` (and earlier kept ones), then renders if needed."""
-        pending, self._pending = self._pending, []
-        for event in itertools.chain(pending, events):
+        queue = [*self._pending, *events]
+        self._pending = []
+        for i, event in enumerate(queue):
             if self._answer(event):
                 continue
             if event.type == ids.EventType.WINDOW_CLOSED and event.node in self._windows:
@@ -654,15 +675,24 @@ class App:
             table = self._handlers.get(event.node)
             handler = table.get(event.type) if table else None
             if handler is not None:
-                handler(event)
+                try:
+                    handler(event)
+                except BaseException:
+                    # the rest is still delivered, after what a wait in the handler kept
+                    self._pending += queue[i + 1 :]
+                    raise
         if self._dirty:
             self.render()
-        if self._windows and self._windows <= self._closed:
+        # every window closed, or removed from the description
+        if self._had_windows and self._windows <= self._closed:
             self.quit()
 
     def step(self, timeout_ms: int = 0) -> None:
-        """One frame: waits up to `timeout_ms` (-1: for an event), dispatches, renders."""
-        self.dispatch(self.context.frame(timeout_ms))
+        """One frame: waits up to `timeout_ms` (-1: for an event), dispatches, renders.
+
+        Events a `wait` kept are due now, so the frame does not wait then.
+        """
+        self.dispatch(self.context.frame(0 if self._pending else timeout_ms))
 
     def run(self) -> None:
         """Runs until `quit` or until every window is closed (blocking)."""
