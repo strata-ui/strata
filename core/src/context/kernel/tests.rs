@@ -925,3 +925,43 @@ fn semantics_reach_the_platform_and_actions_come_back() {
     );
     assert_eq!(k.focused_node(1), Some(2));
 }
+
+/// spec 19.1, 19.4: showing a window with `host_surface` attaches it to that surface with the
+/// handle words of its `SurfaceHandle`; destroying the window detaches it.
+#[test]
+fn host_surfaces_are_attached_and_detached() {
+    use crate::platform::WindowOp;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW);
+    let mut handle = Vec::new();
+    for w in [enums::surface_kind::WIN32_HWND, 0, 0x1234, 0x5, 0, 0] {
+        handle.extend(u32::to_le_bytes(w));
+    }
+    let [o, l] = b.data(&handle);
+    b.rec(opcode::SET_DATA, prop::HOST_SURFACE, 1, 0, 0, [o, l, 0, 0]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    let ops = k.take_platform_ops();
+    assert!(
+        ops.contains(&WindowOp::Attach(
+            1,
+            enums::surface_kind::WIN32_HWND,
+            0x5_0000_1234,
+            0
+        )),
+        "{ops:?}"
+    );
+    let mut b = Buf::new(2);
+    b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(k.take_platform_ops().contains(&WindowOp::Detach(1)));
+}
