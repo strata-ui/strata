@@ -60,9 +60,9 @@ struct Running {
     shown: Value,
     /// `AnimationFlags::essential`.
     essential: bool,
-    /// `AnimationFlags::keep_final` of `ANIMATE_KEYFRAMES`: the last value becomes the base
-    /// value at the end.
-    keep_final: bool,
+    /// `AnimationFlags::keep_final` of `ANIMATE_KEYFRAMES`: the last keyframe's value, which
+    /// becomes the base value at the end (spec 15.4).
+    keep_final: Option<[u32; 4]>,
 }
 
 /// Animation state of a kernel.
@@ -372,20 +372,25 @@ impl Kernel {
             keyframes: Some((frames.into(), f64::from(iterations))),
         };
         if self.reduced(essential) {
-            animation.duration_ms = animation.duration_ms.min(REDUCED_MS);
+            // spec 15.6: the whole animation lasts at most 150 ms
+            let total = animation.duration_ms * f64::from(iterations);
+            if total > REDUCED_MS {
+                animation.duration_ms = REDUCED_MS / f64::from(iterations);
+            }
         }
         self.start(k, animation, essential);
         if let Some(run) = self.animations.running.get_mut(&k) {
-            run.keep_final = keep_final;
+            run.keep_final = keep_final.then_some(last.value);
         }
         self.layout_touch(slot, Some(r.prop));
         Ok(())
     }
 
-    /// `keep_final`: the last displayed value becomes the base value.
+    /// `keep_final`: the last keyframe's value becomes the base value.
     fn keep_final(&mut self, slot: Slot, k: u64, value: [u32; 4]) {
         let (_, p) = split(k);
         self.touch(slot, p);
+        self.layout_touch(slot, Some(p));
         self.store.set(
             slot,
             crate::schema::PropertyId(p),
@@ -426,6 +431,12 @@ impl Kernel {
                 continue;
             };
             let (_, p) = split(k);
+            // jumping to the end applies keep_final like a regular end
+            if r.a != KEEP_CURRENT
+                && let Some(last) = run.keep_final
+            {
+                self.keep_final(slot, k, last);
+            }
             // keeping the current value makes it the base value of an explicit animation; a
             // transition follows the effective value, so it jumps to its target instead
             // (docs/implementation-status.md)
@@ -481,8 +492,8 @@ impl Kernel {
             let keep_final = run.keep_final;
             if done {
                 self.animations.running.remove(&k);
-                if keep_final {
-                    self.keep_final(slot, k, value);
+                if let Some(last) = keep_final {
+                    self.keep_final(slot, k, last);
                 }
                 if explicit {
                     self.animation_end(id, p, FINISHED);
@@ -621,7 +632,7 @@ impl Kernel {
                 animation,
                 shown,
                 essential,
-                keep_final: false,
+                keep_final: None,
             },
         );
     }
