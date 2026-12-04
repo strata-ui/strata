@@ -681,6 +681,9 @@ impl Kernel {
             if d.node_type == NodeType::Overlay {
                 self.overlay_destroyed(d.id.0);
             }
+            if matches!(d.node_type, NodeType::Menu | NodeType::MenuItem) {
+                self.menu_node_destroyed(d.id.0);
+            }
             self.forget_window(d);
             self.animations_removed(d.id.0);
             self.focus_removed(d.id.0);

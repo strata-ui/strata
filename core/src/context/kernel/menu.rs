@@ -24,6 +24,8 @@ const MAX_DEPTH: usize = 16;
 struct Shown {
     /// The overlay (an internal node).
     overlay: u32,
+    /// The `menu` node it shows.
+    menu: u32,
     /// Its rows and the `menu_item` each stands for.
     rows: Vec<(u32, u32)>,
     /// The menu it opened from, for submenus.
@@ -40,6 +42,9 @@ pub(super) struct Menus {
     shown: Vec<Shown>,
     /// Overlays (and own menu nodes) of closed menus, destroyed at the next frame.
     doomed: Vec<u32>,
+    /// A menu entry was chosen with Space: the platform's committed space that follows
+    /// is no text for the input focus goes back to.
+    swallow_space: bool,
 }
 
 /// The labels of the standard context menu by language (spec 12.7): Undo, Cut, Copy, Paste,
@@ -282,6 +287,8 @@ impl Kernel {
                 self.menu_words(rslot, p, w);
             }
             self.menu_data(rslot, prop::LABEL, label.as_bytes());
+            let checkable = matches!(kind, menu_item_kind::CHECKBOX | menu_item_kind::RADIO);
+            let checked = checked && checkable;
             if checked {
                 self.menu_words(rslot, prop::CHECKED, [1, 0, 0, 0]);
             }
@@ -362,6 +369,7 @@ impl Kernel {
         self.menu_words(oslot, prop::OPEN, [1, 0, 0, 0]);
         self.menus.shown.push(Shown {
             overlay,
+            menu,
             rows,
             parent: beside.map(|(_, parent)| parent),
             input,
@@ -421,6 +429,8 @@ impl Kernel {
             ));
         }
         let at = [r.v_f32(0), r.v_f32(1)].map(|v| if v.is_finite() { v } else { 0.0 });
+        // a new context menu replaces the open ones
+        self.close_all_menus();
         self.open_menu(r.node, window, at, None, None, None);
         Ok(())
     }
@@ -436,12 +446,23 @@ impl Kernel {
         source: u32,
     ) -> bool {
         let mask = crate::schema::enums::event_mask::CONTEXT_MENU;
-        let target = path.iter().copied().find(|&n| {
-            self.nodes
-                .slot(NodeId(n))
-                .is_some_and(|s| self.words(s, prop::EVENTS)[0] & mask != 0)
-        });
-        if let Some(node) = target {
+        // the nearest node decides: one that asks for CONTEXT_MENU, or an input (spec 12.7)
+        let Some(&target) = path.iter().find(|&&n| {
+            self.nodes.slot(NodeId(n)).is_some_and(|s| {
+                self.words(s, prop::EVENTS)[0] & mask != 0
+                    || self.nodes.node_type(s) == Some(NodeType::Input)
+            })
+        }) else {
+            return false;
+        };
+        // a new context menu replaces the open ones
+        self.close_all_menus();
+        let wants = self
+            .nodes
+            .slot(NodeId(target))
+            .is_some_and(|s| self.words(s, prop::EVENTS)[0] & mask != 0);
+        if wants {
+            let node = target;
             let local = self.local(node, at);
             let mut e = Event::new(event_type::CONTEXT_MENU);
             e.node = node;
@@ -451,19 +472,18 @@ impl Kernel {
             self.events.push(e);
             return true;
         }
-        let Some(&input) = path.iter().find(|&&n| {
-            self.nodes
-                .slot(NodeId(n))
-                .and_then(|s| self.nodes.node_type(s))
-                == Some(NodeType::Input)
-        }) else {
-            return false;
-        };
-        self.standard_menu(window, input, at)
+        self.standard_menu(window, target, at)
     }
 
     /// The standard context menu of an input (spec 12.7).
     fn standard_menu(&mut self, window: u32, input: u32, at: [f32; 2]) -> bool {
+        if self.menus.shown.len() >= MAX_DEPTH {
+            return false;
+        }
+        // the menu acts on the input: it gets focus first, so focus comes back to it
+        if self.focused_node(window) != Some(input) && self.can_focus(input) {
+            self.focus_programmatic(window, input, crate::schema::enums::focus_reason::POINTER);
+        }
         let Some(enabled) = self.input_menu_state(input) else {
             return false;
         };
@@ -492,8 +512,62 @@ impl Kernel {
             self.menu_words(item, prop::SYSTEM_ROLE, [sys, 0, 0, 0]);
             self.menu_words(item, prop::ITEM_ENABLED, [u32::from(enabled[i]), 0, 0, 0]);
         }
-        self.open_menu(menu, window, at, None, Some(input), Some(menu))
-            .is_some()
+        if self
+            .open_menu(menu, window, at, None, Some(input), Some(menu))
+            .is_none()
+        {
+            // not shown: its nodes go at the next frame
+            self.menus.doomed.push(menu);
+            return false;
+        }
+        true
+    }
+
+    /// Closes every menu the core shows.
+    fn close_all_menus(&mut self) {
+        let roots: Vec<u32> = self
+            .menus
+            .shown
+            .iter()
+            .filter(|m| m.parent.is_none())
+            .map(|m| m.overlay)
+            .collect();
+        for root in roots {
+            self.close_core_menu(root);
+        }
+    }
+
+    /// The app destroyed a node: a menu showing it (its `menu` or one of its items) closes.
+    pub(super) fn menu_node_destroyed(&mut self, id: u32) {
+        let hit: Vec<u32> = self
+            .menus
+            .shown
+            .iter()
+            .filter(|m| m.menu == id || m.rows.iter().any(|(_, item)| *item == id))
+            .map(|m| m.overlay)
+            .collect();
+        for overlay in hit {
+            let root = self.menu_root(overlay);
+            self.close_core_menu(root);
+        }
+    }
+
+    /// Whether a node is a row of a menu the core shows.
+    pub(super) fn is_menu_row(&self, node: u32) -> bool {
+        self.menus
+            .shown
+            .iter()
+            .any(|m| m.rows.iter().any(|(r, _)| *r == node))
+    }
+
+    /// The next committed text is a space typed with the Space that chose a menu entry.
+    pub(super) fn menu_swallow_space(&mut self, on: bool) {
+        self.menus.swallow_space = on;
+    }
+
+    /// Whether committed `text` is that space (it is dropped once).
+    pub(super) fn menu_swallows(&mut self, text: &str) -> bool {
+        std::mem::take(&mut self.menus.swallow_space) && text == " "
     }
 
     /// A menu row was triggered: a submenu opens, the standard menu acts on its input, any
@@ -514,7 +588,14 @@ impl Kernel {
         let Some(islot) = self.nodes.slot(NodeId(item)) else {
             return true;
         };
-        if self.words(islot, prop::ITEM_KIND)[0] == menu_item_kind::SUBMENU {
+        // the item may have changed since the menu opened
+        let kind = self.words(islot, prop::ITEM_KIND)[0];
+        if self.words(islot, prop::ITEM_ENABLED)[0] == 0
+            || matches!(kind, menu_item_kind::SEPARATOR | menu_item_kind::HEADER)
+        {
+            return true;
+        }
+        if kind == menu_item_kind::SUBMENU {
             self.open_submenu(row);
             return true;
         }
@@ -640,6 +721,7 @@ impl Kernel {
         else {
             return false;
         };
+        // the left and right arrows belong to the menu: they never move between its rows
         match logical {
             super::focus::key::RIGHT => {
                 let sub = shown
@@ -651,10 +733,12 @@ impl Kernel {
                 if sub {
                     self.open_submenu(row);
                 }
-                sub
+                true
             }
-            super::focus::key::LEFT if shown.parent.is_some() => {
-                self.close_core_menu(shown.overlay);
+            super::focus::key::LEFT => {
+                if shown.parent.is_some() {
+                    self.close_core_menu(shown.overlay);
+                }
                 true
             }
             _ => false,

@@ -826,6 +826,9 @@ impl Kernel {
 
     /// Committed text for the focused node of `window` (`HOST_TEXT`, native text input).
     pub(super) fn text_input(&mut self, focused: Option<u32>, text: &str) {
+        if self.menu_swallows(text) {
+            return;
+        }
         let Some(node) = focused else {
             return;
         };
