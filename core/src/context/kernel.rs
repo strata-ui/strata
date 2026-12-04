@@ -503,6 +503,7 @@ impl Kernel {
             opcode::SCROLL_TO => self.scroll_to(r),
             opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
             opcode::HOST_TEXT => self.host_text(batch, r),
+            opcode::HOST_IME => self.host_ime(batch, r),
             opcode::HOST_RESIZE => self.host_resize(r),
             opcode::HOST_VISIBILITY => self.host_visibility(r),
             opcode::HOST_FOCUS => self.host_focus(r),
