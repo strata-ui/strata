@@ -30,6 +30,13 @@ impl Kernel {
                     format!("CLIPBOARD_WRITE: unknown ClipboardFormat {format}"),
                 ));
             }
+            if format == clipboard_format::CUSTOM && mime.is_empty() {
+                return Err(diag(
+                    D::InvalidValue,
+                    r.node,
+                    "CLIPBOARD_WRITE: custom needs a MIME type".to_owned(),
+                ));
+            }
             // spec 04.4: text formats are UTF-8
             if matches!(
                 format,
@@ -43,11 +50,7 @@ impl Kernel {
             }
             items.push(ClipItem {
                 format,
-                mime: if format == clipboard_format::CUSTOM {
-                    mime.to_owned()
-                } else {
-                    String::new()
-                },
+                mime: mime.to_owned(),
                 data: data.to_vec(),
             });
         }
@@ -58,6 +61,7 @@ impl Kernel {
                 r.node,
                 "CLIPBOARD_WRITE: the clipboard holds none of these formats".to_owned(),
             )),
+            // the system clipboard is busy or not reachable: the system refused the write
             Err(ClipError::Failed) => Err(diag(
                 D::PermissionDenied,
                 r.node,
@@ -91,7 +95,8 @@ impl Kernel {
             Ok(Some(bytes)) => e.data = Some(crate::context::events::Payload::plain(&bytes)),
             Ok(None) => e.a = query_status::NOT_FOUND,
             Err(ClipError::Unsupported) => e.a = query_status::UNSUPPORTED,
-            Err(ClipError::Failed) => e.a = query_status::DENIED,
+            // `denied` is for a missing user gesture on the web (spec 09.1)
+            Err(ClipError::Failed) => e.a = query_status::FAILED,
         }
     }
 
@@ -115,9 +120,11 @@ impl Kernel {
         }]);
     }
 
-    /// Paste reads plain text only (spec 12.7: formatting is removed).
+    /// Paste reads plain text only (spec 12.7: formatting is removed); Windows and classic
+    /// macOS line ends become `\n`.
     pub(super) fn clipboard_text(&mut self) -> Option<String> {
         let bytes = self.clipboard.read(clipboard_format::TEXT, "").ok()??;
-        String::from_utf8(bytes).ok()
+        let text = String::from_utf8(bytes).ok()?;
+        Some(text.replace("\r\n", "\n").replace('\r', "\n"))
     }
 }

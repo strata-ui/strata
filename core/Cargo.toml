@@ -27,9 +27,12 @@ vello_cpu.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 accesskit.workspace = true
 accesskit_winit.workspace = true
-arboard.workspace = true
 softbuffer.workspace = true
 winit.workspace = true
+
+# spec 17.5: arboard has no Android backend; iOS follows after 1.0 (spec 17.6)
+[target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
+arboard.workspace = true
 
 [build-dependencies]
 toml.workspace = true
