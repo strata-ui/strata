@@ -335,6 +335,104 @@ impl Kernel {
         Ok(slot)
     }
 
+    /// A template resource loaded again (hot reload, spec 27.4): every instance the app
+    /// created from it is built again with its parameters and the app's children.
+    pub(super) fn instances_rebuild(&mut self, resource: u32) {
+        let Some(file) = self.template_file(resource) else {
+            return;
+        };
+        let mut ids: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(id, i)| i.resource == resource && i.file.is_some() && !is_internal(**id))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        for id in ids {
+            self.instance_unbuild(id);
+            self.build_instance(id, &file);
+        }
+    }
+
+    /// Takes an instance apart for a new build: the app's children go back to the instance
+    /// (with their slot index), the template's nodes and what it set are removed, and the
+    /// parameters wait for the build by ID.
+    fn instance_unbuild(&mut self, id: u32) {
+        let Some(inst) = self.instances.map.get(&id) else {
+            return;
+        };
+        let (Some(file), Some(slot)) = (inst.file.clone(), self.nodes.slot(NodeId(id))) else {
+            return;
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return;
+        };
+        let pending: Vec<(u16, Value)> = t
+            .params
+            .iter()
+            .zip(&inst.params)
+            .filter_map(|(p, v)| match v {
+                Fixed::Words(w) => Some((p.id, Value::Fixed(*w))),
+                Fixed::Bytes(b) => Some((p.id, Value::Data(Arc::from(b.as_slice())))),
+                Fixed::Token(_) => None,
+            })
+            .collect();
+        let slots = inst.slots.clone();
+        let own: Vec<u16> = inst.applied.first().cloned().unwrap_or_default();
+        let app_props = inst.app_props.clone();
+        // the app's children come back to the instance, their slot index kept
+        for (k, holder) in slots.iter().enumerate() {
+            let Some(holder) = self.nodes.slot(NodeId(*holder)) else {
+                continue;
+            };
+            let kids: Vec<Slot> = self.nodes.children(holder).collect();
+            for child in kids {
+                if self
+                    .nodes
+                    .append(slot, child, u32::try_from(k).unwrap_or(0))
+                    .is_ok()
+                {
+                    self.layout_touch(child, None);
+                }
+            }
+        }
+        // the template's nodes go, overlays included
+        let internal: Vec<Slot> = self
+            .nodes
+            .children(slot)
+            .filter(|c| is_internal(self.nodes.id(*c).0))
+            .collect();
+        for c in internal {
+            let gone = self.nodes.destroy(c);
+            self.forget(&gone);
+        }
+        for o in self.instances.overlays_of.remove(&id).unwrap_or_default() {
+            self.instances.overlays.remove(&o);
+            if let Some(s) = self.nodes.slot(NodeId(o)) {
+                self.overlay_destroying(o);
+                let gone = self.nodes.destroy(s);
+                self.forget(&gone);
+            }
+        }
+        // what the old template set on the instance itself, unless the app set it
+        for p in own.into_iter().filter(|p| !app_props.contains(p)) {
+            self.store.reset(slot, Some(PropertyId(p)), None);
+        }
+        self.layout_rechild(Some(slot));
+        self.layout_touch(slot, None);
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.file = None;
+            inst.nodes.clear();
+            inst.slots.clear();
+            inst.params.clear();
+            inst.applied.clear();
+            inst.last_state = u32::MAX;
+            inst.resolved = None;
+            inst.pending = pending;
+        }
+    }
+
     /// A template resource was registered: its waiting instances are built.
     pub(super) fn template_registered(&mut self, resource: u32) {
         let Some(file) = self.template_file(resource) else {

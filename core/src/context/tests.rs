@@ -671,3 +671,109 @@ fn the_performance_overlay_draws_a_panel_with_stage_bars() {
     // outside the panel the window stays white
     assert_eq!(px(190, 50), [255, 255, 255, 255]);
 }
+
+#[test]
+fn hot_reload_rebuilds_instances_with_their_parameters() {
+    use crate::schema::enums::{query_kind, resource_flags, resource_kind};
+    use crate::schema::{event_type, opcode, prop};
+    let dir = std::env::temp_dir().join(format!("strata-hot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("panel.kdl");
+    // the template places its slot's content after a padding of 5 px, later 15 px
+    let version = |pad: u32| {
+        format!(
+            "strata-template version=1\ntemplate \"Panel\" {{\n    param \"w\" type=\"length\" default=\"10px\" id=0x8100\n    slot \"content\"\n    root {{\n        set padding_left=\"{pad}px\" align_items=\"start\"\n        bind width=\"w\"\n        node \"slot\" name=\"content\"\n    }}\n}}\n"
+        )
+    };
+    std::fs::write(&file, version(5)).unwrap();
+    let ctx = Context::new(&Config {
+        flags: init_flags::HEADLESS | init_flags::DEBUG,
+        ..config()
+    })
+    .unwrap();
+    ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap();
+    let mut b = Buf::new(1);
+    let path = b.data(file.to_string_lossy().as_bytes());
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        50,
+        resource_kind::TEMPLATE,
+        resource_flags::DATA_IS_PATH,
+        [path[0], path[1], 0, 0],
+    );
+    b.create(1, nt::WINDOW);
+    b.set(1, prop::WINDOW_SIZE, 0, [200f32.to_bits(), 100f32.to_bits(), 0, 0]);
+    b.set(1, prop::ALIGN_ITEMS, 0, [crate::schema::enums::align_items::START, 0, 0, 0]);
+    run(&ctx, &b);
+    let mut b = Buf::new(2);
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 10, 50, 0, [0; 4]);
+    b.append(1, 10);
+    // the app's width for the instance, and a child in the slot
+    b.set(10, 0x8100, 0, [80f32.to_bits(), 0, 0, 0]);
+    b.create(11, nt::BOX);
+    b.set_f32(11, prop::WIDTH, 20.0);
+    b.set_f32(11, prop::HEIGHT, 20.0);
+    b.rec(opcode::APPEND, 0, 10, 11, 0, [0; 4]);
+    b.rec(opcode::QUERY, 0, 11, query_kind::NODE_RECT, 1, [0; 4]);
+    let events = run(&ctx, &b);
+    let x_of = |events: &[crate::testing::Ev], request: u32| {
+        events
+            .iter()
+            .find(|e| e.ty == event_type::QUERY_RESULT && e.b == request)
+            .map(|e| f32::from_bits(e.v[0]))
+    };
+    assert_eq!(x_of(&events, 1), Some(5.0), "{events:?}");
+    // the file changes: the next look reloads it, the instance is built again
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+    }
+    std::fs::write(&file, version(15)).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|f| f.set_modified(later))
+        .unwrap();
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+    }
+    let mut b = Buf::new(3);
+    b.rec(opcode::QUERY, 0, 11, query_kind::NODE_RECT, 2, [0; 4]);
+    b.rec(opcode::QUERY, 0, 10, query_kind::NODE_RECT, 3, [0; 4]);
+    let events = run(&ctx, &b);
+    assert!(
+        events.iter().any(|e| e.ty == event_type::TEMPLATE_REGISTERED && e.node == 50),
+        "{events:?}"
+    );
+    assert_eq!(x_of(&events, 2), Some(15.0), "the child stays in the slot: {events:?}");
+    let width = events
+        .iter()
+        .find(|e| e.ty == event_type::QUERY_RESULT && e.b == 3)
+        .map(|e| f32::from_bits(e.v[2]));
+    assert_eq!(width, Some(80.0), "the parameter stays");
+    // a broken save keeps the previous build and says why
+    std::fs::write(&file, "strata-template version=1\ntemplate {").unwrap();
+    let later = later + std::time::Duration::from_secs(2);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|f| f.set_modified(later))
+        .unwrap();
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+    }
+    let mut b = Buf::new(4);
+    b.rec(opcode::QUERY, 0, 11, query_kind::NODE_RECT, 4, [0; 4]);
+    let events = run(&ctx, &b);
+    assert!(
+        events.iter().any(|e| e.ty == event_type::DIAGNOSTIC && e.node == 50),
+        "{events:?}"
+    );
+    assert!(!events.iter().any(|e| e.ty == event_type::RESOURCE_FAILED));
+    assert_eq!(x_of(&events, 4), Some(15.0));
+    let _ = std::fs::remove_dir_all(dir);
+}
