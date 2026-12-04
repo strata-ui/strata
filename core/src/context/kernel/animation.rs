@@ -9,7 +9,7 @@ use crate::parser::formats::Cursor;
 use crate::parser::{Batch, Record};
 use crate::schema::enums::{animation_flags, easing};
 use crate::schema::{NodeId, PropertyInfo, ValueType, event_type, prop};
-use crate::style::anim::{Animation, Curve, Spring, distance, spring_velocity};
+use crate::style::anim::{Animation, Curve, Spring, interpolate, project, spring_velocity};
 use crate::style::{Resolved, Value, validate_fixed};
 
 /// `ANIMATION_END` `b`.
@@ -79,11 +79,32 @@ fn finite_ms(v: f32) -> f64 {
     if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
+/// Every defined `AnimationFlags` bit.
+const KNOWN_FLAGS: u32 = animation_flags::KNOWN_BITS;
+
 fn curve(c: &mut Cursor<'_>) -> Result<(u32, u32, [f32; 4]), crate::parser::DataError> {
     let easing = c.u32()?;
     let flags = c.u32()?;
     let params = [c.f32()?, c.f32()?, c.f32()?, c.f32()?];
     Ok((easing, flags, params))
+}
+
+/// `INVALID_VALUE` unless the easing and the flags are defined (spec 04.4, 15.1).
+fn check_curve(node: u32, easing: u32, flags: u32) -> Result<(), Diagnostic> {
+    if !(Curve {
+        easing,
+        params: [0.0; 4],
+    })
+    .known()
+        || flags & !KNOWN_FLAGS != 0
+    {
+        return Err(diag(
+            D::InvalidValue,
+            node,
+            format!("node {node}: unknown easing {easing} or animation flags 0x{flags:x}"),
+        ));
+    }
+    Ok(())
 }
 
 impl Kernel {
@@ -138,6 +159,7 @@ impl Kernel {
         let duration = c.f32().map_err(|_| malformed())?;
         let delay = c.f32().map_err(|_| malformed())?;
         let (easing, flags, params) = curve(&mut c).map_err(|_| malformed())?;
+        check_curve(r.node, easing, flags)?;
         let spec = TransitionSpec {
             duration_ms: finite_ms(duration),
             delay_ms: finite_ms(delay),
@@ -177,15 +199,26 @@ impl Kernel {
         let delay = c.f32().map_err(|_| malformed())?;
         let (easing, flags, params) = curve(&mut c).map_err(|_| malformed())?;
         let iterations = c.f32().map_err(|_| malformed())?;
+        let reserved = c.u32().map_err(|_| malformed())?;
+        check_curve(r.node, easing, flags)?;
+        if reserved != 0 {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: AnimationSpec reserved field is not 0", r.node),
+            ));
+        }
         let alternate = flags & animation_flags::ALTERNATE != 0;
         // spec 15.4: once, or endless together with `alternate`
         let endless = iterations.is_infinite() && iterations > 0.0;
-        if !(iterations.to_bits() == 1.0f32.to_bits() || endless && alternate) {
+        // an endless spring settles and never turns, an endless zero duration never moves
+        let moves = easing != easing::SPRING && finite_ms(duration) > 0.0;
+        if !(iterations.to_bits() == 1.0f32.to_bits() || endless && alternate && moves) {
             return Err(diag(
                 D::InvalidValue,
                 r.node,
                 format!(
-                    "node {}: iterations must be 1, or infinite with alternate",
+                    "node {}: iterations must be 1, or infinite with alternate and a duration",
                     r.node
                 ),
             ));
@@ -193,6 +226,9 @@ impl Kernel {
         let (target, _) =
             validate_fixed(info, target).map_err(|e| super::value_diag(e, r.node, info))?;
         let from = self.shown_words(slot, info);
+        let k = key(r.node, r.prop);
+        // spec 15.4: the new animation replaces the running one
+        self.end_running(k, CANCELLED);
         // the base value is the target right away (like SET)
         self.touch(slot, r.prop);
         self.layout_touch(slot, Some(r.prop));
@@ -202,7 +238,6 @@ impl Kernel {
             crate::schema::StateMask::BASE,
             Value::Fixed(target),
         );
-        let k = key(r.node, r.prop);
         let essential = flags & animation_flags::ESSENTIAL != 0;
         let now = self.now_ms();
         let mut animation = Animation {
@@ -217,29 +252,45 @@ impl Kernel {
             explicit: true,
             spring: (easing == easing::SPRING).then(|| Spring::new(spring_velocity(params))),
         };
+        // spec 15.2: values that do not interpolate (lengths in different units) jump
+        if interpolate(info.ty, from, target, 0.5).is_none() {
+            self.animation_end(r.node, r.prop, FINISHED);
+            self.keep_transition_target(k, self.base_words(slot, info));
+            return Ok(());
+        }
         if self.reduced(essential) {
             if endless {
                 // spec 15.6: endless animations do not start
                 self.end_running(k, CANCELLED);
                 self.animation_end(r.node, r.prop, CANCELLED);
-                self.keep_transition_target(k, target);
+                self.keep_transition_target(k, self.base_words(slot, info));
                 return Ok(());
             }
             if !shorten(info, &mut animation) {
                 self.end_running(k, CANCELLED);
                 self.animation_end(r.node, r.prop, FINISHED);
-                self.keep_transition_target(k, target);
+                self.keep_transition_target(k, self.base_words(slot, info));
                 return Ok(());
             }
         }
         self.start(k, animation, essential);
-        self.keep_transition_target(k, target);
+        self.keep_transition_target(k, self.base_words(slot, info));
         Ok(())
     }
 
     /// `STOP_ANIMATION` (spec 06): property 0 stops all of the node.
     pub(super) fn stop_animation(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        if r.prop != 0 {
+            self.property(r.node, slot, r.prop)?;
+        }
+        if r.a > KEEP_CURRENT {
+            return Err(diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: STOP_ANIMATION a must be 0 or 1", r.node),
+            ));
+        }
         let keys: Vec<u64> = if r.prop == 0 {
             self.animations
                 .running
@@ -255,18 +306,20 @@ impl Kernel {
                 continue;
             };
             let (_, p) = split(k);
-            if r.a == KEEP_CURRENT {
-                // the displayed value becomes the base value
+            // keeping the current value makes it the base value of an explicit animation; a
+            // transition follows the effective value, so it jumps to its target instead
+            // (docs/implementation-status.md)
+            if r.a == KEEP_CURRENT && run.animation.explicit {
+                self.touch(slot, p);
                 self.store.set(
                     slot,
                     crate::schema::PropertyId(p),
                     crate::schema::StateMask::BASE,
                     run.shown.clone(),
                 );
-                if let (Value::Fixed(w), Some(t)) =
-                    (&run.shown, self.animations.transitions.get_mut(&k))
-                {
-                    t.target = *w;
+                if let Some(info) = PropertyInfo::get(p) {
+                    let base = self.base_words(slot, info);
+                    self.keep_transition_target(k, base);
                 }
             }
             self.layout_touch(slot, Some(p));
@@ -284,11 +337,14 @@ impl Kernel {
             return;
         }
         let now = self.now_ms();
-        let keys: Vec<u64> = self.animations.transitions.keys().copied().collect();
+        // sorted, so events of one tick come in a stable order
+        let mut keys: Vec<u64> = self.animations.transitions.keys().copied().collect();
+        keys.sort_unstable();
         for k in keys {
             self.check_transition(k, now);
         }
-        let keys: Vec<u64> = self.animations.running.keys().copied().collect();
+        let mut keys: Vec<u64> = self.animations.running.keys().copied().collect();
+        keys.sort_unstable();
         for k in keys {
             let (id, p) = split(k);
             let Some(slot) = self.nodes.slot(NodeId(id)) else {
@@ -299,6 +355,7 @@ impl Kernel {
                 continue;
             };
             let (value, done) = run.animation.sample(now);
+            let changed = run.shown != Value::Fixed(value);
             run.shown = Value::Fixed(value);
             let explicit = run.animation.explicit;
             if done {
@@ -307,7 +364,9 @@ impl Kernel {
                     self.animation_end(id, p, FINISHED);
                 }
             }
-            self.layout_touch(slot, Some(p));
+            if changed || done {
+                self.layout_touch(slot, Some(p));
+            }
         }
     }
 
@@ -340,10 +399,9 @@ impl Kernel {
         // springs keep the current velocity across retargeting (spec 15.3)
         let spring = (spec.curve.easing == easing::SPRING).then(|| {
             let carried = self.animations.running.get(&k).and_then(|run| {
-                let s = run.animation.spring?;
-                let old = distance(run.animation.from, run.animation.to);
-                let new = distance(from, target);
-                (new > 0.0).then(|| s.velocity() * old / new)
+                let spring = run.animation.spring?;
+                let old = &run.animation;
+                Some(spring.velocity() * project(old.from, old.to, from, target))
             });
             Spring::new(carried.unwrap_or_else(|| spring_velocity(spec.curve.params)))
         });
@@ -360,7 +418,9 @@ impl Kernel {
             spring,
         };
         self.end_running(k, CANCELLED);
-        if self.reduced(essential) && !shorten(info, &mut animation) {
+        // nothing to show (SET and RESET in one batch), or values that jump (spec 15.2)
+        let jumps = from == target || interpolate(info.ty, from, target, 0.5).is_none();
+        if jumps || self.reduced(essential) && !shorten(info, &mut animation) {
             self.layout_touch(slot, Some(p));
             return;
         }
