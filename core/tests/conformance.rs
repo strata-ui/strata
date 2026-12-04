@@ -470,7 +470,9 @@ impl Writer {
                 let id = u16::try_from(u(op, "id")).unwrap();
                 let w = match &op["value"] {
                     Json::Bool(b) => u32::from(*b),
-                    // a number with a fraction is an f32 parameter
+                    // {"f32": x} or a number with a fraction is an f32 parameter; "NaN" too
+                    Json::Object(o) if o.contains_key("f32") => f(&o["f32"]),
+                    Json::String(t) if t == "NaN" => f32::NAN.to_bits(),
                     v if v.is_f64() => f(v),
                     v => u32::try_from(v.as_u64().unwrap()).unwrap(),
                 };
@@ -1139,6 +1141,19 @@ fn fuzz_seeds() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         std::fs::copy(&path, template.join(name)).unwrap();
+    }
+    // SVG path data (spec 05.1 `path_data`)
+    let path = dir("path");
+    for (i, d) in [
+        "M2.5 6.2L5 8.5L9.5 3.5",
+        "M0 0H10V10H0Z",
+        "M1 1C2 0 4 0 5 1S8 2 9 1Q10 0 11 1T13 1",
+        "M0 0A5 5 0 1 1 10 0a3 4 30 0 0 -2 2z",
+    ]
+    .iter()
+    .enumerate()
+    {
+        std::fs::write(path.join(format!("path-{i}.txt")), d).unwrap();
     }
     // style files go through `resource` with the kind `style` in front (spec 22.1)
     let style_kind = [u8::try_from(enums::resource_kind::STYLE).unwrap()];

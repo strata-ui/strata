@@ -1,14 +1,14 @@
 strata-template version=1
 
-// Collapsible (spec 21.4): title, expanded; triggering the instance expands or collapses it,
-// the content slot shows while expanded
+// Collapsible (spec 21.4): title, expanded; the header expands or collapses it (a click on the
+// content does not), the content slot shows while expanded
 template "Collapsible" {
-    role "button"
+    role "group"
     param "title" type="string" default="" id=0x82C0
     param "expanded" type="bool" default=#false id=0x82C1
     slot "content"
     behavior "focusable"
-    behavior "disclosure" param="expanded"
+    behavior "disclosure" param="expanded" part="header"
 
     root {
         set flex_direction="column"
@@ -16,6 +16,7 @@ template "Collapsible" {
 
         node "box" part="header" {
             set flex_direction="row" align_items="center" gap_column="token(spacing/xs)" height="32px" cursor="pointer"
+            set role="button"
             set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
             node "path" part="chevron" {
                 set width="12px" height="12px" view_box="0 0 12 12" path_data="M4.5 3L7.5 6L4.5 9"

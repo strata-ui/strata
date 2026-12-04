@@ -10,7 +10,7 @@ template "TextField" {
     param "error" type="string" default="" id=0x8204
     param "help" type="string" default="" id=0x8205
     param "leading_icon" type="resource" default=0 id=0x8206
-    param "disabled" type="bool" default=#false id=0x8207
+    param "disabled" type="bool" default=#false id=0xC003
     slot "trailing"
     behavior "text_field" part="input" param="value"
 
@@ -21,7 +21,7 @@ template "TextField" {
         node "text" part="label" {
             set style="token(type/label)" color="token(text/primary)"
             bind text="label"
-            bind visible="len(label) > 0"
+            bind display="(len(label) > 0) ? 'flex' : 'none'"
         }
         node "box" part="frame" {
             set flex_direction="row" align_items="center" gap_column="token(spacing/xs)"
@@ -42,7 +42,7 @@ template "TextField" {
             set style="token(type/caption)" color="token(text/secondary)"
             bind text="len(error) > 0 ? error : help"
             bind color="len(error) > 0 ? token(danger/fg) : token(text/secondary)"
-            bind visible="len(error) > 0 || len(help) > 0"
+            bind display="(len(error) > 0 || len(help) > 0) ? 'flex' : 'none'"
         }
     }
 }

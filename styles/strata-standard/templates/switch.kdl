@@ -5,7 +5,7 @@ template "Switch" {
     role "switch"
     param "label" type="string" default="" id=0x81A0
     param "checked" type="bool" default=#false id=0x81A1
-    param "disabled" type="bool" default=#false id=0x81A2
+    param "disabled" type="bool" default=#false id=0xC001
     behavior "focusable"
     behavior "toggle" param="checked"
 

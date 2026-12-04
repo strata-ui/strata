@@ -173,14 +173,62 @@ pub struct Target {
 /// Path data longer than this is not drawn (rule N6: bounded work per frame).
 const MAX_PATH_DATA: usize = 1 << 20;
 
+/// Numbers of path data must lie within this, or be 0 (rule N6: kurbo turns an arc into a
+/// number of curves that grows with its radius, and almost equal arc ends trip its checks).
+const PATH_NUMBER_RANGE: (f64, f64) = (1.0e-6, 1.0e6);
+
+/// Elements of one path at most.
+const MAX_PATH_ELEMENTS: usize = 100_000;
+
+/// Dash segments of one stroke at most (rule N6); patterns that would make more are dropped.
+const MAX_DASHES: f64 = 10_000.0;
+
+/// Parses SVG path data (spec 05.1 `path_data`) with bounded work: data longer than
+/// [`MAX_PATH_DATA`], numbers outside [`PATH_NUMBER_RANGE`] or more than
+/// [`MAX_PATH_ELEMENTS`] elements give `None`, as does data that does not parse.
+#[must_use]
+pub fn parse_path(data: &str) -> Option<kurbo::BezPath> {
+    if data.len() > MAX_PATH_DATA {
+        return None;
+    }
+    // every number token: optional sign, digits, a point, an exponent
+    let bytes = data.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_digit() || c == b'.' {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_digit()
+                    || bytes[i] == b'.'
+                    || bytes[i] == b'e'
+                    || bytes[i] == b'E'
+                    || ((bytes[i] == b'-' || bytes[i] == b'+')
+                        && i > start
+                        && matches!(bytes[i - 1], b'e' | b'E')))
+            {
+                i += 1;
+            }
+            // a malformed number fails in the parser below
+            if let Ok(v) = data[start..i].parse::<f64>()
+                && v != 0.0
+                && !(PATH_NUMBER_RANGE.0..=PATH_NUMBER_RANGE.1).contains(&v)
+            {
+                return None;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let path = kurbo::BezPath::from_svg(data).ok()?;
+    (path.elements().len() <= MAX_PATH_ELEMENTS).then_some(path)
+}
+
 /// A `path` node (spec 05.1): its data parsed as SVG path syntax, the view box mapped into
 /// the content box with its aspect ratio kept and centered, filled and then stroked in view
 /// box units. Data that does not parse draws nothing.
 fn draw_path(ctx: &mut RenderContext, p: &PathDraw, outer: Affine) {
-    if p.data.len() > MAX_PATH_DATA {
-        return;
-    }
-    let Ok(path) = kurbo::BezPath::from_svg(&p.data) else {
+    let Some(path) = parse_path(&p.data) else {
         return;
     };
     let [vx, vy, vw, vh] = p.view_box.map(f64::from);
@@ -227,7 +275,14 @@ fn draw_path(ctx: &mut RenderContext, p: &PathDraw, outer: Affine) {
                 _ => kurbo::Join::Miter,
             });
         if let Some((offset, lengths)) = &p.dash {
-            stroke = stroke.with_dashes(f64::from(*offset), lengths.iter().map(|l| f64::from(*l)));
+            // a pattern that would cut the path into too many dashes is left out
+            use kurbo::Shape as _;
+            let period: f64 = lengths.iter().map(|l| f64::from(*l)).sum();
+            let count = f64::from(u32::try_from(lengths.len()).unwrap_or(u32::MAX));
+            if period > 0.0 && path.perimeter(1.0) / period * count <= MAX_DASHES {
+                stroke =
+                    stroke.with_dashes(f64::from(*offset), lengths.iter().map(|l| f64::from(*l)));
+            }
         }
         ctx.set_stroke(stroke);
         ctx.set_paint(paint(p.stroke));
