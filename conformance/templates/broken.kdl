@@ -1,0 +1,9 @@
+strata-template version=1
+
+template "Broken" {
+    root {
+        node "box" {
+            set width="wide"
+        }
+    }
+}

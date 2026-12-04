@@ -47,7 +47,7 @@ impl EnumIndex {
 }
 
 /// Value range of an enum or flag enum.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnumInfo {
     /// Schema name.
     pub name: &'static str,
@@ -59,9 +59,27 @@ pub struct EnumInfo {
     pub flags: bool,
     /// All known bits of a flag enum, 0 for plain enums.
     pub mask: u32,
+    /// The value names in schema order: plain values count from `start`, flags are
+    /// `1 << position`.
+    pub names: &'static [&'static str],
 }
 
 impl EnumInfo {
+    /// The value of `name` (a single flag for flag enums).
+    pub fn value(&self, name: &str) -> Option<u32> {
+        let pos = u32::try_from(self.names.iter().position(|n| *n == name)?).ok()?;
+        if self.flags {
+            1u32.checked_shl(pos)
+        } else {
+            self.start.checked_add(pos)
+        }
+    }
+
+    /// The enum named `name` in the schema.
+    pub fn by_name(name: &str) -> Option<&'static Self> {
+        ENUMS.iter().find(|e| e.name == name)
+    }
+
     /// Whether `value` is a known value of a plain enum.
     pub fn contains(&self, value: u32) -> bool {
         value >= self.start && value - self.start < self.count
