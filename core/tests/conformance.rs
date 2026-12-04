@@ -97,6 +97,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "EventMask" => enums::event_mask::from_name(value),
         "Easing" => enums::easing::from_name(value),
         "AnimationFlags" => enums::animation_flags::from_name(value),
+        "PointerEvents" => enums::pointer_events::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
 }
