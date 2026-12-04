@@ -865,6 +865,8 @@ impl State {
                         self.ids.remove(&native.window.id());
                     }
                 }
+                // embedded surfaces belong to the embedded backend
+                WindowOp::Attach(..) | WindowOp::Detach(_) => {}
                 WindowOp::Semantics(id, tree) => {
                     if let Some(native) = self.windows.get_mut(&id) {
                         let update = a11y_bridge::update(&tree, native.window.scale_factor());

@@ -24,6 +24,9 @@ pub(super) struct Headless {
     signal: Arc<Signal>,
     /// Reports the operating system instead of `headless` (embedded mode).
     embedded: bool,
+    /// The host surfaces embedded windows draw on (spec 19.4).
+    #[cfg(not(target_family = "wasm"))]
+    hosts: HashMap<u32, super::host_surface::HostSurface>,
 }
 
 impl Headless {
@@ -33,6 +36,8 @@ impl Headless {
             queued: Vec::new(),
             signal: Arc::default(),
             embedded: false,
+            #[cfg(not(target_family = "wasm"))]
+            hosts: HashMap::new(),
         }
     }
 
@@ -67,8 +72,29 @@ impl Headless {
             }
             // no assistive technology without a display
             WindowOp::Semantics(..) => {}
+            #[cfg(not(target_family = "wasm"))]
+            WindowOp::Attach(id, kind, h0, h1) => {
+                if self.embedded {
+                    match super::host_surface::HostSurface::attach(kind, h0, h1) {
+                        Some(host) => {
+                            self.hosts.insert(id, host);
+                        }
+                        None => {
+                            self.hosts.remove(&id);
+                        }
+                    }
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            WindowOp::Detach(id) => {
+                self.hosts.remove(&id);
+            }
+            #[cfg(target_family = "wasm")]
+            WindowOp::Attach(..) | WindowOp::Detach(_) => {}
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
+                #[cfg(not(target_family = "wasm"))]
+                self.hosts.remove(&id);
             }
             WindowOp::Request(id, request) => {
                 let Some((_, state)) = self.windows.get_mut(&id) else {
@@ -135,6 +161,14 @@ impl Backend for Headless {
         PlatformInfo {
             platform: platform::HEADLESS,
             features: 1 | (1 << 26),
+        }
+    }
+
+    /// An embedded window's frame goes to its host surface (spec 19.4).
+    #[cfg(not(target_family = "wasm"))]
+    fn present(&mut self, window: u32, frame: crate::render::Frame) {
+        if let Some(host) = self.hosts.get_mut(&window) {
+            host.present(&frame);
         }
     }
 

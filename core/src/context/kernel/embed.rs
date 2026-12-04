@@ -22,6 +22,8 @@ pub(super) struct Surface {
     pub(super) kind: u32,
     /// 0 forwarded, 1 direct.
     pub(super) input_mode: u32,
+    /// The handle words (`HWND`, `NSView*`, X11 `Window`, ...).
+    pub(super) handles: [u64; 2],
 }
 
 /// Embedding state of a kernel.
@@ -52,7 +54,9 @@ impl Kernel {
             return;
         };
         // a window without a surface is no embedded one, whatever came before
-        self.embedding.surfaces.remove(&window);
+        if self.embedding.surfaces.remove(&window).is_some() {
+            self.ops.push(WindowOp::Detach(window));
+        }
         let Some(Value::Data(d)) =
             self.store
                 .own(slot, PropertyId(prop::HOST_SURFACE), StateMask::BASE)
@@ -64,14 +68,21 @@ impl Kernel {
             d.get(at..at + 4)
                 .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
+        let long = |at: usize| u64::from(word(at)) | (u64::from(word(at + 4)) << 32);
         if d.len() == 24 {
-            self.embedding.surfaces.insert(
+            let surface = Surface {
+                kind: word(0),
+                input_mode: word(4),
+                handles: [long(8), long(16)],
+            };
+            self.embedding.surfaces.insert(window, surface);
+            // spec 19.4: the platform draws the window's frames on that surface
+            self.ops.push(WindowOp::Attach(
                 window,
-                Surface {
-                    kind: word(0),
-                    input_mode: word(4),
-                },
-            );
+                surface.kind,
+                surface.handles[0],
+                surface.handles[1],
+            ));
         }
     }
 
@@ -263,7 +274,9 @@ impl Kernel {
 
     /// Forgets a destroyed window's surface (spec 19.1 step 5).
     pub(super) fn embed_removed(&mut self, id: u32) {
-        self.embedding.surfaces.remove(&id);
+        if self.embedding.surfaces.remove(&id).is_some() {
+            self.ops.push(WindowOp::Detach(id));
+        }
         self.embedding.carets.remove(&id);
     }
 }

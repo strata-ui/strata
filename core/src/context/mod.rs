@@ -212,8 +212,8 @@ impl Context {
             _ => return Err(Error::InvalidArgument),
         };
         // spec 19.1: in embedded mode the core opens no event loop of its own. Pumping winit
-        // would also take the host's window messages, so until host surfaces exist (spec 29,
-        // milestone 2) embedded windows are data only, like headless ones.
+        // would also take the host's window messages, so embedded windows draw on the host's
+        // surfaces (spec 19.4) and the host forwards their input.
         let backend = if config.flags & init_flags::HEADLESS != 0 {
             platform::headless()
         } else if config.flags & init_flags::EMBEDDED != 0 {
