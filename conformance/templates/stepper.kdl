@@ -1,0 +1,16 @@
+strata-template version=1
+
+// the `increment` parts step the value
+template "Stepper" {
+    param "n" type="f32" default=0 id=0x8001
+    behavior "increment" param="n" step="1" min="0" max="3" up="up" down="down"
+    root {
+        set flex_direction="row" width="40px" height="10px"
+        node "box" part="down" {
+            set width="20px" height="10px"
+        }
+        node "box" part="up" {
+            set width="20px" height="10px"
+        }
+    }
+}

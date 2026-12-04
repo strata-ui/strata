@@ -286,7 +286,9 @@ impl Kernel {
     /// cannot address internal nodes).
     fn retarget_events(&mut self) {
         let nodes = &self.nodes;
-        self.events.map_nodes(|id| instance::public_node(nodes, id));
+        let overlays = self.instances.overlay_map();
+        self.events
+            .map_nodes(|id| instance::public_node(nodes, overlays, id));
     }
 
     /// The node table.
@@ -642,6 +644,19 @@ impl Kernel {
         Ok(())
     }
 
+    /// Destroys the overlays of destroyed template instances (each is a root of its own).
+    fn destroy_doomed_overlays(&mut self) {
+        let mut doomed = self.take_doomed_overlays();
+        while let Some(o) = doomed.pop() {
+            if let Some(slot) = self.nodes.slot(NodeId(o)) {
+                self.overlay_destroying(o);
+                let gone = self.nodes.destroy(slot);
+                self.forget(&gone);
+            }
+            doomed.extend(self.take_doomed_overlays());
+        }
+    }
+
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
             if d.node_type == NodeType::Overlay {
@@ -669,6 +684,8 @@ impl Kernel {
                 *s = StateMask::BASE;
             }
         }
+        // template overlays of destroyed instances follow (nesting is bounded by spec 05.7)
+        self.destroy_doomed_overlays();
     }
 
     fn append(&mut self, r: Record) -> Result<(), Diagnostic> {
