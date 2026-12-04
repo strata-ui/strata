@@ -348,6 +348,7 @@ impl Kernel {
                     self.scroll_snapshot(),
                     (self.cursors.clone(), self.cursor_at.clone()),
                     self.input_snapshot(),
+                    self.embedding.clone(),
                 ),
             )
         });
@@ -382,6 +383,7 @@ impl Kernel {
             self.scroll_restore(queries.6);
             (self.cursors, self.cursor_at) = queries.7;
             self.input_restore(queries.8);
+            self.embedding = queries.9;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);

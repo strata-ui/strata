@@ -223,6 +223,130 @@
           "focus": "leave"
         }
       ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_VISIBILITY",
+          "node": 1,
+          "visible": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "leave"
+        },
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "enter_restore"
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "window"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "host_surface",
+          "value": {
+            "kind": 1,
+            "input_mode": 0
+          }
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 5,
+          "action": "show"
+        },
+        {
+          "op": "HOST_FOCUS",
+          "node": 5,
+          "focus": "enter_first"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 5,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "window"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "host_surface",
+          "value": {
+            "kind": 1,
+            "input_mode": 0
+          }
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 7,
+          "action": "show"
+        },
+        {
+          "op": "DESTROY",
+          "node": 99
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "window"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 7,
+          "action": "show"
+        }
+      ]
     }
   ],
   "expect": [
@@ -300,6 +424,42 @@
       "type": "WINDOW_OCCLUSION_CHANGED",
       "node": 1,
       "a": 0
+    },
+    {
+      "type": "WINDOW_OCCLUSION_CHANGED",
+      "node": 1,
+      "a": 1
+    },
+    {
+      "type": "FOCUS",
+      "node": 3,
+      "a": 1
+    },
+    {
+      "type": "FOCUS",
+      "node": 3,
+      "a": 3
+    },
+    {
+      "type": "FOCUS_EXIT",
+      "node": 5,
+      "a": 0
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "UNKNOWN_NODE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "BATCH_REJECTED"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "b": 1
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 7
     }
   ]
 }
