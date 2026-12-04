@@ -187,7 +187,7 @@ impl Kernel {
         }
     }
 
-    fn close_window(&mut self, id: u32) {
+    pub(super) fn close_window(&mut self, id: u32) {
         let Some(m) = self.windows.get_mut(&id) else {
             return;
         };

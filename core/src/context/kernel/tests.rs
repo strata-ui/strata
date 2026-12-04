@@ -1166,7 +1166,7 @@ fn the_agent_protocol_answers_from_the_semantics_tree() {
 
 #[test]
 fn the_inspector_shows_the_tree_and_the_selected_node() {
-    use crate::schema::enums::{host_pointer_kind, window_action};
+    use crate::schema::enums::{host_pointer_kind, mouse_button, window_action};
     let mut k = kernel();
     // spec 27.4: STRATA_INSPECT=1 sets this
     k.set_inspect(true);
@@ -1204,7 +1204,11 @@ fn the_inspector_shows_the_tree_and_the_selected_node() {
         .find(|(_, n)| *n == 2)
         .map(|(l, _)| *l)
         .expect("a line for #2");
-    k.inspector_pointer(host_pointer_kind::DOWN, &[line, window]);
+    k.inspector_pointer(
+        host_pointer_kind::DOWN,
+        mouse_button::PRIMARY,
+        &[line, window],
+    );
     k.layout();
     assert_eq!(k.inspector.selected, Some(2));
     let details = k.inspector_details();
@@ -1227,4 +1231,56 @@ fn the_inspector_shows_the_tree_and_the_selected_node() {
             "a window event of the inspector reached the app"
         );
     }
+}
+
+#[test]
+fn the_inspector_opens_logs_once_and_stops_when_closed() {
+    use crate::platform::WindowOp;
+    use crate::schema::enums::window_action;
+    let mut k = kernel();
+    k.set_inspect(true);
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    run(&mut k, &b);
+    let _ = k.take_platform_ops();
+    k.layout();
+    let window = k.inspector.window;
+    // the native window comes with the layout that built it, not with the next batch
+    assert!(
+        k.take_platform_ops()
+            .iter()
+            .any(|op| matches!(op, WindowOp::Sync(w, ..) if *w == window)),
+        "no window op for the inspector"
+    );
+    // events go to the log once, as they are delivered, however small the buffer
+    for i in 0..4u32 {
+        let mut e = Event::new(event_type::MARK_REACHED);
+        e.a = i;
+        k.events.push(e);
+    }
+    let mut small = vec![0u8; 32 + 32 * 2];
+    while k.write_events(&mut small).is_some_and(|w| w.count > 0) {}
+    let marks = k
+        .inspector
+        .log
+        .iter()
+        .filter(|l| l.starts_with("MARK_REACHED"))
+        .count();
+    assert_eq!(marks, 4);
+    // a destroyed node is no longer selected
+    k.inspector.selected = Some(2);
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    b.rec(opcode::DESTROY, 0, 2, 0, 0, [0; 4]);
+    run(&mut k, &b);
+    assert_eq!(k.inspector.selected, None);
+    // the user closes it: no more refreshes, no more wake-ups
+    k.close_window(window);
+    k.layout();
+    assert!(!k.inspector.wanted);
+    assert!(k.inspector_wake_in().is_none());
+    assert!(!k.wants_stage_times());
 }
