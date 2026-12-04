@@ -18,6 +18,9 @@ This directory moves to its own repository at 1.0
 - Keys Strata does not use (`KEY_UNHANDLED`) go to the surface's parent widgets as if the
   surface had ignored them. Qt shortcuts (`QShortcut`, `QAction`) see a key before the
   surface does.
+- Screen readers reach the Strata window on Windows through UI Automation on the surface's
+  native child window (spec 19.5); a `QAccessibleInterface` bridge for the other platforms is
+  still open.
 - Surfaces are drawn on Windows so far; Wayland and the offscreen platform have no surface the
   core can draw on, and the surface stays empty with a warning.
 
