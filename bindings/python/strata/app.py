@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 # StrataInitFlags (spec 02.1) and the event buffer flags (spec 03.2) are not in the schema yet
 # (docs/implementation-status.md); these mirror the spec until they are generated.
 HEADLESS = 1 << 1
+EMBEDDED = 1 << 2
 _MORE = 1 << 0
 
 _EVENT_BUFFER = 1 << 20
@@ -37,14 +38,15 @@ class Context:
         app_name: str,
         *,
         headless: bool = False,
+        embedded: bool = False,
         library: str | None = None,
     ) -> None:
-        """Loads the core and calls `strata_init`."""
+        """Loads the core and calls `strata_init`; `embedded` lets a host drive it (spec 19)."""
         self._lib = ffi.load(library)
         config = ffi.StrataConfig()
         config.struct_size = ctypes.sizeof(ffi.StrataConfig)
         config.abi_version = ids.ABI_VERSION
-        config.flags = HEADLESS if headless else 0
+        config.flags = (HEADLESS if headless else 0) | (EMBEDDED if embedded else 0)
         config.app_id = app_id.encode()
         config.app_name = app_name.encode()
         self._handle = ctypes.c_void_p()
@@ -54,6 +56,16 @@ class Context:
             raise StrataError(msg)
         self._events = ctypes.create_string_buffer(_EVENT_BUFFER)
         self._written = ctypes.c_size_t()
+
+    @property
+    def library(self) -> ctypes.CDLL:
+        """The loaded core, for adapters that call it themselves (spec 19.8)."""
+        return self._lib
+
+    @property
+    def handle(self) -> ctypes.c_void_p:
+        """The `StrataContext*`, for adapters (spec 19.8)."""
+        return self._handle
 
     def submit(self, batch: Batch) -> None:
         """Queues a batch (any thread)."""
