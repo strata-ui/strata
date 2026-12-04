@@ -170,6 +170,15 @@ impl Kernel {
         CARET_BLINK_MS > 0.0 && self.focused_input().is_some()
     }
 
+    /// How many ms until the kernel needs a frame for a timer of its own: the caret's next
+    /// toggle or a tooltip's delay (spec 16.5).
+    pub fn wake_in(&self) -> Option<f64> {
+        match (self.caret_wake_in(), self.tooltip_wake_in()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// How many ms until the blinking caret shows or hides next.
     pub fn caret_wake_in(&self) -> Option<f64> {
         if !self.caret_blinking() {

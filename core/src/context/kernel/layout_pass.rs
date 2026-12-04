@@ -302,9 +302,9 @@ impl Kernel {
 
     /// Stage 6: lays out what changed, reports `LAYOUT` and answers waiting queries.
     pub fn layout(&mut self) {
-        // spec 16.5: overlays opened or closed by their properties; first, so that instances
-        // in an overlay resolve their tokens in the owner window's mode
-        self.overlays_sync();
+        // spec 16.5: tooltips due by now, then overlays opened or closed by their properties;
+        // first, so that instances in an overlay resolve their tokens in the owner window's mode
+        self.tick_tooltips();
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there

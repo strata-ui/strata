@@ -356,12 +356,12 @@ impl Context {
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
             let animating = kernel.animating();
             let kernel_caret_wait = kernel
-                .caret_wake_in()
+                .wake_in()
                 .map(|ms| Duration::from_secs_f64(ms.max(1.0) / 1000.0));
             // spec 19.1 step 4: the host calls again at its next display refresh
             // a blinking caret too: the host has no timer of the core's
             if self.shared.embedded
-                && (animating || self.shared.loader.busy() || kernel.caret_blinking())
+                && (animating || self.shared.loader.busy() || kernel.wake_in().is_some())
             {
                 kernel.request_redraws();
             }
@@ -379,7 +379,7 @@ impl Context {
             // nothing to deliver: wait for the OS, a submit or the deadline; running animations
             // need the next frame within a display interval (spec 15)
             let wait = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-            // a blinking caret wakes the loop at its next toggle only
+            // a blinking caret or a tooltip delay wakes the loop when it is due only
             let caret = kernel_caret_wait;
             let wait = if animating {
                 Some(wait.map_or(ANIMATION_FRAME, |w| w.min(ANIMATION_FRAME)))
