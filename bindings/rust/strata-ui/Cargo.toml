@@ -1,0 +1,24 @@
+[package]
+name = "strata-ui"
+description = "Layer 2 of the Rust binding of Strata (spec 23.6): elements, keyed diffing, messages, signals."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "strata_ui"
+
+[dependencies]
+# the core itself (spec 23.6: Rust apps use it directly, without the C interface); its library
+# is called `strata`
+strata-core = { path = "../../../core" }
+# layer 1: buffer writer and event reader; its library is called `strata_binding`
+strata = { path = "../strata" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
