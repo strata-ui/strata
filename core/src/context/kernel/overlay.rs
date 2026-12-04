@@ -332,6 +332,7 @@ impl Kernel {
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
         self.overlays.cursor.remove(&id);
+        self.core_menu_closed(id);
         self.overlay_triggers_follow();
         self.overlays.focused.remove(&id);
         let back = self.overlays.returns.remove(&id).flatten();
@@ -386,11 +387,14 @@ impl Kernel {
         if let Some(tip) = self.overlays.tips.get_mut(&id) {
             tip.suppressed = true;
         }
-        let mut e = Event::new(event_type::DISMISS);
-        e.node = id;
-        e.node_bound = true;
-        e.a = reason;
-        self.events.push(e);
+        // a menu the core shows is internal: no event names it
+        if !self.is_core_menu(id) {
+            let mut e = Event::new(event_type::DISMISS);
+            e.node = id;
+            e.node_bound = true;
+            e.a = reason;
+            self.events.push(e);
+        }
         self.template_overlay_dismissed(id);
     }
 

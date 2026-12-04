@@ -304,6 +304,7 @@ impl Kernel {
     pub fn layout(&mut self) {
         // spec 16.5: tooltips due by now, then overlays opened or closed by their properties;
         // first, so that instances in an overlay resolve their tokens in the owner window's mode
+        self.destroy_closed_menus();
         self.tick_tooltips();
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
