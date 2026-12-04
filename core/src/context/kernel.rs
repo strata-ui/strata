@@ -164,6 +164,10 @@ pub struct Kernel {
     repaint: BTreeSet<u32>,
     /// The last frame of each window, kept by the headless renderer for tests (spec 27.1).
     frames: HashMap<u32, crate::render::Frame>,
+    /// Transitions and running animations (spec 15).
+    animations: animation::Animations,
+    /// The system setting "reduce motion" (spec 15.6, 17.1); no platform reports it yet.
+    reduce_motion: bool,
 }
 
 impl Kernel {
@@ -196,6 +200,8 @@ impl Kernel {
             resources: resources::Resources::default(),
             repaint: BTreeSet::new(),
             frames: HashMap::new(),
+            animations: animation::Animations::default(),
+            reduce_motion: false,
         }
     }
 
@@ -252,6 +258,24 @@ impl Kernel {
 
     /// Effective value of a property (spec 07.1).
     pub fn effective(&self, slot: Slot, info: &PropertyInfo) -> Resolved<'_> {
+        if info.anim && self.animating() {
+            // spec 07.1 step 1: a running animation comes first, on the node itself and, for
+            // inherited properties, on each ancestor before that ancestor's own value
+            let prop = PropertyId(info.id);
+            let mut cur = slot;
+            loop {
+                if let Some(v) = self.shown(cur, info.id) {
+                    return Resolved::Set(v);
+                }
+                if let Some(v) = self.store.own(cur, prop, self.state(cur)) {
+                    return Resolved::Set(v);
+                }
+                match self.nodes.parent(cur) {
+                    Some(p) if info.inherit => cur = p,
+                    _ => return Resolved::Default(info.default),
+                }
+            }
+        }
         self.store
             .resolve(slot, info, |s| self.state(s), |s| self.nodes.parent(s))
     }
@@ -271,6 +295,7 @@ impl Kernel {
                     self.window_metrics.clone(),
                     self.resources.clone(),
                     self.pointers.clone(),
+                    self.animation_snapshot(),
                 ),
             )
         });
@@ -300,6 +325,7 @@ impl Kernel {
             self.resources = queries.2;
             // input state belongs to the node states restored above
             self.pointers = queries.3;
+            self.animation_restore(queries.4);
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -403,6 +429,9 @@ impl Kernel {
             opcode::RESOURCE_CREATE => self.resource_create(batch, r),
             opcode::RESOURCE_DESTROY => self.resource_destroy(r),
             opcode::RESOURCE_WRITE => self.resource_write(batch, r),
+            opcode::SET_TRANSITION => self.set_transition(batch, r),
+            opcode::ANIMATE => self.animate(batch, r),
+            opcode::STOP_ANIMATION => self.stop_animation(r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -495,6 +524,7 @@ impl Kernel {
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
             self.forget_window(d);
+            self.animations_removed(d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
                 p.forget(d.id.0);
@@ -625,6 +655,7 @@ impl Kernel {
         }
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
+        self.transitions_after_set(node, Some(prop_id));
         Ok(dropped)
     }
 
@@ -678,6 +709,7 @@ impl Kernel {
         // was never set must not undo what the user did to the window)
         let before = self.window_spec(slot);
         self.store.reset(slot, prop, mask);
+        self.transitions_after_set(r.node, prop.map(|p| p.0));
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
         Ok(())
@@ -776,6 +808,22 @@ impl Kernel {
                 Some(slot) => e.v = [self.state(slot).0, 0, 0, 0],
                 None => e.a = enums::query_status::NOT_FOUND,
             },
+            // spec 09.3: u32[0] property ID; the effective value, a running animation included
+            query_kind::PROPERTY_VALUE => {
+                let info = u16::try_from(r.v_u32(0)).ok().and_then(PropertyInfo::get);
+                match (self.nodes.slot(NodeId(r.node)), info) {
+                    (Some(slot), Some(info)) => match self.effective(slot, info) {
+                        Resolved::Set(Value::Fixed(w)) => e.v = *w,
+                        Resolved::Default(crate::schema::DefaultValue::Fixed(w)) => e.v = w,
+                        Resolved::Set(Value::Data(d)) => e.data = Some(Payload::plain(d)),
+                        Resolved::Default(crate::schema::DefaultValue::Text(t)) => {
+                            e.data = Some(Payload::plain(t.as_bytes()));
+                        }
+                        Resolved::Default(_) => {}
+                    },
+                    _ => e.a = enums::query_status::NOT_FOUND,
+                }
+            }
             query_kind::CAPABILITIES => {
                 e.data = Some(platform_info::capabilities(self.info, self.renderer));
             }
@@ -808,6 +856,7 @@ impl Kernel {
     }
 }
 
+mod animation;
 mod input;
 mod layout_pass;
 mod render_pass;
