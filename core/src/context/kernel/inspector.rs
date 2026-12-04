@@ -36,7 +36,7 @@ pub(super) struct Inspector {
     /// The node whose details show.
     pub(super) selected: Option<u32>,
     /// Event lines and diagnostic lines, newest last.
-    log: VecDeque<String>,
+    pub(super) log: VecDeque<String>,
     /// When the content was last refreshed, and whether something changed since.
     refreshed: Option<f64>,
     pub(super) dirty: bool,
@@ -88,7 +88,16 @@ impl Kernel {
         if !self.inspector.wanted {
             return;
         }
-        if self.inspector.window == 0 && !self.inspector_build() {
+        if self.inspector.window == 0 {
+            if !self.inspector_build() {
+                self.inspector.wanted = false;
+                return;
+            }
+            // the native window is created now, not with the app's next batch
+            self.sync_windows();
+        }
+        // closed by the user: it stays closed and costs nothing more
+        if !self.inspector_open() {
             self.inspector.wanted = false;
             return;
         }
@@ -301,27 +310,61 @@ impl Kernel {
         self.inspector_lines(log, &entries);
     }
 
-    /// Notes the events of this frame in the log (before they go to the app).
-    pub(super) fn inspector_log(&mut self) {
-        if self.inspector.window == 0 {
-            return;
+    /// The log lines of the queued events that will be delivered, in queue order; `None`
+    /// without an Inspector.
+    pub(super) fn inspector_lines_of_queue(&self) -> Option<Vec<String>> {
+        if self.inspector.window == 0 || !self.inspector.wanted {
+            return None;
         }
-        let lines: Vec<String> = self
-            .events
-            .iter()
-            .filter(|e| !self.in_inspector(e.node))
-            .map(log_line)
-            .collect();
-        if lines.is_empty() {
-            return;
-        }
-        for line in lines {
+        Some(
+            self.events
+                .iter()
+                .filter(|e| !e.node_bound || self.nodes.slot(NodeId(e.node)).is_some())
+                .map(|e| {
+                    // frame requests of an animation would push everything else out
+                    (e.ty != event_type::REDRAW_REQUESTED).then(|| log_line(e))
+                })
+                .map(Option::unwrap_or_default)
+                .collect(),
+        )
+    }
+
+    /// Notes the first `count` of `lines` (the events just delivered) in the log.
+    pub(super) fn inspector_log(&mut self, lines: Vec<String>, count: usize) {
+        let mut any = false;
+        for line in lines.into_iter().take(count).filter(|l| !l.is_empty()) {
             if self.inspector.log.len() >= LOG_LINES {
                 self.inspector.log.pop_front();
             }
             self.inspector.log.push_back(line);
+            any = true;
         }
-        self.inspector.dirty = true;
+        if any {
+            self.inspector.dirty = true;
+        }
+    }
+
+    /// A node is gone: it is no longer selected, and a new node with its ID will not be.
+    pub(super) fn inspector_forget(&mut self, id: u32) {
+        if self.inspector.selected == Some(id) {
+            self.inspector.selected = None;
+            self.inspector.forced = true;
+        }
+    }
+
+    /// How many ms until a change waiting for the throttled refresh is shown.
+    pub(super) fn inspector_wake_in(&self) -> Option<f64> {
+        if !self.inspector_waiting() {
+            return None;
+        }
+        if self.inspector.forced {
+            return Some(1.0);
+        }
+        let since = self
+            .inspector
+            .refreshed
+            .map_or(REFRESH_MS, |t| self.now_ms() - t);
+        Some((REFRESH_MS - since).max(1.0))
     }
 
     /// Whether the Inspector waits to show a change (it needs another frame for that).
@@ -329,9 +372,19 @@ impl Kernel {
         self.inspector.wanted && (self.inspector.dirty || self.inspector.forced)
     }
 
-    /// A press on a tree line selects its node.
-    pub(super) fn inspector_pointer(&mut self, kind: u32, path: &[u32]) {
-        if self.inspector.window == 0 || kind != crate::schema::enums::host_pointer_kind::DOWN {
+    /// Whether the Inspector's window is open (the user may have closed it).
+    fn inspector_open(&self) -> bool {
+        self.windows
+            .get(&self.inspector.window)
+            .is_some_and(|m| m.open)
+    }
+
+    /// A primary press on a tree line selects its node.
+    pub(super) fn inspector_pointer(&mut self, kind: u32, button: u32, path: &[u32]) {
+        if self.inspector.window == 0
+            || kind != crate::schema::enums::host_pointer_kind::DOWN
+            || button != crate::schema::enums::mouse_button::PRIMARY
+        {
             return;
         }
         let picked = self
@@ -339,7 +392,8 @@ impl Kernel {
             .tree_nodes
             .iter()
             .find(|(line, _)| path.contains(line))
-            .map(|(_, node)| *node);
+            .map(|(_, node)| *node)
+            .filter(|node| *node != 0);
         if let Some(node) = picked {
             let before = self.inspector.selected.replace(node);
             // the windows of the old and the new selection show the change of outline

@@ -316,7 +316,6 @@ impl Kernel {
 
     /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
     pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
-        self.inspector_log();
         self.retarget_events();
         if self.rec.on {
             // the same events as delivered, with password text and keys masked (spec 27.4)
@@ -338,9 +337,16 @@ impl Kernel {
             recorded.truncate(written.map_or(0, |w| w.bytes));
             self.rec.events = recorded;
         }
+        // spec 27.4: the Inspector logs what the app gets, as it gets it
+        let lines = self.inspector_lines_of_queue();
         let nodes = &self.nodes;
-        self.events
-            .write(out, |id| nodes.slot(NodeId(id)).is_some())
+        let written = self
+            .events
+            .write(out, |id| nodes.slot(NodeId(id)).is_some());
+        if let (Some(lines), Some(w)) = (lines, written.as_ref()) {
+            self.inspector_log(lines, w.count as usize);
+        }
+        written
     }
 
     /// The last event buffer as a recording keeps it (spec 27.4).
@@ -813,6 +819,7 @@ impl Kernel {
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
+            self.inspector_forget(d.id.0);
             self.lints_forget(d.id.0);
             if d.node_type == NodeType::Overlay {
                 self.overlay_destroyed(d.id.0);

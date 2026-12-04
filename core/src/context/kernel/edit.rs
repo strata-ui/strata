@@ -173,10 +173,15 @@ impl Kernel {
     /// How many ms until the kernel needs a frame for a timer of its own: the caret's next
     /// toggle or a tooltip's delay (spec 16.5).
     pub fn wake_in(&self) -> Option<f64> {
-        match (self.caret_wake_in(), self.tooltip_wake_in()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.caret_wake_in(),
+            self.tooltip_wake_in(),
+            // spec 27.4: the Inspector's throttled refresh
+            self.inspector_wake_in(),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min)
     }
 
     /// How many ms until the blinking caret shows or hides next.

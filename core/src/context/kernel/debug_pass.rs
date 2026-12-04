@@ -163,7 +163,7 @@ impl Kernel {
 
     /// Whether the debug aids need frames without other changes (the performance overlay).
     pub(super) fn debug_animating(&self) -> bool {
-        self.debug_flags & PERFORMANCE != 0 || self.inspector_waiting()
+        self.debug_flags & PERFORMANCE != 0
     }
 
     /// A window is gone: its repaint count too.
