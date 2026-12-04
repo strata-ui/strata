@@ -505,9 +505,74 @@ pub fn standard() -> Style {
     parse(include_bytes!("../../../styles/strata-standard/style.kdl")).unwrap_or_default()
 }
 
+/// An official style by its ID (spec 22.6), merged over its base; `None` for other IDs.
+///
+/// The official styles are bundled, so `extends` can name them and the meta style System
+/// can pick one without files.
+pub fn official(id: &str) -> Option<Style> {
+    let own: &[u8] = match id {
+        "strata-standard" => return Some(standard()),
+        "fusion" => include_bytes!("../../../styles/fusion/style.kdl"),
+        "fluent-2" => include_bytes!("../../../styles/fluent-2/style.kdl"),
+        "material-3" => include_bytes!("../../../styles/material-3/style.kdl"),
+        _ => return None,
+    };
+    // the bundled files extend the standard style (test `the_official_styles_resolve`)
+    parse(own).ok().map(|s| s.over(&standard()))
+}
+
+/// The style the meta style System stands for on this platform (spec 22.6): Fluent 2 on
+/// Windows, Material 3 on Android, Strata Standard elsewhere.
+pub fn system_choice() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "fluent-2"
+    } else if cfg!(target_os = "android") {
+        "material-3"
+    } else {
+        "strata-standard"
+    }
+}
+
+/// Whether a `style.kdl` is the meta style System: `system` in its header (spec 22.6).
+#[must_use]
+pub fn is_system(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    kdl::parse(text).is_ok_and(|nodes| {
+        nodes.iter().any(|n| {
+            n.name == "strata-style"
+                && (n.args.iter().any(|a| a.as_str() == Some("system"))
+                    || matches!(n.prop("system"), Some(Value::Bool(true))))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_official_styles_resolve() {
+        for id in ["strata-standard", "fusion", "fluent-2", "material-3"] {
+            let style = official(id);
+            assert!(style.is_some(), "{id}");
+            let style = style.unwrap_or_default();
+            assert_eq!(style.id, id);
+            // every token of the standard style exists, so no template misses one
+            for name in standard().tokens.keys() {
+                assert!(style.tokens.contains_key(name), "{id} lacks {name}");
+            }
+            assert_eq!(style.check_modes(), Ok(()), "{id}");
+        }
+        assert!(official("cupertino").is_none());
+        assert!(is_system(b"strata-style version=1 system=#true"));
+        assert!(is_system(b"strata-style \"system\" version=1"));
+        assert!(!is_system(include_bytes!(
+            "../../../styles/fusion/style.kdl"
+        )));
+        assert!(official(system_choice()).is_some());
+    }
 
     const STYLE: &str = r##"
 strata-style version=1
