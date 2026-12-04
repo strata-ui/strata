@@ -6,6 +6,8 @@
 
 use std::fmt::Write as _;
 
+pub mod lint;
+
 use crate::layout::Rect;
 use crate::schema::enums::{checked, expanded, live_region, overlay_kind, role, state_mask};
 use crate::schema::{EnumInfo, NodeType, prop};

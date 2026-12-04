@@ -104,6 +104,23 @@ impl Kernel {
         )
     }
 
+    /// The lint findings below `root` (spec 18.6).
+    pub(super) fn lint_findings(
+        &self,
+        root: u32,
+        background: [f32; 4],
+    ) -> Vec<a11y::lint::Finding> {
+        let layout = self.layout.get().and_then(Option::as_ref);
+        a11y::lint::check(
+            &Source {
+                kernel: self,
+                layout,
+            },
+            root,
+            background,
+        )
+    }
+
     /// The `a11y_snapshot` query (spec 09.3): the subtree as JSON.
     pub(super) fn a11y_snapshot(&self, node: u32) -> String {
         self.semantics_of(node).to_json()

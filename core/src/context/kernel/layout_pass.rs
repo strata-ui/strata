@@ -375,6 +375,8 @@ impl Kernel {
         self.refresh_cursors();
         // spec 16.3: title bar insets follow size, state, direction and the title bar mode
         self.report_insets();
+        // spec 18.6: lint diagnostics on this frame's tree
+        self.lint_pass();
     }
 
     fn run_layout(&mut self) {

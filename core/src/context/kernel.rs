@@ -161,6 +161,7 @@ pub struct Kernel {
     states: Vec<StateMask>,
     events: EventQueue,
     debug_flags: u32,
+    lints: lint_pass::Lints,
     clock_ms: f64,
     info: PlatformInfo,
     renderer: u32,
@@ -241,6 +242,7 @@ impl Kernel {
             states: Vec::new(),
             events: EventQueue::default(),
             debug_flags: 0,
+            lints: lint_pass::Lints::default(),
             clock_ms: 0.0,
             info,
             renderer,
@@ -454,6 +456,10 @@ impl Kernel {
     pub fn apply(&mut self, batch: &Batch) {
         let header = batch.header();
         let strict = header.flags & flags::STRICT != 0;
+        // spec 03.1 VALIDATE: lint diagnostics for this batch's frame
+        if header.flags & flags::VALIDATE != 0 {
+            self.lints.once = true;
+        }
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
             (
@@ -489,6 +495,11 @@ impl Kernel {
         for (index, record) in batch.records().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let before = self.rec.on && self.record_is_secret(record);
+            // spec 18.6: a node the app changes may be linted again
+            self.lints_forget(record.node);
+            if matches!(record.opcode, opcode::APPEND | opcode::INSERT_BEFORE) {
+                self.lints_forget(record.a);
+            }
             if let Err(d) = self.command(batch, record, &mut st, index) {
                 self.report(&mut st, index, record.opcode, &d);
             }
@@ -778,6 +789,7 @@ impl Kernel {
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
+            self.lints_forget(d.id.0);
             if d.node_type == NodeType::Overlay {
                 self.overlay_destroyed(d.id.0);
             }
@@ -1287,6 +1299,7 @@ mod focus;
 mod input;
 mod instance;
 mod layout_pass;
+mod lint_pass;
 mod menu;
 mod overlay;
 mod render_pass;
