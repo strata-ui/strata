@@ -34,6 +34,37 @@ def key(name: str) -> str:
     return name if _IDENT.match(name) and not keyword.iskeyword(name) else f'"{name}"'
 
 
+def _safe(text: str) -> str:
+    """Text that cannot end a comment."""
+    return text.replace("*/", "* /")
+
+
+class NameClashError(ValueError):
+    """Two schema names map to one TypeScript name; renaming one of them needs an RFC."""
+
+
+def unique(names: list[str], what: str, reserved: frozenset[str] = frozenset()) -> None:
+    """Fails generation when generated names collide with each other or with `reserved`."""
+    seen: set[str] = set()
+    for name in names:
+        if name in seen or name in reserved:
+            msg = f"{what}: the TypeScript name {name} is taken twice"
+            raise NameClashError(msg)
+        seen.add(name)
+
+
+# names the handwritten parts of the writer and the package already use
+WRITER_RESERVED = frozenset(
+    {"record", "data", "finish", "clear", "count", "head", "setBulkF32", "setBulkF32x4"}
+    | {"setBulkLength", "setBulkRaw", "batchId", "flags", "constructor"}
+)
+PACKAGE_RESERVED = frozenset(
+    {"Batch", "BulkError", "Event", "EventName", "ReadError", "MessageKind", "Message"}
+    | {"Queries", "Deframer", "FramingError", "HelloConfig", "Vec4", "Vec2", "GridLine"}
+    | {"Op", "Prop", "EventType", "Diagnostic", "PROPERTIES"}
+)
+
+
 def doc(text: str, indent: str = "") -> str:
     """A one-paragraph TSDoc comment."""
     text = gen.sentence(text.replace("*/", "* /")) or "Generated."
@@ -92,8 +123,10 @@ def ts_ids(m: Model) -> str:
     out.append(
         f"/** The app node. */\nexport const APP_NODE_ID = 0x{int(str(meta['app_node_id'])):08x};"
     )
+    unique([gen.ENUM_RENAMES.get(n, n) for n in m.schema.enums], "enums", PACKAGE_RESERVED)
     for name, enum in sorted(m.schema.enums.items()):
         ts_name = gen.ENUM_RENAMES.get(name, name)
+        unique([pascal(v) for v in enum.values], f"enum {name}")
         out.append("\n" + doc(enum.doc or f"`{name}` from the schema"))
         out.append(f"export const {ts_name} = {{")
         for i, value in enumerate(enum.values):
@@ -107,6 +140,11 @@ def ts_ids(m: Model) -> str:
         ("events", "EventType", pascal),
         ("diagnostics", "Diagnostic", pascal),
     ):
+        unique(
+            [naming(e.name) for e in m.schema.entries(catalog)],
+            catalog,
+            frozenset({"Unknown"}) if catalog == "events" else frozenset(),
+        )
         out.append(f"\n/** IDs of the {catalog}. */")
         out.append(f"export const {ts_name} = {{")
         out.extend(f"  {key(naming(e.name))}: 0x{e.id:04x}," for e in m.schema.entries(catalog))
@@ -134,6 +172,7 @@ const SET_DATA = 0x{set_data:04x};
 const SET_BULK = 0x{set_bulk:04x};
 const MAGIC = encodeUtf8("STRA");
 const NO_V: Vec4 = [0, 0, 0, 0];
+const F32_VIEW = new DataView(new ArrayBuffer(4));
 
 /** Four numbers: a color (RGBA, 0..1), a vec4 or a rect. */
 export type Vec4 = readonly [number, number, number, number];
@@ -141,6 +180,30 @@ export type Vec4 = readonly [number, number, number, number];
 export type Vec2 = readonly [number, number];
 /** A grid line: start, end, span. */
 export type GridLine = readonly [number, number, number];
+
+/**
+ * A value word of a command: an integer in u32 or i32 range. Floats go in through
+ * {@link f32Word}; anything else would be cut silently, so it is an error.
+ * @param value - The word.
+ * @returns The word as u32.
+ * @throws {RangeError} For a non-integer or a value outside both ranges.
+ */
+function word(value: number): number {
+  if (!Number.isInteger(value) || value < -0x80000000 || value > 0xffffffff) {
+    throw new RangeError(`${String(value)} is no u32 or i32 word; use f32Word for floats`);
+  }
+  return value >>> 0;
+}
+
+/**
+ * The bits of an f32, for command values that carry floats (`SCROLL_TO`, `HOST_RESIZE`, …).
+ * @param value - The float.
+ * @returns The word.
+ */
+export function f32Word(value: number): number {
+  F32_VIEW.setFloat32(0, value, true);
+  return F32_VIEW.getUint32(0, true);
+}
 
 /** A typed `SET_BULK` helper got a property of another type or arrays of unequal length. */
 export class BulkError extends Error {
@@ -252,10 +315,16 @@ export class Batch {
    * @returns The batch.
    */
   record(op: number, prop = 0, node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
+    // checked before the record starts, so a refused value leaves no half record behind
+    const v0 = word(value[0]);
+    const v1 = word(value[1]);
+    const v2 = word(value[2]);
+    const v3 = word(value[3]);
     const at = this.head(op, prop, node, a, b);
-    for (let i = 0; i < 4; i++) {
-      this.view.setUint32(at + 4 * i, (value[i] ?? 0) >>> 0, true);
-    }
+    this.view.setUint32(at, v0, true);
+    this.view.setUint32(at + 4, v1, true);
+    this.view.setUint32(at + 8, v2, true);
+    this.view.setUint32(at + 12, v3, true);
     return this;
   }
 
@@ -356,6 +425,40 @@ export class Batch {
   }
 
   /**
+   * `SET_BULK` for a `length` property: one value per node, all in `unit`.
+   *
+   * @param prop - The property.
+   * @param nodes - The nodes.
+   * @param values - One value per node.
+   * @param unit - The unit (`Unit`).
+   * @param state - The state variant (0: base).
+   * @returns The batch.
+   * @throws {BulkError} For another property type or unequal lengths.
+   */
+  setBulkLength(
+    prop: number,
+    nodes: Uint32Array,
+    values: Float32Array,
+    unit: number = Unit.Px,
+    state = 0,
+  ): this {
+    if (PROPERTIES.get(prop)?.[1] !== "length") {
+      throw new BulkError(`property 0x${prop.toString(16)} is not a length`);
+    }
+    if (nodes.length !== values.length) {
+      throw new BulkError("every node needs one value");
+    }
+    const entries = new Uint8Array(nodes.length * 20);
+    const view = new DataView(entries.buffer);
+    for (let i = 0; i < nodes.length; i++) {
+      view.setUint32(i * 20, nodes[i] ?? 0, true);
+      view.setFloat32(i * 20 + 4, values[i] ?? 0, true);
+      view.setUint32(i * 20 + 8, unit >>> 0, true);
+    }
+    return this.setBulkRaw(prop, nodes.length, entries, state);
+  }
+
+  /**
    * `SET_BULK` with ready BulkEntries (spec 04.4).
    *
    * @param prop - The property.
@@ -380,17 +483,26 @@ def ts_writer(m: Model) -> str:
         .replace("{set_bulk:04x}", f"{ops['SET_BULK']:04x}")
     )
     out = [m.header("//") + head]
+    unique(
+        [camel(c.name) for c in m.schema.entries("commands")]
+        + ["set" + pascal(p.name) for p in m.schema.entries("properties")],
+        "writer methods",
+        WRITER_RESERVED,
+    )
     for c in m.schema.entries("commands"):
         params = [p for p in ("node", "prop", "a", "b") if p in c.fields]
         sig = ", ".join(f"{p} = 0" for p in params)
-        tags = [f"   * @param {p} - {c.fields[p]}." for p in params]
+        tags = [f"   * @param {p} - {_safe(c.fields[p])}." for p in params]
         if "v" in c.fields:
             sig += (", " if sig else "") + "value: Vec4 = NO_V"
-            tags.append(f"   * @param value - {c.fields['v']}.")
+            tags.append(
+                f"   * @param value - {_safe(c.fields['v'])} (integer words; floats through "
+                "`f32Word`)."
+            )
         args = ", ".join(p if p in params else "0" for p in ("prop", "node", "a", "b"))
         value = "value" if "v" in c.fields else "NO_V"
         out.append("\n  /**")
-        out.append(f"   * `{c.name}`: {gen.sentence(c.fields.get('doc', ''))}")
+        out.append(f"   * `{c.name}`: {_safe(gen.sentence(c.fields.get('doc', '')))}")
         out.append("   *")
         out.extend(tags)
         out.append("   * @returns The batch.")
