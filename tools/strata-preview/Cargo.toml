@@ -1,0 +1,19 @@
+[package]
+name = "strata-preview"
+description = "strata-preview (spec 27.4): shows all templates of a file with sample values in all modes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# the core, run in-process; its library is called `strata`
+strata-core = { path = "../../core" }
+# the buffer writer of the Rust binding (layer 1)
+strata = { path = "../../bindings/rust/strata" }
+# headless previews are written as PNG files
+png.workspace = true
+
+[lints]
+workspace = true
