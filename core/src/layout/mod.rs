@@ -57,13 +57,12 @@ pub struct VirtualSpec {
 /// the place a virtual list sets.
 type Visit = (tf::NodeId, usize, [f32; 2], bool, Option<[f32; 2]>);
 
-/// A virtual list's rows for one pass: content size, scroll anchoring and child places.
+/// A virtual list's rows for one pass: content size and scroll anchoring.
 #[derive(Clone, Debug, Default)]
 struct Placement {
     spec: VirtualSpec,
     content: f32,
     anchor: f32,
-    places: Vec<[f32; 2]>,
 }
 
 impl Default for VirtualSpec {
@@ -84,6 +83,8 @@ struct Virtual {
     rows: virtual_list::Rows,
     /// First and last needed row, overscan included.
     range: Option<(u32, u32)>,
+    /// How far the last pass shifted the position for rows above the view.
+    anchor: f32,
 }
 
 /// A border box in logical px.
@@ -576,9 +577,19 @@ impl Layout {
             };
             // a scroll node moves its children by its position, clamped to the content
             let size = [lay.size.width, lay.size.height];
+            let reference = src
+                .scroll_offset(id)
+                .map(|w| w[1])
+                .filter(|y| y.is_finite())
+                .or_else(|| old.and_then(|p| p.scroll).map(|(pos, _)| pos[1]))
+                .unwrap_or(0.0);
             let virtual_list = src
                 .virtual_list(id)
-                .map(|spec| self.measure_rows(node, id, spec, old.and_then(|p| p.scroll)));
+                .map(|spec| self.measure_rows(node, id, spec, reference));
+            if virtual_list.is_none() {
+                // a list that stopped being virtual forgets its rows
+                self.virtuals.remove(&id);
+            }
             let scroll = src.scroll_offset(id).map(|want| {
                 let (max, anchor) = match &virtual_list {
                     Some(v) => (
@@ -628,8 +639,16 @@ impl Layout {
                 changed.push((id, rect));
             }
             if let Ok(kids) = self.tree.children(node) {
-                let places = virtual_list.map(|v| v.places).unwrap_or_default();
-                let at = [origin[0] - offset[0], origin[1] - offset[1]];
+                // rows of a virtual list are placed relative to the scroll position in f64, so
+                // they stay exact far down a long list
+                let places = virtual_list
+                    .map(|v| self.row_places(node, id, v.spec, &kids, offset[1]))
+                    .unwrap_or_default();
+                let at = if places.is_empty() {
+                    [origin[0] - offset[0], origin[1] - offset[1]]
+                } else {
+                    [origin[0] - offset[0], origin[1]]
+                };
                 stack.extend(
                     kids.into_iter()
                         .enumerate()
@@ -668,71 +687,84 @@ impl Layout {
         self.placed.get(&id).and_then(|p| p.scroll)
     }
 
-    /// Measures the children of a virtual list as rows `first..` and places them (spec 11.9).
+    /// Measures the children of a virtual list as rows `first..` (spec 11.9). Rows that lie
+    /// above the view at `reference` (the position wanted in this pass) and measure
+    /// differently shift the position by the difference (`scroll_anchoring`).
     fn measure_rows(
         &mut self,
         node: tf::NodeId,
         id: u32,
         spec: VirtualSpec,
-        before: Option<([f32; 2], [f32; 2])>,
+        reference: f32,
     ) -> Placement {
-        let state = self.virtuals.entry(id).or_default();
-        let count = spec.count.min(virtual_list::MAX_ROWS) as usize;
-        // a smaller count or another estimate starts the measurements over; a larger count
-        // keeps them (spec 11.9)
-        if state.rows.len() > count || state.rows.estimate().to_bits() != spec.estimate.to_bits() {
-            state.rows = virtual_list::Rows::new(u32::try_from(count).unwrap_or(0), spec.estimate);
-        } else if state.rows.len() < count {
-            let mut grown =
-                virtual_list::Rows::new(u32::try_from(count).unwrap_or(0), spec.estimate);
-            for row in 0..state.rows.len() {
-                let size = state.rows.size(row);
-                if size.to_bits() != spec.estimate.to_bits() {
-                    grown.measure(row, size);
-                }
-            }
-            state.rows = grown;
-        }
-        let pos_before = before.map_or(0.0, |(pos, _)| pos[1]);
         let kids = self.tree.children(node).unwrap_or_default();
+        let heights: Vec<f32> = kids
+            .iter()
+            .map(|k| self.tree.layout(*k).map_or(0.0, |l| l.size.height))
+            .collect();
+        let state = self.virtuals.entry(id).or_default();
+        state.rows.fit(spec.count, spec.estimate);
         let mut anchor = 0.0f32;
         let first = spec.first as usize;
-        for (i, kid) in kids.iter().enumerate() {
-            let Ok(l) = self.tree.layout(*kid) else {
-                continue;
-            };
+        for (i, height) in heights.into_iter().enumerate() {
             let row = first + i;
-            let Some(state) = self.virtuals.get_mut(&id) else {
-                break;
-            };
-            let start = state.rows.offset(row);
-            let delta = state.rows.measure(row, l.size.height);
-            // rows above the view changed size: the visible content stays in place
-            if spec.anchoring && start + state.rows.size(row) - delta <= pos_before {
+            let old_size = state.rows.size(row);
+            // the row's end before this measurement, in the coordinates of `reference`
+            // shifted by what earlier rows of this pass already moved
+            let end = state.rows.offset(row) + f64::from(old_size);
+            let delta = state.rows.measure(row, height);
+            if spec.anchoring && end <= f64::from(reference + anchor) {
                 anchor += delta;
             }
         }
+        state.anchor = anchor;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the content size only bounds the scroll position, which is f32"
+        )]
+        let content = state.rows.total() as f32;
+        Placement {
+            spec,
+            content,
+            anchor,
+        }
+    }
+
+    /// Where each child of a virtual list sits, relative to its parent's origin less the
+    /// scroll position `pos`.
+    fn row_places(
+        &self,
+        node: tf::NodeId,
+        id: u32,
+        spec: VirtualSpec,
+        kids: &[tf::NodeId],
+        pos: f32,
+    ) -> Vec<[f32; 2]> {
         let Some(state) = self.virtuals.get(&id) else {
-            return Placement::default();
+            return Vec::new();
         };
-        let places = kids
-            .iter()
+        let top = self
+            .tree
+            .layout(node)
+            .map_or(0.0, |l| l.padding.top + l.border.top);
+        kids.iter()
             .enumerate()
             .map(|(i, kid)| {
                 let x = self.tree.layout(*kid).map_or(0.0, |l| l.location.x);
-                let p = self
-                    .tree
-                    .layout(node)
-                    .map_or(0.0, |l| l.padding.top + l.border.top);
-                [x, p + state.rows.offset(first + i)]
+                let row = spec.first as usize + i;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "near the view the difference is small"
+                )]
+                let y = (state.rows.offset(row) - f64::from(pos)) as f32;
+                [x, top + y]
             })
-            .collect();
-        Placement {
-            spec,
-            content: state.rows.total(),
-            anchor,
-            places,
-        }
+            .collect()
+    }
+
+    /// The scroll anchoring shift of the last pass of a virtual list.
+    pub fn anchor_shift(&self, id: u32) -> f32 {
+        self.virtuals.get(&id).map_or(0.0, |v| v.anchor)
     }
 
     /// The rows a virtual list needs at scroll position `pos` in a view of `view` px.
@@ -744,6 +776,7 @@ impl Layout {
             state.range = None;
             return;
         }
+        let (pos, view) = (f64::from(pos), f64::from(view));
         let first = state.rows.row_at(pos);
         let last = state.rows.row_at((pos + view - 0.001).max(pos));
         let rows = u32::try_from(state.rows.len()).unwrap_or(u32::MAX);

@@ -704,6 +704,16 @@ impl Kernel {
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
+        if prop_id == prop::VIRTUAL_COUNT && value[0] > crate::layout::virtual_list::MAX_ROWS {
+            return Err(diag(
+                D::LimitExceeded,
+                node,
+                format!(
+                    "node {node}: virtual_count above {} rows",
+                    crate::layout::virtual_list::MAX_ROWS
+                ),
+            ));
+        }
         self.touch(slot, prop_id);
         self.layout_touch(slot, Some(prop_id));
         if prop_id == prop::IMAGE {
@@ -716,6 +726,10 @@ impl Kernel {
         self.note_transform(node, info);
         if prop_id == prop::SCROLL_OFFSET {
             self.scroll_offset_set(slot, value);
+        }
+        // a count of 0 ends the virtual list: its rows are forgotten
+        if prop_id == prop::VIRTUAL_COUNT && value[0] == 0 {
+            self.virtual_reset(node);
         }
         if prop_id == prop::CURSOR {
             self.cursor_dirty = true;
