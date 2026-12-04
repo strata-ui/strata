@@ -432,6 +432,7 @@ impl Kernel {
             opcode::SET_TRANSITION => self.set_transition(batch, r),
             opcode::ANIMATE => self.animate(batch, r),
             opcode::STOP_ANIMATION => self.stop_animation(r),
+            opcode::ANIMATE_KEYFRAMES => self.animate_keyframes(r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
