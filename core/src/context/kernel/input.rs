@@ -179,7 +179,12 @@ impl Kernel {
                 continue;
             }
             // spec 13.1: the transformed border box; a collapsed transform hits nothing
-            let p = match transform(rect, |q| self.words(slot, q)) {
+            let matrix = if self.may_transform(id) {
+                transform(rect, |q| self.words(slot, q))
+            } else {
+                None
+            };
+            let p = match matrix {
                 None => p,
                 Some(m) => match invert(m) {
                     Some(inverse) => apply(inverse, p),
@@ -233,6 +238,9 @@ impl Kernel {
             let (Some(slot), Some(rect)) = (self.nodes.slot(NodeId(id)), layout.rect(id)) else {
                 return p;
             };
+            if !self.may_transform(id) {
+                return p;
+            }
             transform(rect, |q| self.words(slot, q))
                 .and_then(invert)
                 .map_or(p, |inverse| apply(inverse, p))
