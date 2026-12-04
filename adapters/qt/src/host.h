@@ -107,6 +107,8 @@ public:
     void setStrataCursor(uint32_t cursor);
     /// KEY_UNHANDLED: Strata did not use the key; the parent widgets get it (spec 19.2).
     void keyUnhandled(uint32_t logical);
+    /// COMPOSITION cancel from the core: the platform IME drops its preedit.
+    void compositionCancelled();
 
 protected:
     bool event(QEvent* event) override;
