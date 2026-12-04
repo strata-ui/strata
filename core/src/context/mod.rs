@@ -141,6 +141,10 @@ struct Shared {
     tracer: Mutex<Option<trace::Tracer>>,
     /// A trace runs: the stages are timed. Off again after a write failed.
     tracing: AtomicBool,
+    /// The performance overlay is on (`DEBUG_SET` bit 3): the stages are timed.
+    timing: AtomicBool,
+    /// The time of each stage of the current frame, for the performance overlay.
+    stage_times: Mutex<Vec<(String, f32)>>,
     /// The agent endpoint while `agent_access` allows it (spec 18.7).
     #[cfg(not(target_family = "wasm"))]
     endpoint: Mutex<Option<platform::agent::Endpoint>>,
@@ -265,6 +269,8 @@ impl Context {
             images: Mutex::default(),
             recorder: Mutex::new(recorder),
             tracing: AtomicBool::new(tracer.is_some()),
+            timing: AtomicBool::new(false),
+            stage_times: Mutex::default(),
             #[cfg(not(target_family = "wasm"))]
             endpoint: Mutex::new(None),
             names: (config.app_id.clone(), config.app_name.clone()),
@@ -352,6 +358,9 @@ impl Context {
             }
             #[cfg(not(target_family = "wasm"))]
             self.serve_agents(&mut kernel);
+            self.shared
+                .timing
+                .store(kernel.wants_stage_times(), Ordering::Relaxed);
             // spec 05.6: loads start now, results arrive in this or a later frame
             let mut done = Vec::new();
             let mut jobs = kernel.take_load_jobs();
@@ -385,6 +394,15 @@ impl Context {
             kernel.layout();
             self.trace_span("layout", begin);
             let begin = self.trace_now();
+            if kernel.wants_stage_times() {
+                let times = self
+                    .shared
+                    .stage_times
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                kernel.set_stage_times(times);
+            }
             let drawings = kernel.scenes();
             self.trace_span("scene", begin);
             if !drawings.is_empty() {
@@ -526,15 +544,26 @@ impl Context {
     /// The start of a stage, only while a trace runs: no clock read on the frame path
     /// otherwise.
     fn trace_now(&self) -> Option<Instant> {
-        self.shared
-            .tracing
-            .load(Ordering::Relaxed)
+        (self.shared.tracing.load(Ordering::Relaxed) || self.shared.timing.load(Ordering::Relaxed))
             .then(Instant::now)
     }
 
     /// One stage of the frame in the trace (spec 27.4 `STRATA_TRACE`).
     fn trace_span(&self, name: &str, begin: Option<Instant>) {
         if let Some(begin) = begin {
+            if self.shared.timing.load(Ordering::Relaxed) {
+                // spec 06 DEBUG_SET bit 3: the stage's time for the performance overlay
+                let ms = begin.elapsed().as_secs_f32() * 1000.0;
+                let mut times = self
+                    .shared
+                    .stage_times
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                match times.iter_mut().find(|(n, _)| n == name) {
+                    Some(entry) => entry.1 = ms,
+                    None => times.push((name.to_owned(), ms)),
+                }
+            }
             self.with_tracer(|t| t.span(name, begin));
         }
     }

@@ -631,3 +631,43 @@ template "Chain" {
             .is_none()
     );
 }
+
+#[test]
+fn the_performance_overlay_draws_a_panel_with_stage_bars() {
+    use crate::schema::{enums::window_action as act, opcode, prop};
+    let ctx = started();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    // spec 06 DEBUG_SET bit 3
+    b.rec(opcode::DEBUG_SET, 0, 0, 1 << 3, 0, [0; 4]);
+    b.create(1, nt::WINDOW);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200.0f32.to_bits(), 60.0f32.to_bits(), 0, 0],
+    );
+    b.rec(opcode::WINDOW_ACTION, 0, 1, act::SHOW, 0, [0; 4]);
+    run(&ctx, &b);
+    // the second frame shows the stages the first one timed
+    let mut b = Buf::new(2);
+    b.flags = crate::parser::flags::QUIET;
+    b.set(1, prop::BACKGROUND_COLOR, 0, [1.0f32.to_bits(); 4]);
+    run(&ctx, &b);
+    {
+        let k = ctx.kernel().unwrap();
+        assert!(k.wants_stage_times());
+    }
+    let frame = ctx.window_frame(1).expect("drawn");
+    let px = |x: usize, y: usize| {
+        let at = (y * usize::from(frame.width) + x) * 4;
+        frame.rgba()[at..at + 4].to_vec()
+    };
+    // the panel: black at 75 % over white
+    assert_eq!(px(160, 10), [64, 64, 64, 255]);
+    // the first stage's bar starts at x 16, y 14 in green, yellow or red
+    let bar = px(16, 15);
+    assert_ne!(bar, [64, 64, 64, 255], "a bar is drawn");
+    // outside the panel the window stays white
+    assert_eq!(px(190, 50), [255, 255, 255, 255]);
+}
