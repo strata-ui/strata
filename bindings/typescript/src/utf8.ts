@@ -42,7 +42,7 @@ export function encodeUtf8(text: string): Uint8Array {
 }
 
 /**
- * Decodes UTF-8; malformed sequences become U+FFFD.
+ * Decodes UTF-8 as WHATWG and Rust do: each maximal ill-formed subpart becomes one U+FFFD.
  * @param bytes - The bytes.
  * @returns The text.
  */
@@ -56,37 +56,46 @@ export function decodeUtf8(bytes: Uint8Array): string {
       i++;
       continue;
     }
-    let need = -1;
-    if (first >= 0xc2 && first < 0xe0) {
+    // the bytes allowed after `first` (Unicode table 3-7): no overlong forms, no
+    // surrogates, nothing above U+10FFFF
+    let need: number;
+    let lower = 0x80;
+    let upper = 0xbf;
+    let code: number;
+    if (first >= 0xc2 && first <= 0xdf) {
       need = 1;
-    } else if (first >= 0xe0 && first < 0xf0) {
+      code = first & 0x1f;
+    } else if (first >= 0xe0 && first <= 0xef) {
       need = 2;
-    } else if (first >= 0xf0 && first < 0xf5) {
+      code = first & 0x0f;
+      lower = first === 0xe0 ? 0xa0 : 0x80;
+      upper = first === 0xed ? 0x9f : 0xbf;
+    } else if (first >= 0xf0 && first <= 0xf4) {
       need = 3;
-    }
-    if (need < 0 || i + need >= bytes.length) {
-      out += "�";
+      code = first & 0x07;
+      lower = first === 0xf0 ? 0x90 : 0x80;
+      upper = first === 0xf4 ? 0x8f : 0xbf;
+    } else {
+      out += "\ufffd";
       i++;
       continue;
     }
-    let code = first & (0x3f >> need);
-    let ok = true;
-    for (let k = 1; k <= need; k++) {
-      const next = bytes[i + k] ?? 0;
-      if ((next & 0xc0) !== 0x80) {
-        ok = false;
+    let j = i + 1;
+    let complete = true;
+    for (let k = 0; k < need; k++) {
+      const next = bytes[j];
+      if (next === undefined || next < lower || next > upper) {
+        complete = false;
         break;
       }
       code = (code << 6) | (next & 0x3f);
+      lower = 0x80;
+      upper = 0xbf;
+      j++;
     }
-    const shortest = [0, 0x80, 0x800, 0x10000][need] ?? 0;
-    if (!ok || code < shortest || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
-      out += "�";
-      i++;
-      continue;
-    }
-    out += String.fromCodePoint(code);
-    i += need + 1;
+    // an ill-formed sequence ends before the byte that broke it; that byte starts anew
+    out += complete ? String.fromCodePoint(code) : "\ufffd";
+    i = j;
   }
   return out;
 }

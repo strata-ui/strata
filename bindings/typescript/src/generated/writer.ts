@@ -11,6 +11,7 @@ const SET_DATA = 0x0011;
 const SET_BULK = 0x0013;
 const MAGIC = encodeUtf8("STRA");
 const NO_V: Vec4 = [0, 0, 0, 0];
+const F32_VIEW = new DataView(new ArrayBuffer(4));
 
 /** Four numbers: a color (RGBA, 0..1), a vec4 or a rect. */
 export type Vec4 = readonly [number, number, number, number];
@@ -18,6 +19,30 @@ export type Vec4 = readonly [number, number, number, number];
 export type Vec2 = readonly [number, number];
 /** A grid line: start, end, span. */
 export type GridLine = readonly [number, number, number];
+
+/**
+ * A value word of a command: an integer in u32 or i32 range. Floats go in through
+ * {@link f32Word}; anything else would be cut silently, so it is an error.
+ * @param value - The word.
+ * @returns The word as u32.
+ * @throws {RangeError} For a non-integer or a value outside both ranges.
+ */
+function word(value: number): number {
+  if (!Number.isInteger(value) || value < -0x80000000 || value > 0xffffffff) {
+    throw new RangeError(`${String(value)} is no u32 or i32 word; use f32Word for floats`);
+  }
+  return value >>> 0;
+}
+
+/**
+ * The bits of an f32, for command values that carry floats (`SCROLL_TO`, `HOST_RESIZE`, …).
+ * @param value - The float.
+ * @returns The word.
+ */
+export function f32Word(value: number): number {
+  F32_VIEW.setFloat32(0, value, true);
+  return F32_VIEW.getUint32(0, true);
+}
 
 /** A typed `SET_BULK` helper got a property of another type or arrays of unequal length. */
 export class BulkError extends Error {
@@ -125,10 +150,16 @@ export class Batch {
    * @returns The batch.
    */
   record(op: number, prop = 0, node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
+    // checked before the record starts, so a refused value leaves no half record behind
+    const v0 = word(value[0]);
+    const v1 = word(value[1]);
+    const v2 = word(value[2]);
+    const v3 = word(value[3]);
     const at = this.head(op, prop, node, a, b);
-    for (let i = 0; i < 4; i++) {
-      this.view.setUint32(at + 4 * i, (value[i] ?? 0) >>> 0, true);
-    }
+    this.view.setUint32(at, v0, true);
+    this.view.setUint32(at + 4, v1, true);
+    this.view.setUint32(at + 8, v2, true);
+    this.view.setUint32(at + 12, v3, true);
     return this;
   }
 
@@ -225,6 +256,39 @@ export class Batch {
   }
 
   /**
+   * `SET_BULK` for a `length` property: one value per node, all in `unit`.
+   * @param prop - The property.
+   * @param nodes - The nodes.
+   * @param values - One value per node.
+   * @param unit - The unit (`Unit`).
+   * @param state - The state variant (0: base).
+   * @returns The batch.
+   * @throws {BulkError} For another property type or unequal lengths.
+   */
+  setBulkLength(
+    prop: number,
+    nodes: Uint32Array,
+    values: Float32Array,
+    unit: number = Unit.Px,
+    state = 0,
+  ): this {
+    if (PROPERTIES.get(prop)?.[1] !== "length") {
+      throw new BulkError(`property 0x${prop.toString(16)} is not a length`);
+    }
+    if (nodes.length !== values.length) {
+      throw new BulkError("every node needs one value");
+    }
+    const entries = new Uint8Array(nodes.length * 20);
+    const view = new DataView(entries.buffer);
+    for (let i = 0; i < nodes.length; i++) {
+      view.setUint32(i * 20, nodes[i] ?? 0, true);
+      view.setFloat32(i * 20 + 4, values[i] ?? 0, true);
+      view.setUint32(i * 20 + 8, unit >>> 0, true);
+    }
+    return this.setBulkRaw(prop, nodes.length, entries, state);
+  }
+
+  /**
    * `SET_BULK` with ready BulkEntries (spec 04.4).
    * @param prop - The property.
    * @param count - The number of entries.
@@ -311,7 +375,7 @@ export class Batch {
    * @param node - node.
    * @param prop - property ID.
    * @param b - StateMask (0 = base value).
-   * @param value - value.
+   * @param value - value (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   set(node = 0, prop = 0, b = 0, value: Vec4 = NO_V): this {
@@ -323,7 +387,7 @@ export class Batch {
    * @param node - node.
    * @param prop - property ID.
    * @param b - StateMask.
-   * @param value - DataRef.
+   * @param value - DataRef (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   setData(node = 0, prop = 0, b = 0, value: Vec4 = NO_V): this {
@@ -346,7 +410,7 @@ export class Batch {
    * @param prop - property ID.
    * @param a - count.
    * @param b - StateMask.
-   * @param value - DataRef to BulkEntries.
+   * @param value - DataRef to BulkEntries (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   setBulk(prop = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -357,7 +421,7 @@ export class Batch {
    * `SET_TRANSITION`: Makes later changes of this property animate. Empty data removes the transition.
    * @param node - node.
    * @param prop - property ID.
-   * @param value - DataRef to TransitionSpec.
+   * @param value - DataRef to TransitionSpec (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   setTransition(node = 0, prop = 0, value: Vec4 = NO_V): this {
@@ -368,7 +432,7 @@ export class Batch {
    * `ANIMATE`: Animates the property from its current value to the target value.
    * @param node - node.
    * @param prop - property ID.
-   * @param value - DataRef to AnimationSpec.
+   * @param value - DataRef to AnimationSpec (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   animate(node = 0, prop = 0, value: Vec4 = NO_V): this {
@@ -381,7 +445,7 @@ export class Batch {
    * @param prop - property ID.
    * @param a - keyframes resource.
    * @param b - AnimationFlags.
-   * @param value - f32[0] iterations (inf allowed), f32[1] duration ms, f32[2] delay ms.
+   * @param value - f32[0] iterations (inf allowed), f32[1] duration ms, f32[2] delay ms (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   animateKeyframes(node = 0, prop = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -404,7 +468,7 @@ export class Batch {
    * @param node - new resource ID.
    * @param a - ResourceKind.
    * @param b - ResourceFlags.
-   * @param value - DataRef to content or path/URL.
+   * @param value - DataRef to content or path/URL (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   resourceCreate(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -424,7 +488,7 @@ export class Batch {
    * `RESOURCE_WRITE`: Writes pixels into an image resource (whole or a sub-rectangle). For canvases, video frames, dynamic images.
    * @param node - image resource.
    * @param a - PixelFormat.
-   * @param value - DataRef to PixelWrite.
+   * @param value - DataRef to PixelWrite (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   resourceWrite(node = 0, a = 0, value: Vec4 = NO_V): this {
@@ -454,7 +518,7 @@ export class Batch {
   /**
    * `WINDOW_RESTORE_GEOMETRY`: Restores a window geometry saved earlier with the window_geometry query.
    * @param node - window.
-   * @param value - DataRef to geometry blob.
+   * @param value - DataRef to geometry blob (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   windowRestoreGeometry(node = 0, value: Vec4 = NO_V): this {
@@ -484,7 +548,7 @@ export class Batch {
    * `SCROLL_TO`: Scrolls to a position.
    * @param node - scroll.
    * @param a - ScrollBehavior.
-   * @param value - f32[0..1] target position.
+   * @param value - f32[0..1] target position (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   scrollTo(node = 0, a = 0, value: Vec4 = NO_V): this {
@@ -518,7 +582,7 @@ export class Batch {
    * @param node - input.
    * @param a - start.
    * @param b - end.
-   * @param value - DataRef to UTF-8 text.
+   * @param value - DataRef to UTF-8 text (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   inputReplace(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -549,7 +613,7 @@ export class Batch {
    * `SHOW_CONTEXT_MENU`: Opens a context menu (native or as an overlay, see spec/16).
    * @param node - menu.
    * @param a - window.
-   * @param value - f32[0..1] position in window coordinates.
+   * @param value - f32[0..1] position in window coordinates (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   showContextMenu(node = 0, a = 0, value: Vec4 = NO_V): this {
@@ -561,7 +625,7 @@ export class Batch {
    * @param node - queried node or 0.
    * @param a - QueryKind.
    * @param b - request ID (chosen by the app).
-   * @param value - arguments depending on QueryKind.
+   * @param value - arguments depending on QueryKind (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   query(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -570,7 +634,7 @@ export class Batch {
 
   /**
    * `CLIPBOARD_WRITE`: Writes one or more formats to the clipboard.
-   * @param value - DataRef to ClipboardData.
+   * @param value - DataRef to ClipboardData (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   clipboardWrite(value: Vec4 = NO_V): this {
@@ -580,7 +644,7 @@ export class Batch {
   /**
    * `NOTIFY`: Shows a system notification.
    * @param node - notification ID (chosen by the app).
-   * @param value - DataRef to NotificationSpec.
+   * @param value - DataRef to NotificationSpec (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   notify(node = 0, value: Vec4 = NO_V): this {
@@ -600,7 +664,7 @@ export class Batch {
    * `TASKBAR_PROGRESS`: Progress in the taskbar, dock or launcher.
    * @param node - window.
    * @param a - TaskbarState.
-   * @param value - f32[0] progress 0..1.
+   * @param value - f32[0] progress 0..1 (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   taskbarProgress(node = 0, a = 0, value: Vec4 = NO_V): this {
@@ -612,7 +676,7 @@ export class Batch {
    * @param node - owner window or 0.
    * @param a - FileDialogKind.
    * @param b - request ID.
-   * @param value - DataRef to FileDialogSpec.
+   * @param value - DataRef to FileDialogSpec (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   fileDialog(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -624,7 +688,7 @@ export class Batch {
    * @param node - owner window or 0.
    * @param a - MessageBoxKind.
    * @param b - request ID.
-   * @param value - DataRef to MessageBoxSpec.
+   * @param value - DataRef to MessageBoxSpec (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   messageBox(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -633,7 +697,7 @@ export class Batch {
 
   /**
    * `OPEN_URI`: Opens a URI with the default application.
-   * @param value - DataRef to UTF-8 URI.
+   * @param value - DataRef to UTF-8 URI (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   openUri(value: Vec4 = NO_V): this {
@@ -642,7 +706,7 @@ export class Batch {
 
   /**
    * `REVEAL_IN_FILE_MANAGER`: Shows a file in the file manager.
-   * @param value - DataRef to UTF-8 path.
+   * @param value - DataRef to UTF-8 path (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   revealInFileManager(value: Vec4 = NO_V): this {
@@ -678,7 +742,7 @@ export class Batch {
 
   /**
    * `DEBUG_ADVANCE_TIME`: Only with the manual clock (DEBUG_SET bit 5, headless): advances the kernel clock and renders a frame.
-   * @param value - f32[0] milliseconds.
+   * @param value - f32[0] milliseconds (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   debugAdvanceTime(value: Vec4 = NO_V): this {
@@ -688,7 +752,7 @@ export class Batch {
   /**
    * `HOST_RESIZE`: The host reports size and scale of the surface.
    * @param node - embedded window.
-   * @param value - f32[0..1] logical size, f32[2] scale factor.
+   * @param value - f32[0..1] logical size, f32[2] scale factor (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   hostResize(node = 0, value: Vec4 = NO_V): this {
@@ -700,7 +764,7 @@ export class Batch {
    * @param node - embedded window.
    * @param a - HostPointerKind.
    * @param b - (PointerType << 8) | MouseButton, Modifiers in bits 16..31.
-   * @param value - f32[0..1] position, f32[2..3] wheel delta.
+   * @param value - f32[0..1] position, f32[2..3] wheel delta (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   hostPointer(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -712,7 +776,7 @@ export class Batch {
    * @param node - embedded window.
    * @param a - logical key.
    * @param b - Modifiers, bit 31 = pressed.
-   * @param value - u32[0] physical code, u32[1] location.
+   * @param value - u32[0] physical code, u32[1] location (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   hostKey(node = 0, a = 0, b = 0, value: Vec4 = NO_V): this {
@@ -722,7 +786,7 @@ export class Batch {
   /**
    * `HOST_TEXT`: The host forwards committed text.
    * @param node - embedded window.
-   * @param value - DataRef to UTF-8 text.
+   * @param value - DataRef to UTF-8 text (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   hostText(node = 0, value: Vec4 = NO_V): this {
@@ -733,7 +797,7 @@ export class Batch {
    * `HOST_IME`: The host forwards the IME state.
    * @param node - embedded window.
    * @param a - CompositionPhase.
-   * @param value - DataRef to ImeState.
+   * @param value - DataRef to ImeState (integer words; floats through `f32Word`).
    * @returns The batch.
    */
   hostIme(node = 0, a = 0, value: Vec4 = NO_V): this {

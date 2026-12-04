@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { test } from "node:test";
+import { TextDecoder } from "node:util";
 
 import * as strata from "../dist/index.js";
 
@@ -67,6 +68,43 @@ test("UTF-8 round trips and replaces what is malformed", () => {
   }
   assert.equal(strata.encodeUtf8("\ud800").length, 3);
   assert.equal(strata.decodeUtf8(Uint8Array.of(0xc0, 0x80)), "��");
-  assert.equal(strata.decodeUtf8(Uint8Array.of(0xe2, 0x82)), "��");
+  assert.equal(strata.decodeUtf8(Uint8Array.of(0xe2, 0x82)), "�");
   assert.equal(strata.decodeUtf8(Uint8Array.of(0xed, 0xa0, 0x80)), "���");
+});
+
+test("malformed UTF-8 decodes like TextDecoder", () => {
+  const decoder = new TextDecoder();
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed;
+  };
+  for (let n = 0; n < 20000; n++) {
+    const bytes = Uint8Array.from({ length: random() % 8 }, () => random() % 256);
+    assert.equal(
+      strata.decodeUtf8(bytes),
+      decoder.decode(bytes),
+      Buffer.from(bytes).toString("hex"),
+    );
+  }
+});
+
+test("command values are integer words; floats go through f32Word", () => {
+  const batch = new strata.Batch();
+  assert.throws(() => batch.scrollTo(1, 0, [100.5, 0, 0, 0]), RangeError);
+  assert.throws(() => batch.record(1, 0, 0, 0, 0, [2 ** 32, 0, 0, 0]), RangeError);
+  batch.scrollTo(1, 0, [strata.f32Word(100.5), -1, 0, 0]);
+  const bytes = batch.finish();
+  const view = new DataView(bytes.buffer);
+  assert.equal(view.getFloat32(32 + 16, true), 100.5);
+  assert.equal(view.getUint32(32 + 20, true), 0xffffffff);
+});
+
+test("queries skip IDs still waiting and fail when told", async () => {
+  const queries = new strata.Queries();
+  const batch = new strata.Batch();
+  const pending = queries.ask(batch, strata.QueryKind.NodeState, 1);
+  queries.fail(new Error("gone"));
+  await assert.rejects(pending, /gone/);
+  assert.equal(queries.pending, 0);
 });

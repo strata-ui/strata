@@ -3,6 +3,7 @@
  * Node, Deno or browser transport feeds bytes in and writes the frames it gets out.
  */
 
+import { SCHEMA_HASH } from "./generated/ids.js";
 import { encodeUtf8 } from "./utf8.js";
 
 /** Message kinds of spec 20.3. */
@@ -123,8 +124,9 @@ export function hello(
     protocol: 1,
     format_version: formatVersion,
     schema_version: schemaVersion,
+    schema_hash: `fnv1a64:${SCHEMA_HASH.toString(16).padStart(16, "0")}`,
     token: token ?? null,
-    client: "strata-typescript",
+    client: "strata-typescript 0.1.0",
     config,
   };
   return encodeUtf8(JSON.stringify(body));
