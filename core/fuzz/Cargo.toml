@@ -58,3 +58,10 @@ path = "fuzz_targets/path.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "grid_data"
+path = "fuzz_targets/grid_data.rs"
+test = false
+doc = false
+bench = false

@@ -155,6 +155,9 @@ impl Kernel {
     /// A parameter changed (by the app or a behavior): derived states, the `text_field`'s
     /// input and the choices of a group follow.
     pub(super) fn behavior_param_changed(&mut self, id: u32) {
+        if self.is_grid(id) {
+            self.grid_sync(id);
+        }
         self.behavior_states(id);
         self.text_field_push(id);
         if self.instances_with("choice_group").contains(&id) {
@@ -221,7 +224,7 @@ impl Kernel {
         }
     }
 
-    fn set_state(&mut self, slot: crate::nodes::Slot, bit: u32, on: bool) {
+    pub(super) fn set_state(&mut self, slot: crate::nodes::Slot, bit: u32, on: bool) {
         let index = slot.index();
         if self.states.len() <= index {
             self.states.resize(index + 1, StateMask::BASE);
@@ -427,6 +430,9 @@ impl Kernel {
     /// Keys of a focused instance with `drag_value` or `increment` (spec 21.3): arrows by
     /// `step`, Page keys by ten steps, Home and End to the ends. True when used.
     pub(super) fn behavior_key(&mut self, id: u32, logical: u32, mods: u32) -> bool {
+        if self.is_grid(id) {
+            return self.grid_key(id, logical, mods);
+        }
         if mods & (modifiers::CTRL | modifiers::ALT | modifiers::META) != 0 {
             return false;
         }

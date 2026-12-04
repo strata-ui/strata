@@ -126,6 +126,20 @@ fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
 }
 
 fn run(root: Option<&Path>, job: &LoadJob) -> LoadResult {
+    // spec 21.5: the core provides the native components as template resources itself
+    if job.kind == crate::schema::enums::resource_kind::TEMPLATE
+        && let Source::Path(path) = &job.source
+        && resource::template::is_native_path(path)
+    {
+        return LoadResult {
+            id: job.id,
+            generation: job.generation,
+            result: Ok(resource::Loaded::Template(Arc::new(
+                resource::template::data_grid(),
+            ))),
+            read: None,
+        };
+    }
     let bytes = read(root, &job.source);
     // what a recording needs to replay without the file (spec 27.5)
     let read_back = match &job.source {

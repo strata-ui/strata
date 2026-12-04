@@ -1,0 +1,359 @@
+{
+  "id": "render/datagrid",
+  "spec": "21-templates-widgets.md#215-native-component-datagrid",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            240,
+            140
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "strata:DataGrid"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 120
+        },
+        {
+          "op": "SET_PARAM_COLUMNS",
+          "node": 10,
+          "id": 32768,
+          "columns": [
+            {
+              "title": "Name",
+              "width": 120,
+              "id": 1
+            },
+            {
+              "title": "Size",
+              "width": 80,
+              "align": 2,
+              "id": 2
+            }
+          ]
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 32769,
+          "value": 3
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 32774,
+          "value": [
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET_PARAM_RANGES",
+          "node": 10,
+          "id": 32772,
+          "ranges": [
+            [
+              1,
+              2
+            ]
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 100,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 200,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 300,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 300,
+          "prop": "text",
+          "value": "Apple"
+        },
+        {
+          "op": "APPEND",
+          "node": 200,
+          "child": 300
+        },
+        {
+          "op": "APPEND",
+          "node": 100,
+          "child": 200
+        },
+        {
+          "op": "CREATE",
+          "node": 201,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 301,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 301,
+          "prop": "text",
+          "value": "3"
+        },
+        {
+          "op": "APPEND",
+          "node": 201,
+          "child": 301
+        },
+        {
+          "op": "APPEND",
+          "node": 100,
+          "child": 201
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 100,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 101,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 202,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 302,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 302,
+          "prop": "text",
+          "value": "Banana"
+        },
+        {
+          "op": "APPEND",
+          "node": 202,
+          "child": 302
+        },
+        {
+          "op": "APPEND",
+          "node": 101,
+          "child": 202
+        },
+        {
+          "op": "CREATE",
+          "node": 203,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 303,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 303,
+          "prop": "text",
+          "value": "12"
+        },
+        {
+          "op": "APPEND",
+          "node": 203,
+          "child": 303
+        },
+        {
+          "op": "APPEND",
+          "node": 101,
+          "child": 203
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 101,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 102,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 204,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 304,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 304,
+          "prop": "text",
+          "value": "Cherry"
+        },
+        {
+          "op": "APPEND",
+          "node": 204,
+          "child": 304
+        },
+        {
+          "op": "APPEND",
+          "node": 102,
+          "child": 204
+        },
+        {
+          "op": "CREATE",
+          "node": 205,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 305,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 305,
+          "prop": "text",
+          "value": "7"
+        },
+        {
+          "op": "APPEND",
+          "node": 205,
+          "child": 305
+        },
+        {
+          "op": "APPEND",
+          "node": 102,
+          "child": 205
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 102,
+          "slot": 0
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "datagrid.png",
+    "pixels": [
+      [
+        225,
+        15,
+        [
+          239,
+          239,
+          241,
+          255
+        ]
+      ],
+      [
+        225,
+        72,
+        [
+          238,
+          240,
+          255,
+          255
+        ]
+      ],
+      [
+        225,
+        44,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        0,
+        100,
+        [
+          226,
+          226,
+          230,
+          255
+        ]
+      ]
+    ]
+  }
+}

@@ -118,7 +118,7 @@ A key press passes through these stages. The first stage that consumes it ends p
 
 | Type | Name | sub | node | a | b | v | data | Meaning |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0x0040 | `ACTIVATE` |  | node | ActivateSource | detail (span index for links, otherwise 0) |  |  | The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons. |
+| 0x0040 | `ACTIVATE` |  | node | ActivateSource | detail (span index for links, row index for DataGrid, otherwise 0) |  |  | The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons. |
 | 0x0041 | `VALUE_CHANGED` |  | node or template instance | property ID |  | new value |  | A behavior (template) or assistive technology changed a value. |
 | 0x0042 | `A11Y_ACTION` |  | node | bit index from A11yActions |  | value for set_value |  | Assistive technology or an agent requests an action that the kernel does not perform itself. |
 | 0x0043 | `BACK` | BackPhase | window |  |  | f32[0] progress 0..1, f32[1] edge (0 left, 1 right), f32[2..3] touch point |  | Back gesture or back key (Android predictive back, browser back on the web). |

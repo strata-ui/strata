@@ -51,6 +51,11 @@ fn u(j: &Json, key: &str) -> u32 {
         .map_or(0, |v| u32::try_from(v).unwrap())
 }
 
+/// A JSON number as a u32 word.
+fn word_of(v: &Json) -> u32 {
+    u32::try_from(v.as_u64().unwrap()).unwrap()
+}
+
 fn f(v: &Json) -> u32 {
     let x = match v {
         Json::String(s) if s == "NaN" => f32::NAN,
@@ -466,6 +471,15 @@ impl Writer {
                     [0; 4],
                 );
             }
+            // a vec2 or vec4 parameter: a list of f32 values
+            "SET_PARAM" if op["value"].is_array() => {
+                let id = u16::try_from(u(op, "id")).unwrap();
+                let mut v = [0u32; 4];
+                for (i, x) in op["value"].as_array().unwrap().iter().enumerate() {
+                    v[i] = f(x);
+                }
+                self.rec(opcode::SET, id, node, 0, 0, v);
+            }
             "SET_PARAM" => {
                 let id = u16::try_from(u(op, "id")).unwrap();
                 let w = match &op["value"] {
@@ -481,6 +495,66 @@ impl Writer {
             "SET_PARAM_DATA" => {
                 let id = u16::try_from(u(op, "id")).unwrap();
                 let [o, l] = self.data(op["text"].as_str().unwrap().as_bytes());
+                self.rec(opcode::SET_DATA, id, node, 0, 0, [o, l, 0, 0]);
+            }
+            // spec 21.5 data types: IndexRanges, U32Array and ColumnList (titles as
+            // DataRefs into the data area)
+            "SET_PARAM_RANGES" | "SET_PARAM_U32S" | "SET_PARAM_COLUMNS" => {
+                let id = u16::try_from(u(op, "id")).unwrap();
+                let mut b = Vec::new();
+                let list = |k: &str| op[k].as_array().unwrap().clone();
+                let count = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+                match name {
+                    "SET_PARAM_RANGES" => {
+                        let ranges = list("ranges");
+                        b.extend(count(ranges.len()));
+                        for r in &ranges {
+                            b.extend(word_of(&r[0]).to_le_bytes());
+                            b.extend(word_of(&r[1]).to_le_bytes());
+                        }
+                    }
+                    "SET_PARAM_U32S" => {
+                        let values = list("values");
+                        b.extend(count(values.len()));
+                        for v in &values {
+                            b.extend(word_of(v).to_le_bytes());
+                        }
+                    }
+                    _ => {
+                        let columns = list("columns");
+                        b.extend(count(columns.len()));
+                        for c in &columns {
+                            let [to, tl] = self.data(c["title"].as_str().unwrap().as_bytes());
+                            let flags = c.get("flags").map_or(0, |f| {
+                                f.as_array().unwrap().iter().fold(0, |acc, n| {
+                                    acc | match n.as_str().unwrap() {
+                                        "sortable" => 1,
+                                        "resizable" => 2,
+                                        "reorderable" => 4,
+                                        "hidden" => 8,
+                                        other => panic!("unknown column flag {other}"),
+                                    }
+                                })
+                            });
+                            let num = |k: &str| c.get(k).map_or(0, f);
+                            for w in [
+                                to,
+                                tl,
+                                num("width"),
+                                num("min_width"),
+                                num("max_width"),
+                                flags,
+                                c.get("align").map_or(0, word_of),
+                                c.get("id").map_or(0, word_of),
+                                0,
+                                0,
+                            ] {
+                                b.extend(w.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+                let [o, l] = self.data(&b);
                 self.rec(opcode::SET_DATA, id, node, 0, 0, [o, l, 0, 0]);
             }
             "INPUT_SET_SELECTION" => {

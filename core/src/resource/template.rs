@@ -272,6 +272,33 @@ fn err(at: (u32, u32), message: impl std::fmt::Display) -> CompileError {
 ///
 /// [`CompileError`] naming line, column and the problem.
 pub fn compile(bytes: &[u8]) -> Result<TemplateFile, CompileError> {
+    compile_with(bytes, false)
+}
+
+/// The name of the native component DataGrid (spec 21.5).
+pub const DATA_GRID: &str = "strata:DataGrid";
+
+/// The template resource path the core answers itself (spec 21.5): `strata:DataGrid`.
+#[must_use]
+pub fn is_native_path(path: &str) -> bool {
+    path == DATA_GRID
+}
+
+/// The template of the native component DataGrid (spec 21.5).
+///
+/// # Panics
+///
+/// Never: the bundled file is checked by the test `the_data_grid_template_compiles`.
+#[must_use]
+pub fn data_grid() -> TemplateFile {
+    compile_with(include_bytes!("datagrid.kdl"), true).unwrap_or(TemplateFile {
+        templates: Vec::new(),
+    })
+}
+
+/// Compiles a template file; only the core's own files (`native`) may use names starting
+/// with `strata:`, which are reserved for native components (spec 21.5).
+fn compile_with(bytes: &[u8], native: bool) -> Result<TemplateFile, CompileError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|e| CompileError(format!("not UTF-8 at byte {}", e.valid_up_to())))?;
     let doc = kdl::parse(text).map_err(|e| CompileError(e.to_string()))?;
@@ -290,6 +317,12 @@ pub fn compile(bytes: &[u8]) -> Result<TemplateFile, CompileError> {
             return Err(err(node.at, format!("unknown element `{}`", node.name)));
         }
         let t = template(node)?;
+        if !native && t.name.starts_with("strata:") {
+            return Err(err(
+                node.at,
+                format!("`{}`: names starting with `strata:` are the core's", t.name),
+            ));
+        }
         if templates.iter().any(|o| o.name == t.name) {
             return Err(err(node.at, format!("template `{}` twice", t.name)));
         }
@@ -969,6 +1002,46 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+
+    #[test]
+    fn the_data_grid_template_compiles() {
+        let file = compile_with(include_bytes!("datagrid.kdl"), true);
+        let Ok(file) = file else {
+            panic!("{file:?}");
+        };
+        assert_eq!(data_grid(), file);
+        let t = &file.templates[0];
+        assert_eq!(t.name, DATA_GRID);
+        assert_eq!(t.slots, ["rows"]);
+        // spec 21.5 order, IDs from 0x8000 on
+        let names: Vec<(&str, u16)> = t.params.iter().map(|p| (p.name.as_str(), p.id)).collect();
+        assert_eq!(
+            names,
+            [
+                ("columns", 0x8000),
+                ("row_count", 0x8001),
+                ("row_height", 0x8002),
+                ("selection_mode", 0x8003),
+                ("selection", 0x8004),
+                ("focused_row", 0x8005),
+                ("sort", 0x8006),
+                ("tree", 0x8007),
+                ("row_levels", 0x8008),
+                ("row_expandable", 0x8009),
+                ("row_expanded", 0x800A),
+                ("first_index", 0x800B),
+            ]
+        );
+        assert!(is_native_path("strata:DataGrid") && !is_native_path("strata:Other"));
+        // the app's templates cannot take the core's names
+        let own = br#"strata-template version=1
+template "strata:DataGrid" {
+    root {
+    }
+}
+"#;
+        assert!(compile(own).is_err());
+    }
 
     const CHECKBOX: &str = r#"strata-template version=1
 
