@@ -1,9 +1,11 @@
 """Benchmark `list_1m_scroll` (spec 27.2): a virtual list of 1 million rows, scrolled fast.
 
-    python bench/python_list_1m_scroll.py [--frames 300] [--speed 3000] [--native]
+    python bench/python_list_1m_scroll.py [--frames 300] [--speed 80000] [--native]
 
-Each frame scrolls `speed` px further; when the core reports `VISIBLE_RANGE`, the app moves
-its row nodes to the new range (spec 11.9) and recolors them, as a list view would. Prints the
+Each frame scrolls `speed` px further (the default crosses the whole list in 300 frames);
+when the core reports `VISIBLE_RANGE`, the app moves its row nodes to the new range
+(spec 11.9) and recolors them, as a list view would. Rows are 24 or 36 px high, so the core
+measures rows that differ from its estimate all the way down. Prints the
 frame times and how many frames missed the 16.7 ms of 60 Hz. Needs STRATA_LIBRARY pointing
 at a release build of the core.
 """
@@ -44,7 +46,7 @@ def build() -> Batch:
     for i in range(ROW_NODES):
         node = FIRST_ROW + i
         batch.create(node=node, a=ids.NodeType.BOX)
-        batch.set_height(node, ROW_HEIGHT)
+        batch.set_height(node, ROW_HEIGHT if i % 2 == 0 else ROW_HEIGHT * 1.5)
         batch.append(node=LIST, a=node)
     batch.window_action(node=WINDOW, a=ids.WindowAction.SHOW)
     return batch
@@ -69,7 +71,7 @@ def main() -> int:
     """Runs the benchmark and prints the result."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--frames", type=int, default=300)
-    parser.add_argument("--speed", type=float, default=3000.0, help="px per frame")
+    parser.add_argument("--speed", type=float, default=80000.0, help="px per frame")
     parser.add_argument("--native", action="store_true", help="a real window instead of headless")
     args = parser.parse_args()
     times: list[float] = []

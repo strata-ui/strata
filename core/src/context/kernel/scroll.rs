@@ -348,7 +348,16 @@ impl Kernel {
             reports.push((id, pos, max));
         }
         for (id, pos, max) in reports {
-            if !self.scroll.smooth.contains_key(&id) {
+            if let Some(s) = self.scroll.smooth.get_mut(&id) {
+                // scroll anchoring moved the content: the smooth scroll moves with it
+                let shift = self
+                    .layout
+                    .get()
+                    .and_then(Option::as_ref)
+                    .map_or(0.0, |l| l.anchor_shift(id));
+                s.from[1] += shift;
+                s.to[1] += shift;
+            } else {
                 self.scroll.pos.insert(id, pos);
             }
             self.scroll
@@ -381,7 +390,11 @@ impl Kernel {
         (count > 0).then(|| crate::layout::VirtualSpec {
             count,
             first: self.words(slot, prop::VIRTUAL_FIRST_INDEX)[0],
-            estimate: f32::from_bits(self.words(slot, prop::VIRTUAL_ESTIMATED_SIZE)[0]),
+            // rows of no size would put every row at the same offset
+            estimate: {
+                let e = f32::from_bits(self.words(slot, prop::VIRTUAL_ESTIMATED_SIZE)[0]);
+                if e.is_finite() { e.max(1.0) } else { 1.0 }
+            },
             overscan: self.words(slot, prop::VIRTUAL_OVERSCAN)[0],
             anchoring: self.words(slot, prop::SCROLL_ANCHORING)[0] != 0,
         })

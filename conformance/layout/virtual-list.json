@@ -216,6 +216,163 @@
           "value": 10
         }
       ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "events",
+          "value": "scroll"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_count",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_estimated_size",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_overscan",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 30
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 31,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 31
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "height",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_first_index",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "scroll_offset",
+          "value": [
+            0,
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_count",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_count",
+          "value": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "virtual_count",
+          "value": 200
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "scroll_state",
+          "request": 4
+        }
+      ]
     }
   ],
   "expect": [
@@ -299,6 +456,55 @@
       "node": 2,
       "a": 3,
       "b": 9
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 3,
+      "a": 0,
+      "b": 7
+    },
+    {
+      "type": "SCROLL",
+      "node": 3,
+      "v": [
+        0,
+        220,
+        0,
+        940
+      ]
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 3,
+      "a": 18,
+      "b": 27
+    },
+    {
+      "type": "SCROLL",
+      "node": 3,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 3,
+      "a": 0,
+      "b": 8
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        1920
+      ]
     }
   ]
 }
