@@ -289,6 +289,8 @@ impl Kernel {
 
     /// Stage 6: lays out what changed, reports `LAYOUT` and answers waiting queries.
     pub fn layout(&mut self) {
+        // stage 3: instances whose states changed evaluate their `when` and `bind` again
+        self.instances_after_states();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there
         if self.layout.get_mut().is_none_or(|l| l.is_none()) {
             return;

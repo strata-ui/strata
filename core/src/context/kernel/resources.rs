@@ -335,13 +335,39 @@ impl Kernel {
                 if let Loaded::Template(file) = &loaded {
                     e = registered_event(done.id, file);
                 }
+                let template = matches!(loaded, Loaded::Template(_));
                 if let Some(entry) = self.resources.entries.get_mut(&done.id) {
                     entry.state = State::Ready(loaded);
                 }
                 self.events.push(e);
+                // instances created while it loaded are built now (spec 06)
+                if template {
+                    self.template_registered(done.id);
+                }
                 self.resource_changed(done.id);
             }
             Err(err) => self.load_failed(done.id, err),
+        }
+    }
+
+    /// Whether resource `id` exists.
+    pub(super) fn resource_exists(&self, id: u32) -> bool {
+        self.resources.entries.contains_key(&id)
+    }
+
+    /// Whether resource `id` is a template or may still become one (loading).
+    pub(super) fn resource_may_be_template(&self, id: u32) -> bool {
+        self.resources
+            .entries
+            .get(&id)
+            .is_some_and(|e| matches!(e.state, State::Loading | State::Ready(Loaded::Template(_))))
+    }
+
+    /// The compiled file of a registered template resource.
+    pub(super) fn template_file(&self, id: u32) -> Option<Arc<resource::template::TemplateFile>> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Template(f)) => Some(Arc::clone(f)),
+            _ => None,
         }
     }
 
