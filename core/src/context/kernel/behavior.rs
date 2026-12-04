@@ -7,7 +7,7 @@ use super::focus::key;
 use super::input::PointerInput;
 use crate::resource::template::{Fixed, ParamType};
 use crate::schema::enums::{
-    focus_scope, focusable, host_pointer_kind, modifiers, mouse_button, state_mask,
+    focus_scope, focusable, host_pointer_kind, modifiers, mouse_button, role, state_mask,
 };
 use crate::schema::{EnumInfo, NodeId, PropertyId, StateMask, prop};
 use crate::style::Value;
@@ -25,6 +25,28 @@ fn number(settings: &[(String, String)], key: &str, default: f64) -> f64 {
         .and_then(|v| v.parse::<f64>().ok())
         .filter(|v| v.is_finite())
         .unwrap_or(default)
+}
+
+/// `min` and `max`: a `drag_value` spans 0 to 1 by default, an `increment` is unbounded.
+fn range(settings: &[(String, String)], dragged: bool) -> (f64, f64) {
+    let (lo, hi) = if dragged {
+        (0.0, 1.0)
+    } else {
+        (f64::MIN, f64::MAX)
+    };
+    (number(settings, "min", lo), number(settings, "max", hi))
+}
+
+/// `step`: given, else a hundredth of a `drag_value`'s range, else 1.
+fn step(settings: &[(String, String)], min: f64, max: f64, dragged: bool) -> f64 {
+    let given = number(settings, "step", 0.0).abs();
+    if given > 0.0 {
+        given
+    } else if dragged {
+        (max - min).abs() / 100.0
+    } else {
+        1.0
+    }
 }
 
 /// A parameter's value as a number.
@@ -165,8 +187,20 @@ impl Kernel {
                     self.set_state(slot, state_mask::CHECKED, on);
                 }
                 "choice" => {
+                    // tabs and options are selected, the other choices checked (spec 21.3)
                     let on = self.choice_selected(id, &b.settings);
-                    self.set_state(slot, state_mask::CHECKED, on);
+                    let selects = self.instance_role(id).is_some_and(|r| {
+                        matches!(
+                            r,
+                            role::TAB | role::OPTION | role::LIST_ITEM | role::TREE_ITEM
+                        )
+                    });
+                    let bit = if selects {
+                        state_mask::SELECTED
+                    } else {
+                        state_mask::CHECKED
+                    };
+                    self.set_state(slot, bit, on);
                 }
                 _ => {}
             }
@@ -223,6 +257,12 @@ impl Kernel {
         let mine = setting(settings, "value").unwrap_or("");
         match (&value, ty) {
             (Fixed::Bytes(b), _) => b.as_slice() == mine.as_bytes(),
+            (Fixed::Words(w), ParamType::Enum(e)) => {
+                e.value(mine).or_else(|| mine.parse::<u32>().ok()) == Some(w[0])
+            }
+            (Fixed::Words(w), ParamType::Bool) => {
+                matches!((mine, w[0]), ("true" | "1", 1) | ("false" | "0", 0))
+            }
             (Fixed::Words(_), ty) => as_f64(ty, &value)
                 .zip(mine.parse::<f64>().ok())
                 .is_some_and(|(a, b)| (a - b).abs() <= f64::EPSILON * a.abs().max(1.0)),
@@ -258,10 +298,20 @@ impl Kernel {
                         continue;
                     };
                     let mine = setting(s, "value").unwrap_or("");
-                    let value = if ty.is_data() {
-                        Some(Fixed::Bytes(mine.as_bytes().to_vec()))
-                    } else {
-                        mine.parse::<f64>().ok().and_then(|n| from_f64(ty, n, 0))
+                    let value = match ty {
+                        _ if ty.is_data() => Some(Fixed::Bytes(mine.as_bytes().to_vec())),
+                        // an enum takes a value name or number, a bool `true` or `false`
+                        ParamType::Enum(e) => e
+                            .value(mine)
+                            .or_else(|| mine.parse::<u32>().ok())
+                            .filter(|v| e.contains(*v))
+                            .map(|v| Fixed::Words([v, 0, 0, 0])),
+                        ParamType::Bool => match mine {
+                            "true" | "1" => Some(Fixed::Words([1, 0, 0, 0])),
+                            "false" | "0" => Some(Fixed::Words([0, 0, 0, 0])),
+                            _ => None,
+                        },
+                        _ => mine.parse::<f64>().ok().and_then(|n| from_f64(ty, n, 0)),
                     };
                     if let Some(v) = value {
                         self.behavior_set(group, &name, v);
@@ -306,8 +356,12 @@ impl Kernel {
         let Some(now) = as_f64(param.ty, current) else {
             return false;
         };
-        let (min, max) = (number(cfg, "min", f64::MIN), number(cfg, "max", f64::MAX));
-        let step = number(cfg, "step", 1.0).abs();
+        let dragged = block.name == "drag_value";
+        let (min, max) = range(cfg, dragged);
+        let step = step(cfg, min, max, dragged);
+        if step <= 0.0 {
+            return false;
+        }
         let next = match logical {
             key::UP | key::RIGHT => now + step,
             key::DOWN | key::LEFT => now - step,
@@ -316,6 +370,12 @@ impl Kernel {
             key::HOME if min > f64::MIN => min,
             key::END if max < f64::MAX => max,
             _ => return false,
+        };
+        // on the grid of `step` from `min`
+        let next = if min > f64::MIN {
+            min + ((next - min) / step).round() * step
+        } else {
+            next
         };
         let unit = match current {
             Fixed::Words(w) => w[1],
@@ -327,83 +387,90 @@ impl Kernel {
         true
     }
 
-    /// The pointer on a `drag_value` track sets the value in proportion (spec 21.3); the
-    /// content still sees the pointer.
-    pub(super) fn behavior_pointer(&mut self, input: &PointerInput, path: &[u32]) {
-        let dragging = matches!(
-            input.kind,
-            host_pointer_kind::DOWN | host_pointer_kind::MOVE
-        );
-        if !dragging
-            || (input.kind == host_pointer_kind::DOWN && input.button != mouse_button::PRIMARY)
-        {
+    /// The pointer on a `drag_value` track (spec 21.3): a press on the track starts a drag of
+    /// that pointer, which sets the value in proportion until it is released, wherever it
+    /// moves; the content still sees the pointer.
+    pub(super) fn behavior_pointer(&mut self, input: &PointerInput, pointer: u32, path: &[u32]) {
+        match input.kind {
+            host_pointer_kind::DOWN if input.button == mouse_button::PRIMARY => {
+                let Some(id) = self.instances_with("drag_value").into_iter().find(|id| {
+                    self.drag_track(*id).is_some_and(|t| path.contains(&t))
+                        && self
+                            .nodes
+                            .slot(NodeId(*id))
+                            .is_some_and(|s| !self.disabled(s))
+                }) else {
+                    return;
+                };
+                self.drag_start(pointer, id);
+                self.drag_to(id, input.position);
+            }
+            host_pointer_kind::MOVE => {
+                if let Some(id) = self.drag_of(pointer) {
+                    self.drag_to(id, input.position);
+                }
+            }
+            host_pointer_kind::UP | host_pointer_kind::CANCEL => self.drag_end(pointer),
+            _ => {}
+        }
+    }
+
+    /// The track part of a `drag_value` instance.
+    fn drag_track(&self, id: u32) -> Option<u32> {
+        let facts = self.instance_facts(id)?;
+        let b = facts.behaviors.iter().find(|b| b.name == "drag_value")?;
+        self.part_node(id, setting(&b.settings, "track")?)
+    }
+
+    /// Sets a `drag_value` from a window position on its track (transforms included).
+    fn drag_to(&mut self, id: u32, position: [f32; 2]) {
+        let Some(facts) = self.instance_facts(id) else {
+            return;
+        };
+        let Some(block) = facts.behaviors.iter().find(|b| b.name == "drag_value") else {
+            return;
+        };
+        let cfg = &block.settings;
+        let Some(track) = self.drag_track(id) else {
+            return;
+        };
+        let Some(rect) = self
+            .layout
+            .get()
+            .and_then(Option::as_ref)
+            .and_then(|l| l.rect(track))
+        else {
+            return;
+        };
+        let local = self.local(track, position);
+        let vertical = setting(cfg, "axis") == Some("vertical");
+        let (at, len) = if vertical {
+            (rect.height - local[1], rect.height)
+        } else {
+            (local[0], rect.width)
+        };
+        if len <= 0.0 || !at.is_finite() {
             return;
         }
-        for id in self.instances_with("drag_value") {
-            let Some(facts) = self.instance_facts(id) else {
-                continue;
-            };
-            let Some(block) = facts
-                .behaviors
-                .iter()
-                .find(|block| block.name == "drag_value")
-            else {
-                continue;
-            };
-            let cfg = &block.settings;
-            let Some(track) = setting(cfg, "track").and_then(|frac| self.part_node(id, frac))
-            else {
-                continue;
-            };
-            // a press on the track starts, a move while pressed on it continues
-            let pressed = self
-                .nodes
-                .slot(NodeId(track))
-                .is_some_and(|frac| self.state(frac).0 & state_mask::PRESSED != 0);
-            let on_track = path.contains(&track);
-            if !(input.kind == host_pointer_kind::DOWN && on_track
-                || input.kind == host_pointer_kind::MOVE && pressed)
-            {
-                continue;
-            }
-            let Some(rect) = self
-                .layout
-                .get()
-                .and_then(Option::as_ref)
-                .and_then(|l| l.rect(track))
-            else {
-                continue;
-            };
-            let vertical = setting(cfg, "axis") == Some("vertical");
-            let (at, len) = if vertical {
-                (rect.y + rect.height - input.position[1], rect.height)
-            } else {
-                (input.position[0] - rect.x, rect.width)
-            };
-            if len <= 0.0 {
-                continue;
-            }
-            let frac = f64::from((at / len).clamp(0.0, 1.0));
-            let (min, max) = (number(cfg, "min", 0.0), number(cfg, "max", 1.0));
-            let step = number(cfg, "step", 0.0).abs();
-            let mut value = min + (max - min) * frac;
-            if step > 0.0 {
-                value = min + ((value - min) / step).round() * step;
-            }
-            let Some(name) = setting(cfg, "param") else {
-                continue;
-            };
-            let Some((param, current)) = facts.params.iter().find(|(param, _)| param.name == name)
-            else {
-                continue;
-            };
-            let unit = match current {
-                Fixed::Words(w) => w[1],
-                _ => 0,
-            };
-            if let Some(fixed) = from_f64(param.ty, value.clamp(min.min(max), max.max(min)), unit) {
-                self.behavior_set(id, name, fixed);
-            }
+        let frac = f64::from((at / len).clamp(0.0, 1.0));
+        let (min, max) = range(cfg, true);
+        let mut value = min + (max - min) * frac;
+        let step = step(cfg, min, max, true);
+        if step > 0.0 {
+            value = min + ((value - min) / step).round() * step;
+        }
+        let Some(name) = setting(cfg, "param") else {
+            return;
+        };
+        let Some((param, current)) = facts.params.iter().find(|(p, _)| p.name == name) else {
+            return;
+        };
+        let unit = match current {
+            Fixed::Words(w) => w[1],
+            _ => 0,
+        };
+        if let Some(fixed) = from_f64(param.ty, value.clamp(min.min(max), max.max(min)), unit) {
+            self.behavior_set(id, name, fixed);
         }
     }
 

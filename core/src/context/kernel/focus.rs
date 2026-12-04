@@ -438,7 +438,7 @@ impl Kernel {
             return;
         }
         // a focused template instance's behaviors take their keys like an input does
-        if let Some(node) = focused
+        if let Some(node) = focused.and_then(|f| self.owning_instance(f))
             && self.behavior_key(node, logical, mods)
         {
             return;

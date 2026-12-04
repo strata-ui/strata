@@ -58,6 +58,8 @@ pub(super) struct Instances {
     map: IdMap<u32, Instance>,
     /// The next internal node ID.
     next: u32,
+    /// `drag_value` drags: pointer and instance.
+    drags: Vec<(u32, u32)>,
 }
 
 /// Parameters, states, `mode` and `platform` for expressions.
@@ -739,6 +741,7 @@ impl Kernel {
     /// Forgets a destroyed node.
     pub(super) fn instance_removed(&mut self, id: u32) {
         self.instances.map.remove(&id);
+        self.instances.drags.retain(|(_, i)| *i != id);
     }
 
     /// The instances, for a `STRICT` snapshot.
@@ -833,6 +836,12 @@ impl Kernel {
             *slot = value.clone();
         }
         let prop_id = t.params[i].id;
+        // a nested instance's parameters are none of the app's (the outer template binds them)
+        if is_internal(id) {
+            self.evaluate(id);
+            self.behavior_param_changed(id);
+            return;
+        }
         let mut e = crate::context::events::Event::new(crate::schema::event_type::VALUE_CHANGED);
         e.node = id;
         e.node_bound = true;
@@ -845,6 +854,39 @@ impl Kernel {
         self.events.push(e);
         self.evaluate(id);
         self.behavior_param_changed(id);
+    }
+
+    /// A `drag_value` drag of `pointer` starts on instance `id`.
+    pub(super) fn drag_start(&mut self, pointer: u32, id: u32) {
+        self.drag_end(pointer);
+        self.instances.drags.push((pointer, id));
+    }
+
+    /// The instance `pointer` drags, if any.
+    pub(super) fn drag_of(&self, pointer: u32) -> Option<u32> {
+        self.instances
+            .drags
+            .iter()
+            .find(|(p, _)| *p == pointer)
+            .map(|(_, i)| *i)
+    }
+
+    /// The drag of `pointer` ends.
+    pub(super) fn drag_end(&mut self, pointer: u32) {
+        self.instances.drags.retain(|(p, _)| *p != pointer);
+    }
+
+    /// The nearest instance at or above `node` (the instance a focused part belongs to).
+    pub(super) fn owning_instance(&self, node: u32) -> Option<u32> {
+        let mut cur = self.nodes.slot(NodeId(node));
+        while let Some(s) = cur {
+            let n = self.nodes.id(s).0;
+            if self.instances.map.contains_key(&n) {
+                return Some(n);
+            }
+            cur = self.nodes.parent(s);
+        }
+        None
     }
 
     /// The instances whose template has a behavior named `name`.
@@ -863,5 +905,15 @@ impl Kernel {
             .collect();
         out.sort_unstable();
         out
+    }
+}
+
+impl Kernel {
+    /// The role an instance has from its template (spec 18.1).
+    pub(super) fn instance_role(&self, id: u32) -> Option<u32> {
+        let inst = self.instances.map.get(&id)?;
+        let file = inst.file.as_ref()?;
+        let t = template_of(file, inst.name.as_deref())?;
+        (t.role != 0).then_some(t.role)
     }
 }
