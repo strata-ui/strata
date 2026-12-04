@@ -1,0 +1,34 @@
+strata-template version=1
+
+// Button (spec 21.4): label, variant (primary, secondary, ghost, danger), size (sm, md, lg)
+template "Button" {
+    role "button"
+    param "label" type="string" default="" id=0x8100
+    param "icon" type="resource" default=0 id=0x8101
+    param "variant" type="string" default="secondary" id=0x8102
+    param "size" type="string" default="md" id=0x8103
+    param "disabled" type="bool" default=#false id=0x8104
+    behavior "focusable"
+    behavior "press"
+
+    root {
+        set flex_direction="row" align_items="center" justify_content="center" gap_column="token(spacing/xs)"
+        set padding_left="token(spacing/md)" padding_right="token(spacing/md)" height="32px"
+        set corner_radius="token(radius/md)" border_width="1px" cursor="pointer"
+        set background_color="token(bg/surface)" border_color="token(border/strong)"
+        set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+        bind disabled="disabled" label="label"
+        bind height="size == 'sm' ? 24 : (size == 'lg' ? 40 : 32)"
+        bind background_color="variant == 'primary' ? (pressed ? token(accent/pressed) : (hover ? token(accent/hover) : token(accent/default))) : (variant == 'danger' ? token(danger/solid) : (pressed ? token(bg/pressed) : (hover ? token(bg/hover) : (variant == 'ghost' ? alpha(token(bg/surface), 0) : token(bg/surface)))))"
+        bind border_width="variant == 'secondary' ? 1 : 0"
+        bind opacity="disabled ? 0.5 : 1"
+        transition "background_color" duration=100 easing="standard"
+
+        node "text" part="label" {
+            set style="token(type/body-strong)"
+            set color="token(text/primary)"
+            bind text="label"
+            bind color="variant == 'primary' || variant == 'danger' ? token(text/on-accent) : token(text/primary)"
+        }
+    }
+}

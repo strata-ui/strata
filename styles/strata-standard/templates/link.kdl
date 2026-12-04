@@ -1,0 +1,22 @@
+strata-template version=1
+
+// Link (spec 21.4): label, href; triggering produces ACTIVATE (the app opens href)
+template "Link" {
+    role "link"
+    param "label" type="string" default="" id=0x82A0
+    param "href" type="string" default="" id=0x82A1
+    behavior "focusable"
+    behavior "press"
+
+    root {
+        set cursor="pointer"
+        set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" corner_radius="token(radius/sm)" when="focus_visible"
+        bind label="label" description="href"
+
+        node "text" part="label" {
+            set style="token(type/body)" color="token(accent/text)"
+            set text_decoration="underline" when="hover"
+            bind text="label"
+        }
+    }
+}

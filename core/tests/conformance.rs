@@ -470,6 +470,8 @@ impl Writer {
                 let id = u16::try_from(u(op, "id")).unwrap();
                 let w = match &op["value"] {
                     Json::Bool(b) => u32::from(*b),
+                    // a number with a fraction is an f32 parameter
+                    v if v.is_f64() => f(v),
                     v => u32::try_from(v.as_u64().unwrap()).unwrap(),
                 };
                 self.rec(opcode::SET, id, node, 0, 0, [w, 0, 0, 0]);
@@ -611,6 +613,13 @@ impl Writer {
                             b.extend([0u8; 8]); // reserved
                         }
                         (b, 0)
+                    }
+                    // the bytes of a file of the repository (the standard style's templates)
+                    (None, None) if op.get("file").is_some() => {
+                        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("..")
+                            .join(op["file"].as_str().unwrap());
+                        (std::fs::read(path).unwrap(), 0)
                     }
                     (Some(h), _) => (hex(h.as_str().unwrap()), 0),
                     (None, Some(p)) => (

@@ -1,0 +1,27 @@
+strata-template version=1
+
+// Card (spec 21.4): title, slots content and actions
+template "Card" {
+    role "group"
+    param "title" type="string" default="" id=0x8260
+    slot "content"
+    slot "actions"
+
+    root {
+        set flex_direction="column" gap_row="token(spacing/md)" padding_left="token(spacing/lg)" padding_right="token(spacing/lg)"
+        set padding_top="token(spacing/lg)" padding_bottom="token(spacing/lg)"
+        set corner_radius="token(radius/lg)" background_color="token(bg/raised)" border_width="1px" border_color="token(border/default)"
+        set box_shadow="token(shadow/sm)"
+        bind label="title"
+
+        node "text" part="title" {
+            set style="token(type/heading)" color="token(text/primary)" role="heading"
+            bind text="title"
+            bind visible="len(title) > 0"
+        }
+        node "slot" name="content"
+        node "slot" name="actions" {
+            set flex_direction="row" justify_content="end" gap_column="token(spacing/sm)"
+        }
+    }
+}

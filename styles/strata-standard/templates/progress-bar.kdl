@@ -1,0 +1,36 @@
+strata-template version=1
+
+// ProgressBar (spec 21.4): value 0..1 (NaN = indeterminate), label, show_value
+template "ProgressBar" {
+    role "progress_bar"
+    param "value" type="f32" default=0 id=0x81E0
+    param "label" type="string" default="" id=0x81E1
+    param "show_value" type="bool" default=#false id=0x81E2
+
+    root {
+        set flex_direction="column" gap_row="token(spacing/xs)" width="200px"
+        bind label="label"
+
+        node "box" part="header" {
+            set flex_direction="row" justify_content="space_between"
+            node "text" part="label" {
+                set style="token(type/label)" color="token(text/primary)"
+                bind text="label"
+                bind visible="len(label) > 0"
+            }
+            node "text" part="value" {
+                set style="token(type/caption)" color="token(text/secondary)"
+                bind text="format('{}%', clamp(value, 0, 1) * 100)"
+                bind visible="show_value && value == value"
+            }
+        }
+        node "box" part="track" {
+            set height="6px" corner_radius="token(radius/full)" background_color="token(bg/subtle)" overflow="clip"
+            node "box" part="fill" {
+                set height="6px" corner_radius="token(radius/full)" background_color="token(accent/default)"
+                // NaN is not equal to itself: indeterminate shows a third of the track
+                bind width="percent(value == value ? clamp(value, 0, 1) * 100 : 33)"
+            }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+strata-template version=1
+
+// RadioGroup (spec 21.4): value, orientation (vertical, horizontal); the radios go into `items`
+template "RadioGroup" {
+    role "radio_group"
+    param "value" type="string" default="" id=0x8180
+    param "orientation" type="string" default="vertical" id=0x8181
+    behavior "choice_group" param="value"
+    slot "items"
+
+    root {
+        set flex_direction="column" gap_row="token(spacing/sm)" gap_column="token(spacing/lg)"
+        bind flex_direction="orientation == 'horizontal' ? 'row' : 'column'"
+        node "slot" name="items"
+    }
+}

@@ -362,6 +362,7 @@ impl Kernel {
         e.node_bound = true;
         e.a = reason;
         self.events.push(e);
+        self.template_overlay_dismissed(id);
     }
 
     /// A press in a window: overlays above the hit that close on outside presses close
