@@ -439,6 +439,8 @@ impl Kernel {
 
     /// Spec 08.5: the stages a key press passes; the first that consumes it ends it.
     fn key_down(&mut self, window: u32, logical: u32, mods: u32, codes: [u32; 2], repeat: bool) {
+        // a space waiting to be dropped belongs to the key before this one only
+        self.menu_swallow_space(false);
         let focused = self.focused_in(window);
         // stage 1: a composition takes every key (spec 08.5); the IME reports its result
         if focused.is_some_and(|n| self.input_composing(n)) {
@@ -490,7 +492,11 @@ impl Kernel {
             && let Some(s) = self.nodes.slot(NodeId(node))
             && self.words(s, prop::ACTIVATABLE)[0] != 0
         {
+            // Space on a menu entry: its committed space is no text for the input focus goes
+            // back to
+            let menu_space = logical != key::ENTER && self.is_menu_row(node);
             self.activate(node, activate_source::KEYBOARD);
+            self.menu_swallow_space(menu_space);
             self.focus_bit(node, state_mask::PRESSED, true);
             let until = self.now_ms() + KEY_PRESS_MS;
             self.focus.key_pressed.push((node, until));
