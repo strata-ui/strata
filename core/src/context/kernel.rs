@@ -196,6 +196,8 @@ pub struct Kernel {
     embedding: embed::Embedding,
     /// Template instances (spec 21.2).
     instances: instance::Instances,
+    /// The semantics trees last sent to the platform (spec 18.4).
+    sent_semantics: a11y_pass::Sent,
 }
 
 impl Kernel {
@@ -241,6 +243,7 @@ impl Kernel {
             scroll_input: scroll_input::ScrollInput::default(),
             embedding: embed::Embedding::default(),
             instances: instance::Instances::default(),
+            sent_semantics: a11y_pass::Sent::default(),
         }
     }
 
@@ -632,6 +635,7 @@ impl Kernel {
             self.scroll_input_removed(d.id.0);
             self.embed_removed(d.id.0);
             self.instance_removed(d.id.0);
+            self.semantics_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -1104,6 +1108,7 @@ impl Kernel {
     }
 }
 
+mod a11y_pass;
 mod animation;
 mod behavior;
 mod edit;

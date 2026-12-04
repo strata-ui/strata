@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::Kernel;
-use crate::context::events::Event;
+use crate::context::events::{Event, Payload};
 use crate::layout;
 use crate::nodes::{IdMap, IdSet, Slot};
 use crate::schema::enums::{event_mask, query_status};
@@ -262,7 +262,10 @@ impl Kernel {
         // the other layout queries need text and scrolling (steps 10 and later)
         if !matches!(
             kind,
-            query_kind::NODE_RECT | query_kind::HIT_TEST | query_kind::SCROLL_STATE
+            query_kind::NODE_RECT
+                | query_kind::HIT_TEST
+                | query_kind::SCROLL_STATE
+                | query_kind::A11Y_SNAPSHOT
         ) {
             return false;
         }
@@ -325,6 +328,10 @@ impl Kernel {
                     // a node that exists but does not scroll
                     None => query_status::UNSUPPORTED,
                 }
+            } else if q.kind == query_kind::A11Y_SNAPSHOT {
+                // spec 09.3: the semantics tree of the subtree as UTF-8 JSON
+                e.data = Some(Payload::plain(self.a11y_snapshot(q.node).as_bytes()));
+                query_status::OK
             } else if q.kind == query_kind::HIT_TEST {
                 // spec 09.3: u32[0] topmost interactive node or 0
                 let hit = self.hit_test(q.node, q.at).unwrap_or(0);

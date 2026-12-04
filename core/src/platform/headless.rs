@@ -65,6 +65,8 @@ impl Headless {
                 }
                 self.windows.insert(id, (spec, state));
             }
+            // no assistive technology without a display
+            WindowOp::Semantics(..) => {}
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
             }

@@ -19,6 +19,7 @@ use winit::window::{
     WindowId, WindowLevel,
 };
 
+use super::a11y_bridge;
 use super::{
     Backend, ImeReport, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
     ResizeEdge, ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
@@ -79,6 +80,9 @@ struct Native {
     surface: Option<Surface>,
     /// The last frame, shown again when the OS asks for a redraw.
     frame: Option<Frame>,
+    /// The AccessKit adapter (spec 18.4) and the window's latest tree.
+    a11y: Option<a11y_bridge::Adapter>,
+    a11y_latest: a11y_bridge::Latest,
 }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -94,6 +98,8 @@ impl Native {
             state,
             surface,
             frame: None,
+            a11y: None,
+            a11y_latest: a11y_bridge::Latest::default(),
         }
     }
 
@@ -131,6 +137,10 @@ struct State {
     cursor: HashMap<u32, [f32; 2]>,
     /// Current keyboard modifiers as `Modifiers` flags.
     modifiers: u32,
+    /// Actions of assistive technology until the next pump.
+    a11y_queue: a11y_bridge::Requests,
+    /// Wakes the loop when assistive technology asks for something.
+    proxy: Option<Arc<Mutex<EventLoopProxy<()>>>>,
 }
 
 /// Native windows on winit.
@@ -145,11 +155,13 @@ impl Desktop {
     pub(super) fn new() -> Result<Self, PlatformUnavailable> {
         let event_loop = take_event_loop()?;
         let proxy = Arc::new(Mutex::new(event_loop.create_proxy()));
-        Ok(Self {
+        let mut desktop = Self {
             event_loop: Some(event_loop),
             proxy,
             state: State::default(),
-        })
+        };
+        desktop.state.proxy = Some(Arc::clone(&desktop.proxy));
+        Ok(desktop)
     }
 }
 
@@ -220,6 +232,19 @@ impl Backend for Desktop {
             }
         }
         out.append(&mut self.state.events);
+        // spec 18.3: what assistive technology asked for since the last pump
+        let requests = std::mem::take(
+            &mut *self
+                .state
+                .a11y_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        out.extend(
+            requests
+                .into_iter()
+                .map(|(window, node, req)| PlatformEvent::A11yAction(window, node, req)),
+        );
     }
 }
 
@@ -680,6 +705,26 @@ impl State {
                 return;
             };
             apply_state(&window, spec.state);
+            // AccessKit needs its adapter before the window shows (spec 18.4)
+            let latest = a11y_bridge::Latest::default();
+            let adapter = self.proxy.clone().map(|proxy| {
+                let waker: Waker = Arc::new(move || {
+                    if let Ok(p) = proxy.lock() {
+                        let _ = p.send_event(());
+                    }
+                });
+                a11y_bridge::Adapter::new(
+                    el,
+                    &window,
+                    a11y_bridge::Activation(Arc::clone(&latest)),
+                    a11y_bridge::Actions {
+                        window: id,
+                        queue: Arc::clone(&self.a11y_queue),
+                        waker,
+                    },
+                    a11y_bridge::Deactivation,
+                )
+            });
             window.set_visible(spec.visible);
             let (size, scale) = logical_size(&window);
             self.events.push(PlatformEvent::Resized(id, size, scale));
@@ -688,7 +733,10 @@ impl State {
             if state != window_state::NORMAL {
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
-            self.windows.insert(id, Native::new(window, state));
+            let mut native = Native::new(window, state);
+            native.a11y = adapter;
+            native.a11y_latest = latest;
+            self.windows.insert(id, native);
             return;
         };
         // only what the app changed: the other fields keep what the user did to them
@@ -817,6 +865,18 @@ impl State {
                         self.ids.remove(&native.window.id());
                     }
                 }
+                WindowOp::Semantics(id, tree) => {
+                    if let Some(native) = self.windows.get_mut(&id) {
+                        let update = a11y_bridge::update(&tree, native.window.scale_factor());
+                        *native
+                            .a11y_latest
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) = Some(update.clone());
+                        if let Some(adapter) = native.a11y.as_mut() {
+                            adapter.0.update_if_active(|| update);
+                        }
+                    }
+                }
             }
         }
     }
@@ -840,6 +900,9 @@ impl ApplicationHandler for State {
         let Some(native) = self.windows.get_mut(&id) else {
             return;
         };
+        if let Some(adapter) = native.a11y.as_mut() {
+            adapter.0.process_event(&native.window, &event);
+        }
         match event {
             WindowEvent::RedrawRequested => native.show(),
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
