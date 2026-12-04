@@ -455,6 +455,13 @@ impl Writer {
                         .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
                         .collect()
                 });
+                let mut v = v;
+                // data for the record: its DataRef goes to v[0..1]
+                if let Some(h) = op.get("data_hex") {
+                    let [o, l] = self.data(&hex(h.as_str().unwrap()));
+                    v[0] = o;
+                    v[1] = l;
+                }
                 let p = u16::try_from(u(op, "prop")).unwrap();
                 self.rec(
                     u16::try_from(u(op, "opcode")).unwrap(),

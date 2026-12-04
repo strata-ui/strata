@@ -267,7 +267,7 @@ impl Kernel {
                 if let Some(v) = self.shown(cur, info.id) {
                     return Resolved::Set(v);
                 }
-                if let Some(v) = self.store.own(cur, prop, self.state(cur)) {
+                if let Some(v) = self.store.own_lazy(cur, prop, || self.state(cur)) {
                     return Resolved::Set(v);
                 }
                 match self.nodes.parent(cur) {
@@ -819,7 +819,8 @@ impl Kernel {
                         Resolved::Default(crate::schema::DefaultValue::Text(t)) => {
                             e.data = Some(Payload::plain(t.as_bytes()));
                         }
-                        Resolved::Default(_) => {}
+                        // the platform's value is not known here yet
+                        Resolved::Default(_) => e.a = enums::query_status::UNSUPPORTED,
                     },
                     _ => e.a = enums::query_status::NOT_FOUND,
                 }

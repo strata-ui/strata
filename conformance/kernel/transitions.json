@@ -1,5 +1,5 @@
 {
-  "id": "kernel/animations",
+  "id": "kernel/transitions",
   "spec": "15-animation.md#153-transitions",
   "batches": [
     {
@@ -29,6 +29,28 @@
           "node": 2,
           "prop": "display",
           "duration": 100
+        },
+        {
+          "op": "RAW",
+          "opcode": 20,
+          "node": 2,
+          "prop": 267,
+          "data_hex": "00000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "translate",
+          "duration": 100,
+          "delay": 50,
+          "easing": "linear"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "opacity",
+          "duration": 100,
+          "easing": 99
         }
       ]
     },
@@ -77,6 +99,19 @@
           "kind": "property_value",
           "prop": "opacity",
           "request": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 3
         }
       ]
     },
@@ -88,7 +123,7 @@
       "ops": [
         {
           "op": "DEBUG_ADVANCE_TIME",
-          "ms": 60
+          "ms": 50
         }
       ]
     },
@@ -103,7 +138,7 @@
           "node": 2,
           "kind": "property_value",
           "prop": "opacity",
-          "request": 3
+          "request": 4
         }
       ]
     },
@@ -114,22 +149,8 @@
       ],
       "ops": [
         {
-          "op": "ANIMATE",
-          "node": 2,
-          "prop": "translate",
-          "value": [
-            10,
-            20
-          ],
-          "duration": 100,
-          "easing": "linear"
-        },
-        {
-          "op": "QUERY",
-          "node": 2,
-          "kind": "property_value",
-          "prop": "translate",
-          "request": 4
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 60
         }
       ]
     },
@@ -140,8 +161,11 @@
       ],
       "ops": [
         {
-          "op": "DEBUG_ADVANCE_TIME",
-          "ms": 25
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 5
         }
       ]
     },
@@ -152,11 +176,17 @@
       ],
       "ops": [
         {
-          "op": "QUERY",
+          "op": "SET",
           "node": 2,
-          "kind": "property_value",
           "prop": "translate",
-          "request": 5
+          "value": [
+            10,
+            0
+          ]
+        },
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
         }
       ]
     },
@@ -166,12 +196,6 @@
         "QUIET"
       ],
       "ops": [
-        {
-          "op": "STOP_ANIMATION",
-          "node": 2,
-          "prop": "translate",
-          "keep": true
-        },
         {
           "op": "QUERY",
           "node": 2,
@@ -188,12 +212,8 @@
       ],
       "ops": [
         {
-          "op": "ANIMATE",
-          "node": 2,
-          "prop": "opacity",
-          "value": 1,
-          "duration": 100,
-          "iterations": 2
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
         }
       ]
     },
@@ -204,16 +224,11 @@
       ],
       "ops": [
         {
-          "op": "ANIMATE",
+          "op": "QUERY",
           "node": 2,
-          "prop": "opacity",
-          "value": 1,
-          "duration": 100,
-          "easing": "linear"
-        },
-        {
-          "op": "DEBUG_ADVANCE_TIME",
-          "ms": 100
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 7
         }
       ]
     },
@@ -224,14 +239,22 @@
       ],
       "ops": [
         {
-          "op": "ANIMATE",
+          "op": "SET",
           "node": 2,
           "prop": "opacity",
-          "value": 0,
-          "duration": 100,
-          "iterations": "inf",
-          "flags": "alternate",
-          "easing": "linear"
+          "value": 0.2
+        },
+        {
+          "op": "RESET",
+          "node": 2,
+          "prop": "opacity"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 8
         }
       ]
     },
@@ -242,8 +265,10 @@
       ],
       "ops": [
         {
-          "op": "DEBUG_ADVANCE_TIME",
-          "ms": 150
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 0
         }
       ]
     },
@@ -254,11 +279,8 @@
       ],
       "ops": [
         {
-          "op": "QUERY",
-          "node": 2,
-          "kind": "property_value",
-          "prop": "opacity",
-          "request": 7
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
         }
       ]
     },
@@ -270,14 +292,16 @@
       "ops": [
         {
           "op": "STOP_ANIMATION",
-          "node": 2
+          "node": 2,
+          "prop": "opacity",
+          "keep": true
         },
         {
           "op": "QUERY",
           "node": 2,
           "kind": "property_value",
           "prop": "opacity",
-          "request": 8
+          "request": 9
         }
       ]
     }
@@ -290,9 +314,21 @@
       "node": 2
     },
     {
+      "type": "DIAGNOSTIC",
+      "code": "MALFORMED_DATA",
+      "a": 4,
+      "node": 2
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "a": 6,
+      "node": 2
+    },
+    {
       "type": "BATCH_APPLIED",
       "a": 1,
-      "b": 1
+      "b": 3
     },
     {
       "type": "QUERY_RESULT",
@@ -321,7 +357,7 @@
       "b": 3,
       "a": 0,
       "v": [
-        0,
+        0.5,
         0,
         0,
         0
@@ -332,7 +368,7 @@
       "b": 4,
       "a": 0,
       "v": [
-        0,
+        0.75,
         0,
         0,
         0
@@ -343,66 +379,48 @@
       "b": 5,
       "a": 0,
       "v": [
-        2.5,
-        5,
+        1,
+        0,
         0,
         0
       ]
-    },
-    {
-      "type": "ANIMATION_END",
-      "node": 2,
-      "a": 512,
-      "b": 1
     },
     {
       "type": "QUERY_RESULT",
       "b": 6,
       "a": 0,
       "v": [
-        2.5,
-        5,
+        0,
+        0,
         0,
         0
       ]
-    },
-    {
-      "type": "DIAGNOSTIC",
-      "code": "INVALID_VALUE",
-      "a": 0,
-      "node": 2
-    },
-    {
-      "type": "BATCH_APPLIED",
-      "a": 11,
-      "b": 1
-    },
-    {
-      "type": "ANIMATION_END",
-      "node": 2,
-      "a": 267,
-      "b": 0
     },
     {
       "type": "QUERY_RESULT",
       "b": 7,
       "a": 0,
       "v": [
-        0.5,
+        5,
         0,
         0,
         0
       ]
     },
     {
-      "type": "ANIMATION_END",
-      "node": 2,
-      "a": 267,
-      "b": 1
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
     },
     {
       "type": "QUERY_RESULT",
-      "b": 8,
+      "b": 9,
       "a": 0,
       "v": [
         0,

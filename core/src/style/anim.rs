@@ -81,9 +81,10 @@ impl Curve {
                 } else {
                     1.0
                 };
+                // CSS jump-start shows the first step already at t = 0
                 let jump_at_start = p[1].is_finite() && p[1] >= 0.5;
                 let step = if jump_at_start {
-                    (t * count).ceil()
+                    ((t * count).floor() + 1.0).min(count)
                 } else {
                     (t * count).floor()
                 };
@@ -91,6 +92,11 @@ impl Curve {
             }
             _ => t,
         }
+    }
+
+    /// Whether `easing` is a value of the enum `Easing`.
+    pub fn known(self) -> bool {
+        self.easing <= easing::STEPS
     }
 
     /// Whether this is a spring (duration ignored, spec 15.1).
@@ -197,28 +203,20 @@ pub fn interpolate(ty: ValueType, from: [u32; 4], to: [u32; 4], k: f64) -> Optio
     }
 }
 
-/// Distance between two values, for carrying a spring's velocity over to a new target.
-pub fn distance(from: [u32; 4], to: [u32; 4]) -> f64 {
-    let mut sum = 0.0;
+/// The share of the move `from_old -> to_old` along `from_new -> to_new`: a spring's
+/// velocity (distances of the old move per second) projected onto the new move, so a
+/// reversal first slows down (spec 15.3: springs keep their velocity).
+pub fn project(from_old: [u32; 4], to_old: [u32; 4], from_new: [u32; 4], to_new: [u32; 4]) -> f64 {
+    let (mut dot, mut len) = (0.0, 0.0);
     for i in 0..4 {
-        let d = f(to[i]) - f(from[i]);
-        if d.is_finite() {
-            sum += d * d;
+        let a = f(to_old[i]) - f(from_old[i]);
+        let b = f(to_new[i]) - f(from_new[i]);
+        if a.is_finite() && b.is_finite() {
+            dot += a * b;
+            len += b * b;
         }
     }
-    // a square root without libm: Newton's iteration from a power of two above
-    if sum <= 0.0 {
-        return 0.0;
-    }
-    let mut x = if sum > 1.0 { sum } else { 1.0 };
-    for _ in 0..64 {
-        let next = 0.5 * (x + sum / x);
-        if next >= x {
-            break;
-        }
-        x = next;
-    }
-    x
+    if len > 0.0 { dot / len } else { 0.0 }
 }
 
 /// One running animation of one property (spec 15.3, 15.4).
@@ -323,6 +321,7 @@ mod tests {
         };
         assert!(same(steps(4.0, 0.0).ease(0.3), 0.25));
         assert!(same(steps(4.0, 1.0).ease(0.3), 0.5));
+        assert!(same(steps(4.0, 1.0).ease(0.0), 0.25));
         assert!(same(steps(4.0, 0.0).ease(1.0), 1.0));
     }
 
@@ -394,6 +393,7 @@ mod tests {
         a.alternate = true;
         // the second iteration runs back
         assert_eq!(a.sample(350.0), (w(0.75), false));
-        assert!(distance(w(0.0), w(3.0)) - 3.0 < 1e-12);
+        // a reversal projects the velocity backwards
+        assert!(project(w(0.0), w(10.0), w(5.0), w(0.0)) + 2.0 < 1e-12);
     }
 }
