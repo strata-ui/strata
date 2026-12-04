@@ -460,6 +460,7 @@ impl Kernel {
         if header.flags & flags::VALIDATE != 0 {
             self.lints.once = true;
         }
+        self.lints.dirty = true;
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
             (
@@ -481,6 +482,7 @@ impl Kernel {
                         self.instances_snapshot(),
                         self.overlays.clone(),
                         self.menus.clone(),
+                        self.lints.clone(),
                     ),
                 ),
             )
@@ -495,13 +497,14 @@ impl Kernel {
         for (index, record) in batch.records().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let before = self.rec.on && self.record_is_secret(record);
-            // spec 18.6: a node the app changes may be linted again
-            self.lints_forget(record.node);
-            if matches!(record.opcode, opcode::APPEND | opcode::INSERT_BEFORE) {
-                self.lints_forget(record.a);
-            }
             if let Err(d) = self.command(batch, record, &mut st, index) {
                 self.report(&mut st, index, record.opcode, &d);
+            } else if lint_pass::changes_node(record.opcode) {
+                // spec 18.6: a node the app changed may be linted again
+                self.lints_forget(record.node);
+                if matches!(record.opcode, opcode::APPEND | opcode::INSERT_BEFORE) {
+                    self.lints_forget(record.a);
+                }
             }
             if self.rec.on {
                 // a node that becomes a password input in this record counts too
@@ -535,6 +538,7 @@ impl Kernel {
             self.instances_restore(queries.10.0);
             self.overlays = queries.10.1;
             self.menus = queries.10.2;
+            self.lints = queries.10.3;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);

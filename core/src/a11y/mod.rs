@@ -38,6 +38,10 @@ pub trait Source {
     fn states(&self, id: u32) -> u32;
     /// Whether the node can take focus.
     fn focusable(&self, id: u32) -> bool;
+    /// The node's `focusable` mode as the kernel uses it (an `input` is `tab` unless set).
+    fn focus_mode(&self, id: u32) -> u32 {
+        self.fixed(id, prop::FOCUSABLE)[0]
+    }
     /// Whether the app set `live_region` on the node (a toast's default yields to it).
     fn live_set(&self, _id: u32) -> bool {
         false

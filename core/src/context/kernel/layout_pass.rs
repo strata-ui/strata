@@ -302,6 +302,10 @@ impl Kernel {
 
     /// Stage 6: lays out what changed, reports `LAYOUT` and answers waiting queries.
     pub fn layout(&mut self) {
+        // spec 18.6: lints look again only after something changed
+        if self.layout_dirty.any() {
+            self.lints.dirty = true;
+        }
         // spec 16.5: tooltips due by now, then overlays opened or closed by their properties;
         // first, so that instances in an overlay resolve their tokens in the owner window's mode
         self.destroy_closed_menus();
