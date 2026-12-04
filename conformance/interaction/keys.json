@@ -170,6 +170,52 @@
           "node": 1,
           "prop": "cancel_button",
           "value": 4
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET_DATA",
+          "node": 6,
+          "prop": "shortcut",
+          "value": [
+            [
+              "q",
+              "ctrl"
+            ],
+            [
+              "e",
+              "ctrl|alt"
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 50,
+          "type": "window"
+        },
+        {
+          "op": "CREATE",
+          "node": 51,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 50,
+          "child": 51
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "default_button",
+          "value": 51
         }
       ]
     },
@@ -325,6 +371,71 @@
           "pressed": true
         }
       ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "!",
+          "modifiers": "shift",
+          "code": 458782
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "1",
+          "pressed": false,
+          "code": 458782
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "a",
+          "modifiers": "ctrl",
+          "code": 458772
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": 8364,
+          "modifiers": "ctrl|alt",
+          "code": 458760
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 50,
+          "key": "Enter"
+        }
+      ]
     }
   ],
   "expect": [
@@ -397,6 +508,31 @@
       "type": "KEY_DOWN",
       "node": 2,
       "a": 100
+    },
+    {
+      "type": "KEY_DOWN",
+      "node": 2,
+      "a": 33
+    },
+    {
+      "type": "KEY_UP",
+      "node": 2,
+      "a": 49
+    },
+    {
+      "type": "KEY_DOWN",
+      "node": 2,
+      "a": 97
+    },
+    {
+      "type": "KEY_DOWN",
+      "node": 2,
+      "a": 8364
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 51,
+      "a": 1
     }
   ]
 }
