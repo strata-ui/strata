@@ -359,6 +359,210 @@
           "request": 7
         }
       ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "hover_delay",
+          "value": [
+            1e+30,
+            50
+          ]
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 80
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 17,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 500
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 8
+        }
+      ]
+    },
+    {
+      "batch_id": 18,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "hover_delay",
+          "value": [
+            100,
+            50
+          ]
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 80
+        }
+      ]
+    },
+    {
+      "batch_id": 19,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 20,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 110
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 9
+        }
+      ]
+    },
+    {
+      "batch_id": 21,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "open",
+          "value": false
+        },
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 200
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 22,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 80
+        }
+      ]
+    },
+    {
+      "batch_id": 23,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 24,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 110
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 25,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 12
+        }
+      ]
     }
   ],
   "expect": [
@@ -418,6 +622,43 @@
     {
       "type": "QUERY_RESULT",
       "b": 7,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        0.0,
+        24.0,
+        20.0,
+        10.0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "v": [
+        0.0,
+        24.0,
+        20.0,
+        10.0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
       "a": 1
     }
   ]

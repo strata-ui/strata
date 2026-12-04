@@ -357,7 +357,8 @@ impl Context {
             let animating = kernel.animating();
             let kernel_caret_wait = kernel
                 .wake_in()
-                .map(|ms| Duration::from_secs_f64(ms.max(1.0) / 1000.0));
+                // at most a day: a timer never needs more, and Duration cannot hold every f64
+                .map(|ms| Duration::from_secs_f64(ms.clamp(1.0, 86_400_000.0) / 1000.0));
             // spec 19.1 step 4: the host calls again at its next display refresh
             // a blinking caret too: the host has no timer of the core's
             if self.shared.embedded
