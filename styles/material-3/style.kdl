@@ -1,0 +1,55 @@
+// Material 3 (spec 22.6): the Android and Material look, from the publicly documented design
+// language with its baseline color scheme. Roboto (Apache-2.0) is used where installed,
+// otherwise system-ui; no Google brand assets.
+strata-style version=1
+
+style "material-3" {
+    name "Material 3"
+    version "1.0.0"
+    license "MIT OR Apache-2.0"
+    extends "strata-standard"
+}
+
+tokens {
+    color "bg/canvas" light="#FEF7FF" dark="#141218"
+    color "bg/surface" light="#FEF7FF" dark="#141218"
+    color "bg/raised" light="#F3EDF7" dark="#211F26"
+    color "bg/subtle" light="#ECE6F0" dark="#2B2930"
+    color "bg/hover" light="#E8DEF8" dark="#36343B"
+    color "bg/pressed" light="#E6E0E9" dark="#3B383E"
+    color "border/default" light="#CAC4D0" dark="#49454F"
+    color "border/strong" light="#79747E" dark="#938F99"
+    color "text/primary" light="#1D1B20" dark="#E6E0E9"
+    color "text/secondary" light="#49454F" dark="#CAC4D0"
+    color "text/disabled" light="#1D1B2061" dark="#E6E0E961"
+    color "text/on-accent" light="#FFFFFF" dark="#381E72"
+    color "accent/default" light="#6750A4" dark="#D0BCFF"
+    color "accent/hover" light="#5B4596" dark="#DCCBFF"
+    color "accent/pressed" light="#4F378B" dark="#E8DDFF"
+    color "accent/subtle" light="#EADDFF" dark="#4F378B"
+    color "accent/text" light="#6750A4" dark="#D0BCFF"
+    color "focus/ring" light="#6750A4" dark="#D0BCFF"
+    color "danger/fg" light="#B3261E" dark="#F2B8B5"
+    color "danger/solid" light="#B3261E" dark="#B3261E"
+
+    length "radius/sm" "8px"
+    length "radius/md" "20px"
+    length "radius/lg" "28px"
+
+    typography "type/display" family="Roboto, system-ui" size=36 line_height="44px" weight=400 letter_spacing=0
+    typography "type/title" family="Roboto, system-ui" size=22 line_height="28px" weight=400 letter_spacing=0
+    typography "type/heading" family="Roboto, system-ui" size=16 line_height="24px" weight=500 letter_spacing=0.15
+    typography "type/body" family="Roboto, system-ui" size=14 line_height="20px" weight=400 letter_spacing=0.25
+    typography "type/body-strong" family="Roboto, system-ui" size=14 line_height="20px" weight=500 letter_spacing=0.1
+    typography "type/label" family="Roboto, system-ui" size=14 line_height="20px" weight=500 letter_spacing=0.1
+    typography "type/caption" family="Roboto, system-ui" size=12 line_height="16px" weight=400 letter_spacing=0.4
+
+    shadow "shadow/sm" "0 1 2 0 token(shadow/color)"
+    shadow "shadow/md" "0 2 6 2 token(shadow/color)"
+    shadow "shadow/lg" "0 8 12 6 token(shadow/color)"
+
+    duration "duration/fast" 100
+    duration "duration/normal" 200
+    duration "duration/slow" 300
+    easing "easing/emphasized" "emphasized"
+}
