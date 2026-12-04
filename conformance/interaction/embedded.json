@@ -1,0 +1,305 @@
+{
+  "id": "interaction/embedded",
+  "spec": "19-embedding.md#193-focus",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "host_surface",
+          "value": {
+            "kind": 1,
+            "input_mode": 0
+          }
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "HOST_RESIZE",
+          "node": 1,
+          "width": 300,
+          "height": 100,
+          "scale": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "enter_first"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "enter_last"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true,
+          "modifiers": "shift"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true,
+          "modifiers": "shift"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "enter_first"
+        },
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "ab"
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "q",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_VISIBILITY",
+          "node": 1,
+          "visible": false
+        },
+        {
+          "op": "HOST_FOCUS",
+          "node": 1,
+          "focus": "leave"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        300,
+        100,
+        2,
+        0
+      ]
+    },
+    {
+      "type": "FOCUS",
+      "node": 3,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 3
+    },
+    {
+      "type": "FOCUS_EXIT",
+      "node": 1,
+      "a": 0
+    },
+    {
+      "type": "FOCUS",
+      "node": 3,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 3
+    },
+    {
+      "type": "FOCUS_EXIT",
+      "node": 1,
+      "a": 1
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "ab"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 2,
+      "b": 2
+    },
+    {
+      "type": "IME_CARET_RECT",
+      "node": 1,
+      "rect": [
+        16.464,
+        0,
+        1,
+        19
+      ]
+    },
+    {
+      "type": "KEY_UNHANDLED",
+      "node": 1,
+      "a": 113,
+      "b": 2
+    },
+    {
+      "type": "CURSOR_CHANGED",
+      "node": 1,
+      "a": 2
+    },
+    {
+      "type": "WINDOW_OCCLUSION_CHANGED",
+      "node": 1,
+      "a": 0
+    }
+  ]
+}

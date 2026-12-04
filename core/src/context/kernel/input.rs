@@ -279,6 +279,11 @@ impl Kernel {
             != wanted
         {
             self.cursors.insert(window, wanted);
+            // a forwarded surface: the host shows the cursor (spec 19.2)
+            if self.forwarded(window) {
+                self.cursor_changed(window, wanted);
+                return;
+            }
             self.ops.push(crate::platform::WindowOp::Request(
                 window,
                 crate::platform::WindowRequest::SetCursor(wanted),

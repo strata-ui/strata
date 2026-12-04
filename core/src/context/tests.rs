@@ -481,3 +481,85 @@ fn font_resources_load() {
     assert!(kinds.contains(&(event_type::RESOURCE_READY, 30)));
     assert!(kinds.contains(&(event_type::RESOURCE_FAILED, 31)));
 }
+
+#[test]
+fn an_embedded_surface_asks_for_frames_while_it_moves() {
+    use crate::schema::enums::{scroll_behavior, window_action};
+    use crate::schema::{opcode, prop};
+    let ctx = Context::new(&Config {
+        flags: init_flags::EMBEDDED,
+        ..config()
+    })
+    .unwrap();
+    ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap();
+    let mut b = Buf::new(1);
+    b.flags = crate::parser::flags::QUIET;
+    // a forwarded surface (SurfaceHandle: kind, input mode, two handles)
+    let mut surface = 1u32.to_le_bytes().to_vec();
+    surface.extend([0u8; 20]);
+    let [offset, length] = b.data(&surface);
+    b.create(1, nt::WINDOW)
+        .create(2, nt::SCROLL)
+        .create(3, nt::BOX);
+    b.rec(
+        opcode::SET_DATA,
+        prop::HOST_SURFACE,
+        1,
+        0,
+        0,
+        [offset, length, 0, 0],
+    );
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::APPEND, 0, 2, 3, 0, [0; 4]);
+    b.set_f32(2, prop::HEIGHT, 50.0)
+        .set_f32(3, prop::HEIGHT, 500.0);
+    b.rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    b.rec(
+        opcode::HOST_RESIZE,
+        0,
+        1,
+        0,
+        0,
+        [100f32.to_bits(), 100f32.to_bits(), 1f32.to_bits(), 0],
+    );
+    let _ = run(&ctx, &b);
+    // a smooth scroll runs: every frame asks for the next one
+    let mut s = Buf::new(2);
+    s.flags = crate::parser::flags::QUIET;
+    s.rec(
+        opcode::SCROLL_TO,
+        0,
+        2,
+        scroll_behavior::SMOOTH,
+        0,
+        [0, 100f32.to_bits(), 0, 0],
+    );
+    let events = run(&ctx, &s);
+    assert!(
+        events
+            .iter()
+            .any(|e| e.ty == event_type::REDRAW_REQUESTED && e.node == 1),
+        "{:?}",
+        types(&events)
+    );
+    // an instant scroll ends the movement: no request
+    let mut out = vec![0u8; MIN_EVENT_BUFFER];
+    let mut tick = Buf::new(3);
+    tick.flags = crate::parser::flags::QUIET;
+    tick.rec(
+        opcode::SCROLL_TO,
+        0,
+        2,
+        scroll_behavior::INSTANT,
+        0,
+        [0, 100f32.to_bits(), 0, 0],
+    );
+    let _ = run(&ctx, &tick);
+    let r = ctx.frame(0, &mut out).unwrap();
+    let last = decode(&out[..r.written]).1;
+    assert!(
+        !last.iter().any(|e| e.ty == event_type::REDRAW_REQUESTED),
+        "{:?}",
+        types(&last)
+    );
+}
