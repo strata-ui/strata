@@ -197,6 +197,68 @@
           "button": "primary"
         }
       ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 15,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 30,
+          "y": 15
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 30,
+          "y": 15,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 50,
+          "y": 15,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 0,
+          "y": 15
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 0,
+          "y": 15,
+          "button": "primary"
+        }
+      ]
     }
   ],
   "expect": [
@@ -269,6 +331,17 @@
       "a": 32769,
       "v": [
         0.8,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        0.2,
         0,
         0,
         0
