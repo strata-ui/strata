@@ -72,6 +72,9 @@ taffy = { version = "0.16.1", default-features = false, features = ["std", "taff
 # only); spec 01.3 names AccessKit
 accesskit = "0.25.2"
 accesskit_winit = "0.34.2"
+# spec 17.5: the system clipboard (platform module only); spec 01.3 names arboard. Without
+# `image-data`, which would pull a second copy of the image crate
+arboard = { version = "3.7.0", default-features = false }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 
 [profile.release]
