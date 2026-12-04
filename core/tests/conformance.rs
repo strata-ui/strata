@@ -653,6 +653,10 @@ impl Writer {
                     v[2] = offset;
                     v[3] = len;
                 }
+                // text_caret_rect: u32[0] code point index
+                if let Some(index) = op.get("index") {
+                    v[0] = u32::try_from(index.as_u64().unwrap()).unwrap();
+                }
                 // property_value: u32[0] property ID
                 if op.get("prop").is_some() {
                     v[0] = u32::from(prop(op).id);

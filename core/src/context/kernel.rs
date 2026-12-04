@@ -1279,7 +1279,7 @@ impl Kernel {
     }
 
     fn query(&mut self, batch: &Batch, r: Record) {
-        if self.defer_query(r.a, r.node, r.b, [r.v_f32(0), r.v_f32(1)]) {
+        if self.defer_query(r.a, r.node, r.b, [r.v_f32(0), r.v_f32(1)], r.v_u32(0)) {
             return;
         }
         let mut e = Event::new(event_type::QUERY_RESULT);
@@ -1336,6 +1336,16 @@ impl Kernel {
                     None if text.is_none() => e.a = enums::query_status::FAILED,
                     None => e.a = enums::query_status::NOT_FOUND,
                 }
+            }
+            // spec 09.3: the ParamList of a registered template
+            query_kind::TEMPLATE_INFO => match self.template_file(r.node) {
+                Some(file) => e.data = resources::template_info(r.node, &file),
+                None => e.a = enums::query_status::NOT_FOUND,
+            },
+            // spec 09.3: the families the text engine finds, as a StringList
+            query_kind::FONT_FAMILIES => {
+                let list = formats::encode_string_list(&self.font_families());
+                e.data = Some(Payload::plain(&list));
             }
             _ => e.a = enums::query_status::UNSUPPORTED,
         }

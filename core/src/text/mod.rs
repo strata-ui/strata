@@ -13,7 +13,9 @@ mod editor;
 
 pub use editor::{Edit, EditView, Editors, Motion};
 
+use parley::editing::Cursor;
 use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::layout::{Affinity, Cluster, ClusterSide};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
     LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
@@ -162,6 +164,44 @@ fn bounded(text: &str) -> &str {
     &text[..end]
 }
 
+/// `text_hit_test` (spec 09.3): the code point of the cluster at `point` in `layout` of
+/// `text`, and 1 when the point lies on its trailing half (after it), else 0.
+fn hit_of<B: parley::Brush>(layout: &Layout<B>, text: &str, point: [f32; 2]) -> (u32, u32) {
+    let code_point = |byte: usize| {
+        let before = text
+            .get(..byte.min(text.len()))
+            .map_or(0, |t| t.chars().count());
+        u32::try_from(before).unwrap_or(u32::MAX)
+    };
+    match Cluster::from_point(layout, point[0], point[1]) {
+        Some((cluster, side)) => {
+            // the trailing half is the right one in left-to-right text, the left in RTL
+            let after = (side == ClusterSide::Right) != cluster.is_rtl();
+            (code_point(cluster.text_range().start), u32::from(after))
+        }
+        // no text: before the (absent) first character
+        None => (code_point(text.len()), 0),
+    }
+}
+
+/// `text_caret_rect` (spec 09.3): the caret before code point `index` of `text` in `layout`,
+/// as x, y, width and height; past the end, after the last character.
+fn caret_of<B: parley::Brush>(layout: &Layout<B>, text: &str, index: u32) -> [f32; 4] {
+    let byte = text
+        .char_indices()
+        .nth(index as usize)
+        .map_or(text.len(), |(i, _)| i);
+    let b = Cursor::from_byte_index(layout, byte, Affinity::Downstream).geometry(layout, 1.0);
+    #[expect(clippy::cast_possible_truncation, reason = "text geometry fits f32")]
+    let rect = [
+        b.x0 as f32,
+        b.y0 as f32,
+        (b.x1 - b.x0) as f32,
+        (b.y1 - b.y0) as f32,
+    ];
+    rect
+}
+
 impl TextEngine {
     /// A text engine; `system_fonts` adds installed fonts (never in headless mode).
     pub fn new(system_fonts: bool) -> Self {
@@ -307,6 +347,48 @@ impl TextEngine {
             shaped.broken_for = Some(key);
         }
         &shaped.layout
+    }
+
+    /// `text_hit_test` (spec 09.3): the code point at `point` (relative to the content box)
+    /// in the text of `node` laid out at `width`, and whether the point lies after it (1) or
+    /// before it (0).
+    pub fn hit_test(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+        point: [f32; 2],
+    ) -> (u32, u32) {
+        let layout = self.layout(node, text, style, Some(width));
+        hit_of(layout, bounded(text), point)
+    }
+
+    /// `text_caret_rect` (spec 09.3): the caret before code point `index` of the text of
+    /// `node` laid out at `width`, as x, y, width and height relative to the content box.
+    pub fn caret_rect(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+        index: u32,
+    ) -> [f32; 4] {
+        let layout = self.layout(node, text, style, Some(width));
+        caret_of(layout, bounded(text), index)
+    }
+
+    /// `font_families` (spec 09.3): every family the text engine knows, sorted, once each.
+    pub fn family_names(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .fonts
+            .collection
+            .family_names()
+            .map(str::to_owned)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// Size of the text of `node` with lines broken at `width`.

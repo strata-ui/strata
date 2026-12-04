@@ -396,14 +396,7 @@ impl Kernel {
         e.b = request;
         e.v[0] = button;
         if !paths.is_empty() {
-            // spec 04.4 StringList: count, then length, bytes and padding per entry
-            let mut list = Vec::new();
-            list.extend(u32::try_from(paths.len()).unwrap_or(0).to_le_bytes());
-            for p in paths {
-                list.extend(u32::try_from(p.len()).unwrap_or(0).to_le_bytes());
-                list.extend(p.as_bytes());
-                list.resize(list.len().next_multiple_of(4), 0);
-            }
+            let list = crate::parser::formats::encode_string_list(paths);
             e.data = Some(Payload::plain(&list));
         }
         self.events.push(e);
