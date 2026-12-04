@@ -528,7 +528,7 @@ class App:
         self._closed: set[int] = set()
         self._had_windows = False
         self._dirty = True
-        self._running = False
+        self._stopped = False
         self._batch_ids = itertools.count(1)
         if isinstance(root, Component):
             root.owner = self
@@ -695,13 +695,12 @@ class App:
         self.dispatch(self.context.frame(0 if self._pending else timeout_ms))
 
     def run(self) -> None:
-        """Runs until `quit` or until every window is closed (blocking)."""
-        self._running = True
-        try:
-            while self._running:
-                self.step(-1)
-        finally:
-            self._running = False
+        """Runs until `quit` or until every window is closed (blocking).
+
+        After an earlier `quit`, or with every window already gone, it returns at once.
+        """
+        while not self._stopped:
+            self.step(-1)
 
     async def run_async(self) -> None:
         """Runs inside `asyncio` (spec 23.6).
@@ -710,13 +709,9 @@ class App:
         loop gets one pass.
         """
         loop = asyncio.get_running_loop()
-        self._running = True
-        try:
-            while self._running:
-                self.step(_asyncio_timeout(loop))
-                await asyncio.sleep(0)
-        finally:
-            self._running = False
+        while not self._stopped:
+            self.step(_asyncio_timeout(loop))
+            await asyncio.sleep(0)
 
     async def query_async(
         self, kind: int, node: int = 0, v: tuple[int, int, int, int] = (0, 0, 0, 0)
@@ -725,8 +720,8 @@ class App:
         return await asyncio.wrap_future(self.query(kind, node, v))
 
     def quit(self) -> None:
-        """Ends `run` or `run_async` after the current frame."""
-        self._running = False
+        """Ends `run` or `run_async` after the current frame, or makes a later one return."""
+        self._stopped = True
 
     def close(self) -> None:
         """Shuts the context down."""
