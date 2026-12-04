@@ -2,7 +2,7 @@ strata-template version=1
 
 // Badge (spec 21.4): label, tone (neutral, accent, success, warning, danger)
 template "Badge" {
-    role "status"
+    role "label"
     param "label" type="string" default="" id=0x8220
     param "tone" type="string" default="neutral" id=0x8221
     param "removable" type="bool" default=#false id=0x8222

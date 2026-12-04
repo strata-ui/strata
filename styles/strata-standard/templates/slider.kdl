@@ -8,29 +8,38 @@ template "Slider" {
     param "max" type="f32" default=1 id=0x81C2
     param "step" type="f32" default=0 id=0x81C3
     param "orientation" type="string" default="horizontal" id=0x81C4
-    param "disabled" type="bool" default=#false id=0x81C5
+    param "disabled" type="bool" default=#false id=0xC002
+    // the axis follows `orientation`
     behavior "drag_value" param="value" track="track"
 
     root {
-        set width="200px" height="20px" align_items="center" cursor="pointer"
+        set width="200px" height="20px" align_items="center" justify_content="center" cursor="pointer"
         bind disabled="disabled"
         bind width="orientation == 'vertical' ? 20 : 200"
         bind height="orientation == 'vertical' ? 200 : 20"
+        bind flex_direction="orientation == 'vertical' ? 'column' : 'row'"
 
         node "box" part="track" {
-            set flex_grow=1 height="4px" corner_radius="token(radius/full)" background_color="token(border/default)"
-            set flex_direction="row" align_items="center"
+            set flex_grow=1 corner_radius="token(radius/full)" background_color="token(border/default)"
+            set align_items="center"
             set outline_width="2px" outline_offset="6px" outline_color="token(focus/ring)" when="focus_visible"
+            bind width="orientation == 'vertical' ? 4 : 'auto'"
+            bind height="orientation == 'vertical' ? 'auto' : 4"
+            // vertical: the minimum at the bottom
+            bind flex_direction="orientation == 'vertical' ? 'column_reverse' : 'row'"
 
             node "box" part="fill" {
-                set height="4px" corner_radius="token(radius/full)" background_color="token(accent/default)"
-                bind width="percent(max > min ? clamp((value - min) / (max - min), 0, 1) * 100 : 0)"
+                set corner_radius="token(radius/full)" background_color="token(accent/default)" flex_shrink=0
+                bind width="orientation == 'vertical' ? 4 : percent(max > min ? clamp((value - min) / (max - min), 0, 1) * 100 : 0)"
+                bind height="orientation == 'vertical' ? percent(max > min ? clamp((value - min) / (max - min), 0, 1) * 100 : 0) : 4"
             }
             node "box" part="thumb" {
-                set width="16px" height="16px" margin_left="-8px" corner_radius="token(radius/full)"
+                set width="16px" height="16px" corner_radius="token(radius/full)" flex_shrink=0
                 set background_color="#FFFFFF" border_width="1px" border_color="token(border/strong)"
                 set box_shadow="token(shadow/sm)"
                 set border_color="token(accent/default)" when="hover"
+                bind margin_left="orientation == 'vertical' ? 0 : -8"
+                bind margin_bottom="orientation == 'vertical' ? -8 : 0"
             }
         }
     }

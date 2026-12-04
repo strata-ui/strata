@@ -19,7 +19,7 @@ template "Tag" {
             bind text="label"
         }
         node "template" use="TagRemove" part="remove" {
-            bind visible="removable"
+            bind display="removable ? 'flex' : 'none'"
         }
     }
 }

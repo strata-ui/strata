@@ -590,8 +590,8 @@ tokens {
     }
 
     /// spec 21.4: every widget of the standard style compiles, is named as in the manifest,
-    /// has the main parameters of the table and fixed IDs below 0xC000 that no other widget
-    /// uses.
+    /// has the parameters of the table with fixed IDs below 0xC000 and its own from 0xC000 on,
+    /// none used by another widget.
     #[test]
     fn the_standard_widgets_compile_with_their_parameters() {
         let dir =
@@ -607,21 +607,6 @@ tokens {
                 .unwrap_or_else(|e| panic!("{}: {}", w.file, e.0));
             let t = file.templates.first().unwrap();
             assert_eq!(t.name, w.name, "{}", w.file);
-            for p in &t.params {
-                assert!(
-                    (0x8000..0xC000).contains(&p.id),
-                    "{}: {} has ID {:#x}",
-                    w.name,
-                    p.name,
-                    p.id
-                );
-                assert!(
-                    ids.insert(p.id, (w.name.clone(), p.name.clone())).is_none(),
-                    "{}: ID {:#x} taken",
-                    w.name,
-                    p.id
-                );
-            }
             let names: Vec<&str> = t.params.iter().map(|p| p.name.as_str()).collect();
             let main: &[&str] = match w.name.as_str() {
                 "Button" => &["label", "icon", "variant", "size", "disabled"],
@@ -631,7 +616,15 @@ tokens {
                 "RadioGroup" => &["value", "orientation"],
                 "Slider" => &["value", "min", "max", "step", "orientation"],
                 "ProgressBar" => &["value", "label", "show_value"],
-                "TextField" => &["value", "label", "placeholder", "kind", "error", "help"],
+                "TextField" => &[
+                    "value",
+                    "label",
+                    "placeholder",
+                    "kind",
+                    "error",
+                    "help",
+                    "leading_icon",
+                ],
                 "Badge" | "Tag" => &["label", "tone", "removable"],
                 "Card" => &["title"],
                 "Divider" => &["orientation"],
@@ -644,6 +637,23 @@ tokens {
             };
             for m in main {
                 assert!(names.contains(m), "{} lacks `{m}`", w.name);
+            }
+            // the table's parameters have fixed IDs below 0xC000, a style's own from 0xC000 on
+            for p in &t.params {
+                let fixed = main.contains(&p.name.as_str());
+                assert!(
+                    fixed == (0x8000..0xC000).contains(&p.id) && p.id >= 0x8000,
+                    "{}: {} has ID {:#x}",
+                    w.name,
+                    p.name,
+                    p.id
+                );
+                assert!(
+                    ids.insert(p.id, (w.name.clone(), p.name.clone())).is_none(),
+                    "{}: ID {:#x} taken",
+                    w.name,
+                    p.id
+                );
             }
         }
     }

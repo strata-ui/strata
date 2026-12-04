@@ -16,12 +16,12 @@ template "ProgressBar" {
             node "text" part="label" {
                 set style="token(type/label)" color="token(text/primary)"
                 bind text="label"
-                bind visible="len(label) > 0"
+                bind display="(len(label) > 0) ? 'flex' : 'none'"
             }
             node "text" part="value" {
                 set style="token(type/caption)" color="token(text/secondary)"
                 bind text="format('{}%', clamp(value, 0, 1) * 100)"
-                bind visible="show_value && value == value"
+                bind display="(show_value && value == value) ? 'flex' : 'none'"
             }
         }
         node "box" part="track" {

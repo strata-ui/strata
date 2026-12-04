@@ -5,7 +5,8 @@ template "Radio" {
     role "radio"
     param "label" type="string" default="" id=0x8160
     param "value" type="string" default="" id=0x8161
-    param "disabled" type="bool" default=#false id=0x8162
+    param "disabled" type="bool" default=#false id=0xC000
+    behavior "focusable"
     behavior "choice"
 
     root {

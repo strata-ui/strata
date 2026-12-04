@@ -266,6 +266,13 @@ impl Kernel {
         let Some(facts) = self.instance_facts(id) else {
             return out;
         };
+        // the `orientation` of a widget is the `axis` of its behavior
+        if setting(settings, "axis").is_none()
+            && let Some((_, Fixed::Bytes(b))) =
+                facts.params.iter().find(|(p, _)| p.name == "orientation")
+        {
+            out.push(("axis".to_owned(), String::from_utf8_lossy(b).into_owned()));
+        }
         for key in ["min", "max", "step"] {
             if setting(settings, key).is_some() {
                 continue;
@@ -280,6 +287,20 @@ impl Kernel {
             }
         }
         out
+    }
+
+    /// Whether a click on `path` may trigger instance `id`: true unless one of its
+    /// `press`, `toggle` or `disclosure` behaviors names a `part` that `path` misses.
+    pub(super) fn pointer_part_hit(&self, id: u32, path: &[u32]) -> bool {
+        let Some(facts) = self.instance_facts(id) else {
+            return true;
+        };
+        facts
+            .behaviors
+            .iter()
+            .filter(|b| matches!(b.name.as_str(), "press" | "toggle" | "disclosure"))
+            .filter_map(|b| setting(&b.settings, "part"))
+            .all(|part| self.part_node(id, part).is_some_and(|n| path.contains(&n)))
     }
 
     /// A choice's value: its `value` setting, else the instance's parameter `value` (the
@@ -309,6 +330,9 @@ impl Kernel {
         };
         let mine = self.choice_value(id, settings);
         let mine = mine.as_str();
+        if mine.is_empty() {
+            return false;
+        }
         match (&value, ty) {
             (Fixed::Bytes(b), _) => b.as_slice() == mine.as_bytes(),
             (Fixed::Words(w), ParamType::Enum(e)) => {
