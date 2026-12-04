@@ -38,6 +38,8 @@ pub struct LoadJob {
     pub kind: u32,
     /// The data.
     pub source: Source,
+    /// Keep the bytes read for a recording (spec 27.5 entry kind 4).
+    pub keep_bytes: bool,
 }
 
 /// What the loader reports back.
@@ -49,6 +51,9 @@ pub struct LoadResult {
     pub generation: u64,
     /// The outcome.
     pub result: Result<Loaded, LoadError>,
+    /// For a job with `keep_bytes` and a path or URL: that path or URL and the bytes read,
+    /// `None` when they could not be read.
+    pub read: Option<(String, Option<Arc<[u8]>>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +162,7 @@ impl Kernel {
                 generation,
                 kind: r.a,
                 source,
+                keep_bytes: false,
             });
         }
         Ok(())

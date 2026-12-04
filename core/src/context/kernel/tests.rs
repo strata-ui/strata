@@ -1043,3 +1043,26 @@ fn semantics_of_embedded_windows_go_out_for_win32_surfaces_only() {
     k.apply(&Batch::new(&b.bytes()).unwrap());
     assert!(k.take_platform_ops().contains(&WindowOp::Detach(1)));
 }
+
+/// spec 27.4: a recording marks the records that carry password text as they are applied,
+/// so the order inside a batch counts; the node stays secret for the session.
+#[test]
+fn recording_marks_password_records_as_they_are_applied() {
+    let mut k = kernel();
+    k.start_recording();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(2, nt::INPUT)
+        .set_text(2, prop::VALUE, "before")
+        .set(
+            2,
+            prop::INPUT_KIND,
+            0,
+            [enums::input_kind::PASSWORD, 0, 0, 0],
+        )
+        .set_text(2, prop::VALUE, "hunter2");
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert_eq!(k.secret_records(), [false, false, false, true]);
+    assert!(k.secret_node(2));
+    assert!(!k.secret_node(3));
+}
