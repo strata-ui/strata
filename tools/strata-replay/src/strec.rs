@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use strata::context::record::{MAGIC, VERSION, kind};
+use strata::context::record::{MAGIC, UNREADABLE, VERSION, kind};
 use strata::schema::enums::resource_flags;
 use strata::schema::opcode;
 
@@ -25,7 +25,8 @@ pub(crate) enum Entry {
     Resource {
         id: u32,
         path: String,
-        content: Vec<u8>,
+        /// `None` when the core could not read the resource.
+        content: Option<Vec<u8>>,
     },
 }
 
@@ -80,16 +81,17 @@ impl Recording {
                 },
                 kind::RESOURCE => {
                     let id = u32_at(data, 0).ok_or("resource entry without an ID")?;
-                    let path_len = u32_at(data, 4)
-                        .and_then(|l| usize::try_from(l).ok())
-                        .ok_or("resource entry without a path length")?;
+                    let word = u32_at(data, 4).ok_or("resource entry without a path length")?;
+                    let path_len = usize::try_from(word & !UNREADABLE)
+                        .map_err(|_| "resource path length out of range")?;
                     let path = data
                         .get(8..8 + path_len)
                         .ok_or("resource entry shorter than its path")?;
                     Entry::Resource {
                         id,
                         path: String::from_utf8_lossy(path).into_owned(),
-                        content: data.get(8 + path_len..).unwrap_or_default().to_vec(),
+                        content: (word & UNREADABLE == 0)
+                            .then(|| data.get(8 + path_len..).unwrap_or_default().to_vec()),
                     }
                 }
                 // entry kinds of later versions are skipped
@@ -117,7 +119,7 @@ impl Recording {
 /// inline resource: flag cleared, content appended to the data area, `DataRef` pointed at it.
 pub(crate) fn inline_resources(
     buffer: &[u8],
-    content: &mut HashMap<u32, VecDeque<Vec<u8>>>,
+    content: &mut HashMap<u32, VecDeque<Option<Vec<u8>>>>,
 ) -> Vec<u8> {
     let mut out = buffer.to_vec();
     let Some(count) = u32_at(buffer, 8).and_then(|c| usize::try_from(c).ok()) else {
@@ -136,7 +138,9 @@ pub(crate) fn inline_resources(
         if op != Some(opcode::RESOURCE_CREATE) || flags & by_reference == 0 {
             continue;
         }
-        let Some(data) = content.get_mut(&id).and_then(VecDeque::pop_front) else {
+        // one entry per load, in load order; an unreadable one stays a path and fails the
+        // same way when replayed
+        let Some(Some(data)) = content.get_mut(&id).and_then(VecDeque::pop_front) else {
             continue;
         };
         out.resize(out.len().next_multiple_of(4), 0);
@@ -191,7 +195,10 @@ mod tests {
 
     #[test]
     fn recorded_content_replaces_the_path() {
-        let mut content = HashMap::from([(9, VecDeque::from([b"PNGDATA".to_vec()]))]);
+        let mut content = HashMap::from([(9, VecDeque::from([None, Some(b"PNGDATA".to_vec())]))]);
+        // the first load was unreadable: the buffer stays as it was
+        let first = command_buffer(b"/gone/icon.png");
+        assert_eq!(inline_resources(&first, &mut content), first);
         let out = inline_resources(&command_buffer(b"/gone/icon.png"), &mut content);
         let batch = strata::parser::Batch::new(&out).ok();
         let record = batch.as_ref().and_then(|b| b.records().next());

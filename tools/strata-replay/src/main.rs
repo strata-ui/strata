@@ -46,23 +46,32 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
     Ok(out)
 }
 
-/// Error diagnostics in an event buffer (spec 24).
-fn errors_in(buffer: &[u8]) -> usize {
-    let count = buffer
-        .get(8..12)
-        .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
-    (0..usize::try_from(count).unwrap_or(0))
-        .filter(|i| {
-            let at = 32 + 32 * i;
-            let ty = buffer
-                .get(at..at + 2)
-                .map(|w| u16::from_le_bytes([w[0], w[1]]));
-            let sub = buffer
-                .get(at + 2..at + 4)
-                .map(|w| u16::from_le_bytes([w[0], w[1]]));
-            ty == Some(event_type::DIAGNOSTIC) && sub.map(u32::from) == Some(severity::ERROR)
-        })
-        .count()
+/// Error diagnostics (spec 24) by node and code, counted.
+type Errors = HashMap<(u32, u32), usize>;
+
+/// Adds the error diagnostics of an event buffer to `errors`.
+fn count_errors(buffer: &[u8], errors: &mut Errors) {
+    let word = |at: usize| {
+        buffer
+            .get(at..at + 4)
+            .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+    };
+    for i in 0..usize::try_from(word(8)).unwrap_or(0) {
+        let at = 32 + 32 * i;
+        let head = word(at);
+        let (ty, sub) = (head & 0xFFFF, head >> 16);
+        if ty == u32::from(event_type::DIAGNOSTIC) && sub == severity::ERROR {
+            *errors.entry((word(at + 4), word(at + 8))).or_default() += 1;
+        }
+    }
+}
+
+/// Errors of the replay the recording did not have (by node and code).
+fn new_errors(replayed: &Errors, recorded: &Errors) -> usize {
+    replayed
+        .iter()
+        .map(|(key, n)| n.saturating_sub(recorded.get(key).copied().unwrap_or(0)))
+        .sum()
 }
 
 fn config(recording: &Recording, headless: bool) -> Result<Config, String> {
@@ -84,6 +93,11 @@ fn config(recording: &Recording, headless: bool) -> Result<Config, String> {
         app_name: text("app_name").unwrap_or_else(|| "Replay".to_owned()),
         app_version: text("app_version"),
         resource_root: text("resource_root"),
+        renderer: json
+            .get("renderer")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|r| u32::try_from(r).ok())
+            .unwrap_or(0),
         ..Config::default()
     })
 }
@@ -97,28 +111,37 @@ fn replay(options: &Options) -> Result<bool, String> {
     let recording = Recording::parse(&bytes)?;
     let context = Context::new(&config(&recording, options.headless)?)
         .map_err(|e| format!("the core refused the configuration: {e:?}"))?;
-    let mut resources: HashMap<u32, VecDeque<Vec<u8>>> = HashMap::new();
+    let mut resources: HashMap<u32, VecDeque<Option<Vec<u8>>>> = HashMap::new();
     for entry in &recording.entries {
         if let Entry::Resource { id, content, .. } = entry {
             resources.entry(*id).or_default().push_back(content.clone());
         }
     }
-    let recorded_errors: usize = recording
-        .entries
-        .iter()
-        .map(|e| match e {
-            Entry::Events { buffer, .. } => errors_in(buffer),
-            _ => 0,
-        })
-        .sum();
+    let mut recorded_errors = Errors::new();
+    for entry in &recording.entries {
+        if let Entry::Events { buffer } = entry {
+            count_errors(buffer, &mut recorded_errors);
+        }
+    }
     let mut events = vec![0; EVENT_BUFFER];
-    let (mut commands, mut errors, mut buffers) = (0usize, 0usize, 0usize);
-    let mut frame = |context: &Context, errors: &mut usize, buffers: &mut usize| {
-        if let Ok(out) = context.frame(0, &mut events)
-            && out.events > 0
-        {
-            *buffers += 1;
-            *errors += errors_in(events.get(..out.written).unwrap_or(&[]));
+    let (mut commands, mut buffers) = (0usize, 0usize);
+    let mut errors = Errors::new();
+    let mut frame = |context: &Context, errors: &mut Errors, buffers: &mut usize| {
+        loop {
+            match context.frame(0, &mut events) {
+                Ok(out) => {
+                    if out.events > 0 {
+                        *buffers += 1;
+                        count_errors(events.get(..out.written).unwrap_or(&[]), errors);
+                    }
+                    return Ok(());
+                }
+                // an event larger than the buffer: a larger one takes it (spec 02.2)
+                Err(strata::Error::InvalidArgument) if events.len() < (256 << 20) => {
+                    events.resize(events.len() * 2, 0);
+                }
+                Err(e) => return Err(format!("frame failed: {e:?}")),
+            }
         }
     };
     let start = Instant::now();
@@ -130,7 +153,7 @@ fn replay(options: &Options) -> Result<bool, String> {
             // windows replay in recorded time, so a person can watch
             let due = start + Duration::from_micros(*time_us);
             while Instant::now() < due {
-                frame(&context, &mut errors, &mut buffers);
+                frame(&context, &mut errors, &mut buffers)?;
                 std::thread::sleep(Duration::from_millis(2).min(due - Instant::now()));
             }
         }
@@ -139,17 +162,19 @@ fn replay(options: &Options) -> Result<bool, String> {
             .submit(&buffer)
             .map_err(|e| format!("command buffer {commands} refused: {e:?}"))?;
         commands += 1;
-        frame(&context, &mut errors, &mut buffers);
+        frame(&context, &mut errors, &mut buffers)?;
     }
     for _ in 0..SETTLE_FRAMES {
-        frame(&context, &mut errors, &mut buffers);
+        frame(&context, &mut errors, &mut buffers)?;
     }
     let _ = context.shutdown();
+    let new = new_errors(&errors, &recorded_errors);
     log(&format!(
-        "replayed {commands} command buffers; {buffers} event buffers; {errors} error \
-         diagnostics (the recording had {recorded_errors})"
+        "replayed {commands} command buffers; {buffers} event buffers; {} error \
+         diagnostics, {new} of them not in the recording",
+        errors.values().sum::<usize>()
     ));
-    Ok(errors <= recorded_errors)
+    Ok(new == 0)
 }
 
 #[expect(
@@ -171,5 +196,19 @@ fn main() -> ExitCode {
             log(&message);
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Errors, new_errors};
+
+    #[test]
+    fn only_errors_the_recording_did_not_have_count() {
+        let recorded = Errors::from([((5, 3), 1)]);
+        assert_eq!(new_errors(&Errors::from([((5, 3), 1)]), &recorded), 0);
+        // the same number of errors, but another one
+        assert_eq!(new_errors(&Errors::from([((6, 3), 1)]), &recorded), 1);
+        assert_eq!(new_errors(&Errors::from([((5, 3), 3)]), &recorded), 2);
     }
 }

@@ -126,15 +126,24 @@ fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
 }
 
 fn run(root: Option<&Path>, job: &LoadJob) -> LoadResult {
+    let bytes = read(root, &job.source);
+    // what a recording needs to replay without the file (spec 27.5)
+    let read_back = match &job.source {
+        Source::Path(p) | Source::Url(p) if job.keep_bytes => {
+            Some((p.clone(), bytes.as_ref().ok().map(Arc::clone)))
+        }
+        _ => None,
+    };
     // a decoder that panics must not take the context down (rule N6)
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        read(root, &job.source).and_then(|bytes| resource::decode(job.kind, &bytes))
+        bytes.and_then(|bytes| resource::decode(job.kind, &bytes))
     }))
     .unwrap_or_else(|_| Err(LoadError::Decode("the decoder failed".into())));
     LoadResult {
         id: job.id,
         generation: job.generation,
         result,
+        read: read_back,
     }
 }
 
@@ -150,11 +159,6 @@ impl Loader {
             waker,
             in_flight: std::sync::atomic::AtomicUsize::new(0),
         }
-    }
-
-    /// The bytes of a resource source as the loader would read them (recording, spec 27.5).
-    pub(super) fn read_source(&self, source: &Source) -> Option<Arc<[u8]>> {
-        read(self.root.as_deref(), source).ok()
     }
 
     /// Starts jobs; with a worker the results arrive later through [`Loader::finished`].
@@ -278,12 +282,14 @@ mod tests {
                     generation: 1,
                     kind: resource_kind::IMAGE,
                     source: Source::Path("one.png".into()),
+                    keep_bytes: false,
                 },
                 LoadJob {
                     id: 2,
                     generation: 2,
                     kind: resource_kind::IMAGE,
                     source: Source::Url("https://example.invalid/x.png".into()),
+                    keep_bytes: false,
                 },
             ],
             &mut now,
