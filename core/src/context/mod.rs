@@ -475,11 +475,15 @@ impl Context {
             .endpoint
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if access == checked::FALSE {
+        // spec 18.7 `mixed` asks the user for every connection; without that dialog yet,
+        // the endpoint stays closed, as with `false`
+        if access != checked::TRUE {
             *slot = None;
             return;
         }
         if slot.is_none() {
+            // `None` again while an earlier endpoint of this process is still going away;
+            // the next frame tries again
             *slot = Endpoint::start(&self.shared.names.0, self.shared.waker.clone());
         }
         let Some(endpoint) = slot.as_ref() else {
@@ -491,15 +495,6 @@ impl Context {
         };
         for event in endpoint.take() {
             match event {
-                // spec 18.7 `mixed` asks the user first; without that dialog yet, no client
-                // gets in
-                AgentEvent::Opened(connection) if access == checked::MIXED => {
-                    endpoint.send(
-                        connection,
-                        "{\"jsonrpc\":\"2.0\",\"method\":\"strata.denied\",\"params\":{\"reason\":\"agent_access mixed needs the permission dialog, which this build lacks\"}}".to_owned(),
-                    );
-                    endpoint.close(connection);
-                }
                 AgentEvent::Opened(_) => {}
                 AgentEvent::Line(connection, line) => {
                     if let Some(answer) = kernel.agent_request(connection, &line, info) {

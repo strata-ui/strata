@@ -1155,6 +1155,8 @@ fn the_agent_protocol_answers_from_the_semantics_tree() {
     assert_eq!(unknown["error"]["code"], -32601);
     let bad = k.agent_request(1, "{not json", info).unwrap_or_default();
     assert!(bad.contains("-32700"), "{bad}");
+    let batch = k.agent_request(1, "[]", info).unwrap_or_default();
+    assert!(batch.contains("-32600"), "{batch}");
     // a notification (no id) gets no answer
     assert!(
         k.agent_request(1, r#"{"jsonrpc":"2.0","method":"tree.subscribe"}"#, info)
