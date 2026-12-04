@@ -33,22 +33,24 @@ impl Tracer {
     /// A complete event (`ph: X`) from `begin` to now; `false` when writing failed.
     pub(super) fn span(&mut self, name: &str, begin: Instant) -> bool {
         let (ts, end) = (self.micros(begin), self.micros(Instant::now()));
-        writeln!(
-            self.out,
-            "{{\"name\":\"{name}\",\"cat\":\"frame\",\"ph\":\"X\",\"ts\":{ts},\"dur\":{},\"pid\":1,\"tid\":1}},",
-            end.saturating_sub(ts)
-        )
-        .is_ok()
+        let dur = end.saturating_sub(ts);
+        self.record(&format!(
+            "{{\"name\":\"{name}\",\"cat\":\"frame\",\"ph\":\"X\",\"ts\":{ts},\"dur\":{dur},\"pid\":1,\"tid\":1}},\n"
+        ))
+    }
+
+    /// One whole record per write: the buffer writes it out in one piece, so a crash leaves
+    /// whole records only.
+    fn record(&mut self, line: &str) -> bool {
+        self.out.write_all(line.as_bytes()).is_ok()
     }
 
     /// A counter event (`ph: C`), e.g. the number of events a frame delivered.
     pub(super) fn counter(&mut self, name: &str, value: u64) -> bool {
         let ts = self.micros(Instant::now());
-        writeln!(
-            self.out,
-            "{{\"name\":\"{name}\",\"ph\":\"C\",\"ts\":{ts},\"pid\":1,\"args\":{{\"value\":{value}}}}},"
-        )
-        .is_ok()
+        self.record(&format!(
+            "{{\"name\":\"{name}\",\"ph\":\"C\",\"ts\":{ts},\"pid\":1,\"args\":{{\"value\":{value}}}}},\n"
+        ))
     }
 
     /// Flushes what was written, at the end of a frame.
@@ -65,7 +67,9 @@ mod tests {
     #[test]
     fn a_trace_is_a_json_array_of_complete_events() {
         let path = std::env::temp_dir().join(format!("strata-trace-{}.json", std::process::id()));
-        let Some(mut trace) = Tracer::create(&path.to_string_lossy()) else {
+        let trace = Tracer::create(&path.to_string_lossy());
+        assert!(trace.is_some(), "cannot create {}", path.display());
+        let Some(mut trace) = trace else {
             return;
         };
         assert!(trace.span("layout", Instant::now()));
