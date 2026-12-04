@@ -28,6 +28,32 @@ use std::thread;
 use policy::Policy;
 use session::Options;
 
+/// At most this many connections at once: each holds a process.
+const MAX_CONNECTIONS: usize = 64;
+
+static CONNECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of [`MAX_CONNECTIONS`]; given back when dropped.
+struct Slot;
+
+impl Slot {
+    fn take() -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        CONNECTIONS
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_CONNECTIONS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        CONNECTIONS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
 /// The child learns the token through the environment, not the command line, which other
 /// users of the machine can read.
 const TOKEN_ENV: &str = "STRATA_HOST_TOKEN";
@@ -141,6 +167,13 @@ fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
         let Ok(stream) = stream else { continue };
         // spec 20.3: TCP_NODELAY
         let _ = stream.set_nodelay(true);
+        let Some(slot) = Slot::take() else {
+            log("too many connections; refused one");
+            continue;
+        };
+        let (Ok(reader), Ok(closer)) = (stream.try_clone(), stream.try_clone()) else {
+            continue;
+        };
         let child = match spawn_child(args, true, Some(&token)) {
             Ok(child) => child,
             Err(e) => {
@@ -148,16 +181,11 @@ fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
                 continue;
             }
         };
-        let Ok(reader) = stream.try_clone() else {
-            continue;
-        };
         thread::spawn(move || {
-            let closer = stream.try_clone();
             relay(reader, stream, child, move || {
-                if let Ok(s) = closer {
-                    let _ = TcpStream::shutdown(&s, Shutdown::Both);
-                }
+                let _ = TcpStream::shutdown(&closer, Shutdown::Both);
             });
+            drop(slot);
         });
     }
     Ok(())
@@ -168,15 +196,45 @@ fn serve_unix(path: &str, args: &Args) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
+
     let token = args.token_file.as_ref().map(read_token).transpose()?;
-    let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path).map_err(|e| format!("cannot listen on {path}: {e}"))?;
-    // spec 20.3: the socket belongs to the current user only
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("cannot restrict {path}: {e}"))?;
+    // only an old socket is replaced, never another file
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(_) => return Err(format!("{path} exists and is no socket")),
+        Err(_) => {}
+    }
+    // spec 20.3: the socket belongs to the current user only. It is made in a private
+    // directory and gets 0600 there, so no other user can connect before the mode is set.
+    let target = std::path::Path::new(path);
+    let private = target.with_file_name(format!(".strata-host-{}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&private)
+        .map_err(|e| format!("cannot create {}: {e}", private.display()))?;
+    let staged = private.join("socket");
+    let listener = UnixListener::bind(&staged)
+        .and_then(|l| {
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::rename(&staged, target)?;
+            Ok(l)
+        })
+        .map_err(|e| format!("cannot listen on {path}: {e}"));
+    let _ = std::fs::remove_dir(&private);
+    let listener = listener?;
     log(&format!("listening on unix:{path}"));
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
+        let Some(slot) = Slot::take() else {
+            log("too many connections; refused one");
+            continue;
+        };
+        let (Ok(reader), Ok(closer)) = (stream.try_clone(), stream.try_clone()) else {
+            continue;
+        };
         let child = match spawn_child(args, false, token.as_deref()) {
             Ok(child) => child,
             Err(e) => {
@@ -184,16 +242,11 @@ fn serve_unix(path: &str, args: &Args) -> Result<(), String> {
                 continue;
             }
         };
-        let Ok(reader) = stream.try_clone() else {
-            continue;
-        };
         thread::spawn(move || {
-            let closer = stream.try_clone();
             relay(reader, stream, child, move || {
-                if let Ok(s) = closer {
-                    let _ = s.shutdown(Shutdown::Both);
-                }
+                let _ = closer.shutdown(Shutdown::Both);
             });
+            drop(slot);
         });
     }
     Ok(())

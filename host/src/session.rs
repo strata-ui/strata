@@ -1,9 +1,10 @@
 //! One connection, one context (spec 20.2, 20.3): HELLO, then commands in and events out.
 
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -20,7 +21,18 @@ const PROTOCOL: u64 = 1;
 const MAX_BACKLOG: usize = 64 << 20;
 /// Spec 20.3: a connection check at least every 15 s.
 const PING_EVERY: Duration = Duration::from_secs(15);
+/// Spec 20.3: from this much undelivered event data on, the host stops taking frames, so the
+/// core keeps coalescing (spec 08) until the client reads again.
+const MAX_UNSENT: usize = 16 << 20;
+/// A frame waits at most this long, so the read-ahead limit and PING are looked at often.
+const FRAME_WAIT_MS: i32 = 250;
+/// A connection that says no HELLO in this time is closed (it holds a process).
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// HELLO is a small JSON document.
+const MAX_HELLO: u32 = 64 << 10;
 const EVENT_BUFFER: usize = 4 << 20;
+/// The event buffer grows up to this size for events that do not fit (spec 02.2).
+const MAX_EVENT_BUFFER: usize = 256 << 20;
 /// Init flags a client may ask for; embedding and the DOM backend need a host of their own.
 const CLIENT_FLAGS: u32 = init_flags::DEBUG | init_flags::HEADLESS | init_flags::NO_SYSTEM_MENU;
 
@@ -32,11 +44,53 @@ pub(crate) struct Options {
     pub(crate) policy: Policy,
 }
 
-type Output = Arc<Mutex<Box<dyn Write + Send>>>;
+/// Messages to the client, written by a thread of their own: a client that stops reading
+/// blocks that thread only, never the frame loop or the reader (spec 20.3).
+#[derive(Clone, Debug)]
+struct Output {
+    queue: Sender<(u8, Vec<u8>)>,
+    unsent: Arc<AtomicUsize>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Output {
+    fn start(mut writer: Box<dyn Write + Send>) -> (Self, JoinHandle<()>) {
+        let (queue, messages) = mpsc::channel::<(u8, Vec<u8>)>();
+        let unsent = Arc::new(AtomicUsize::new(0));
+        let gone = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (unsent, gone) = (Arc::clone(&unsent), Arc::clone(&gone));
+            thread::spawn(move || {
+                for (kind, payload) in messages {
+                    let failed = protocol::write(&mut writer, kind, &payload).is_err();
+                    unsent.fetch_sub(payload.len(), Ordering::AcqRel);
+                    if failed {
+                        gone.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            })
+        };
+        (
+            Self {
+                queue,
+                unsent,
+                gone,
+            },
+            thread,
+        )
+    }
+}
 
 fn send(output: &Output, kind: u8, payload: &[u8]) -> io::Result<()> {
-    let mut out = output.lock().unwrap_or_else(PoisonError::into_inner);
-    protocol::write(&mut *out, kind, payload)
+    if output.gone.load(Ordering::Acquire) {
+        return Err(io::ErrorKind::BrokenPipe.into());
+    }
+    output.unsent.fetch_add(payload.len(), Ordering::AcqRel);
+    output
+        .queue
+        .send((kind, payload.to_vec()))
+        .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))
 }
 
 fn refuse(output: &Output, error: &str) -> io::Result<()> {
@@ -118,24 +172,50 @@ struct Backlog {
 ///
 /// I/O errors of the connection; a refused HELLO is no error.
 pub(crate) fn serve(
-    mut input: Box<dyn Read + Send>,
+    input: Box<dyn Read + Send>,
     output: Box<dyn Write + Send>,
     options: &Options,
 ) -> io::Result<()> {
-    let output: Output = Arc::new(Mutex::new(output));
-    let Some(hello) = protocol::read(&mut input)? else {
+    let (out, writer) = Output::start(output);
+    let result = session(input, &out, options);
+    // the writer ends after the last message once every sender is gone
+    drop(out);
+    let _ = writer.join();
+    result
+}
+
+#[expect(
+    clippy::exit,
+    reason = "a connection without HELLO holds a whole process; ending it is the only way out \
+              of a blocking read"
+)]
+fn hello_deadline(said: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        thread::sleep(HELLO_TIMEOUT);
+        if !said.load(Ordering::Acquire) {
+            std::process::exit(1);
+        }
+    });
+}
+
+fn session(mut input: Box<dyn Read + Send>, output: &Output, options: &Options) -> io::Result<()> {
+    let said = Arc::new(AtomicBool::new(false));
+    hello_deadline(Arc::clone(&said));
+    let hello = protocol::read_limited(&mut input, MAX_HELLO);
+    said.store(true, Ordering::Release);
+    let Some(hello) = hello? else {
         return Ok(());
     };
     if hello.kind != kind::HELLO {
-        return refuse(&output, "the first message must be HELLO");
+        return refuse(output, "the first message must be HELLO");
     }
     let (config, warning) = match hello_config(&hello.payload, options) {
         Ok(found) => found,
-        Err(error) => return refuse(&output, &error),
+        Err(error) => return refuse(output, &error),
     };
     let context = match Context::new(&config) {
         Ok(context) => context,
-        Err(error) => return refuse(&output, &format!("the core refused: {error:?}")),
+        Err(error) => return refuse(output, &format!("the core refused: {error:?}")),
     };
     let mut ack = json!({
         "ok": true,
@@ -146,21 +226,21 @@ pub(crate) fn serve(
     if let Some(warning) = warning {
         ack["warning"] = Value::String(warning);
     }
-    send(&output, kind::HELLO_ACK, ack.to_string().as_bytes())?;
+    send(output, kind::HELLO_ACK, ack.to_string().as_bytes())?;
 
     let closed = Arc::new(AtomicBool::new(false));
     let backlog = Arc::new(Backlog::default());
     {
         let (submitter, output, closed, backlog) = (
             context.submitter(),
-            Arc::clone(&output),
+            output.clone(),
             Arc::clone(&closed),
             Arc::clone(&backlog),
         );
         let policy = options.policy.clone();
         thread::spawn(move || read_loop(input, &output, &submitter, &policy, &closed, &backlog));
     }
-    let result = frame_loop(&context, &output, &closed, &backlog);
+    let result = frame_loop(&context, output, &closed, &backlog);
     // spec 20.2: when the connection ends, the host closes all windows of its context
     let _ = context.shutdown();
     result
@@ -174,13 +254,24 @@ fn frame_loop(
 ) -> io::Result<()> {
     let mut events = vec![0; EVENT_BUFFER];
     let mut last_sent = Instant::now();
-    let wait = i32::try_from(PING_EVERY.as_millis()).unwrap_or(i32::MAX);
-    while !closed.load(Ordering::Acquire) {
-        let frame = context.frame(wait, &mut events);
-        // the frame took every batch submitted before it (spec 10.1 stage 2)
+    while !closed.load(Ordering::Acquire) && !output.gone.load(Ordering::Acquire) {
+        if output.unsent.load(Ordering::Acquire) > MAX_UNSENT {
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        let frame = context.frame(FRAME_WAIT_MS, &mut events);
+        // the frame took every batch submitted before it (spec 10.1 stage 2), QUIET ones too
         *backlog.bytes.lock().unwrap_or_else(PoisonError::into_inner) = 0;
         backlog.taken.notify_all();
-        let frame = frame.map_err(|e| io::Error::other(format!("frame failed: {e:?}")))?;
+        let frame = match frame {
+            Ok(frame) => frame,
+            // spec 02.2: an event larger than the buffer stays queued; a larger buffer takes it
+            Err(strata::Error::InvalidArgument) if events.len() < MAX_EVENT_BUFFER => {
+                events.resize(events.len() * 2, 0);
+                continue;
+            }
+            Err(e) => return Err(io::Error::other(format!("frame failed: {e:?}"))),
+        };
         if closed.load(Ordering::Acquire) {
             break;
         }

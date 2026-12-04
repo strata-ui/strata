@@ -30,17 +30,31 @@ pub(crate) struct Message {
 ///
 /// I/O errors, and `InvalidData` for a length below 4 or above [`MAX_MESSAGE`].
 pub(crate) fn read(input: &mut impl Read) -> io::Result<Option<Message>> {
+    read_limited(input, MAX_MESSAGE)
+}
+
+/// [`read`] with a smaller limit (HELLO).
+///
+/// # Errors
+///
+/// As [`read`]; a stream that ends inside the length is `UnexpectedEof`, not a clean end.
+pub(crate) fn read_limited(input: &mut impl Read, max: u32) -> io::Result<Option<Message>> {
     let mut length = [0; 4];
-    match input.read_exact(&mut length) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e),
+    let mut got = 0;
+    while got < length.len() {
+        match input.read(&mut length[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
     }
     let length = u32::from_le_bytes(length);
-    if !(4..=MAX_MESSAGE).contains(&length) {
+    if !(4..=max).contains(&length) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("message length {length} outside 4..={MAX_MESSAGE}"),
+            format!("message length {length} outside 4..={max}"),
         ));
     }
     let mut head = [0; 4];
@@ -102,5 +116,7 @@ mod tests {
         assert!(read(&mut [3, 0, 0, 0, 1, 0, 0, 0].as_slice()).is_err());
         assert!(read(&mut [9, 0, 0, 0, 3, 0, 0, 0, 1].as_slice()).is_err());
         assert!(read(&mut [0xFF, 0xFF, 0xFF, 0xFF].as_slice()).is_err());
+        // a stream that ends inside the length is cut, not a clean end
+        assert!(read(&mut [9, 0].as_slice()).is_err());
     }
 }

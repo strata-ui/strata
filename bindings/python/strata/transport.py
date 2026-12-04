@@ -36,6 +36,7 @@ _MORE = 1 << 0
 _PROTOCOL = 1
 # a frame with MORE is followed by the rest right away; this only bounds a dead host
 _MORE_WAIT_S = 10.0
+_HELLO_S = 10.0
 
 
 class _Closed:
@@ -93,7 +94,8 @@ class HostContext:
                 msg = f"{address}: only tcp:// addresses are supported"
                 raise ValueError(msg)
             hostname, _, port = address[len("tcp://") :].rpartition(":")
-            self._socket = socket.create_connection((hostname, int(port)))
+            # the handshake may not hang on a host that does not answer
+            self._socket = socket.create_connection((hostname, int(port)), timeout=_HELLO_S)
             # spec 20.3: TCP_NODELAY
             self._socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self._out = self._socket.makefile("wb")
@@ -112,17 +114,21 @@ class HostContext:
                 "flags": HEADLESS if headless else 0,
             },
         }
-        self._send(_HELLO, json.dumps(hello).encode())
-        answer = self._receive()
-        if answer is None or answer[0] != _HELLO_ACK:
+        try:
+            self._send(_HELLO, json.dumps(hello).encode())
+            answer = self._receive()
+            ack = json.loads(answer[1]) if answer is not None and answer[0] == _HELLO_ACK else {}
+        except (OSError, ValueError) as error:
             self.close()
-            msg = "strata-host did not answer HELLO"
-            raise StrataError(msg)
-        ack = json.loads(answer[1])
-        if not ack.get("ok"):
+            msg = f"strata-host did not answer HELLO: {error}"
+            raise StrataError(msg) from error
+        if not isinstance(ack, dict) or not ack.get("ok"):
             self.close()
-            msg = f"strata-host refused: {ack.get('error')}"
+            reason = ack.get("error") if isinstance(ack, dict) else None
+            msg = f"strata-host refused: {reason or 'no HELLO_ACK'}"
             raise StrataError(msg)
+        if self._socket is not None:
+            self._socket.settimeout(None)
         self.warning: str | None = ack.get("warning")
         threading.Thread(target=self._read_loop, daemon=True).start()
 
@@ -151,7 +157,8 @@ class HostContext:
                 elif kind == _CLOSE:
                     reason = payload.decode(errors="replace")
                     break
-        except OSError as error:
+        except (OSError, ValueError) as error:
+            # ValueError: the stream was closed under the reader
             reason = str(error)
         self._queue.put(_Closed(reason))
 
@@ -171,7 +178,7 @@ class HostContext:
         """Sends a batch (spec 20.3 `COMMANDS`; any thread)."""
         try:
             self._send(_COMMANDS, batch.finish())
-        except OSError as error:
+        except (OSError, ValueError) as error:
             msg = f"strata-host is gone: {error}"
             raise StrataError(msg) from error
 
@@ -195,16 +202,20 @@ class HostContext:
             self._send(_CLOSE, b"done")
         with contextlib.suppress(OSError):
             self._out.close()
-        with contextlib.suppress(OSError):
-            self._in.close()
-        if self._socket is not None:
-            self._socket.close()
+        # end the other side first: closing a reader blocked in read waits for its lock
         if self._process is not None:
             try:
                 self._process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()
+        if self._socket is not None:
+            with contextlib.suppress(OSError):
+                self._socket.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            self._in.close()
+        if self._socket is not None:
+            self._socket.close()
 
     def __enter__(self) -> HostContext:
         """The context itself."""
