@@ -228,7 +228,7 @@ fn token_value(info: &PropertyInfo, style: &Style, name: &str, mode: &str) -> Op
 }
 
 /// The font properties a typography token sets (spec 22.4).
-fn typography_values(t: &Typography) -> Vec<(u16, Value)> {
+pub(super) fn typography_values(t: &Typography) -> Vec<(u16, Value)> {
     let mut family = Vec::new();
     family.extend(u32::try_from(t.family.len()).unwrap_or(0).to_le_bytes());
     for f in &t.family {
@@ -321,7 +321,7 @@ impl Kernel {
         Ok(())
     }
 
-    fn new_node(&mut self, id: u32, node_type: NodeType) -> Result<Slot, Diagnostic> {
+    pub(super) fn new_node(&mut self, id: u32, node_type: NodeType) -> Result<Slot, Diagnostic> {
         let slot = self
             .nodes
             .create(NodeId(id), node_type)
@@ -351,7 +351,7 @@ impl Kernel {
         }
     }
 
-    fn alloc_internal(&mut self) -> Option<u32> {
+    pub(super) fn alloc_internal(&mut self) -> Option<u32> {
         // IDs are not reused while the kernel lives; the range holds 2^31 of them
         let id = KERNEL_FIRST.checked_add(self.instances.next)?;
         if id > KERNEL_LAST {
@@ -1036,7 +1036,7 @@ pub(super) fn is_internal(id: u32) -> bool {
 
 /// The node the app knows for `id`: an internal node is reported as its nearest ancestor
 /// outside the kernel range, its template instance; a template overlay continues at its
-/// instance.
+/// instance; a node without such an ancestor (a menu the core shows) is reported as 0.
 pub(super) fn public_node(
     nodes: &crate::nodes::NodeTable,
     overlays: &IdMap<u32, u32>,
@@ -1062,7 +1062,8 @@ pub(super) fn public_node(
             None => None,
         };
     }
-    id
+    // internal all the way up (a menu the core shows): nothing the app knows
+    0
 }
 
 /// What behaviors read of an instance.

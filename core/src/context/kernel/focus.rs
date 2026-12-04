@@ -31,6 +31,8 @@ pub(super) mod key {
     pub(in crate::context::kernel) const UP: u32 = 0x0011_000E;
     pub(in crate::context::kernel) const DOWN: u32 = 0x0011_000F;
     pub(in crate::context::kernel) const SPACE: u32 = 0x20;
+    pub(in crate::context::kernel) const CONTEXT_MENU: u32 = 0x0011_0018;
+    pub(in crate::context::kernel) const F10: u32 = 0x0011_0109;
 }
 
 /// `HOST_KEY` `b` bit 31: pressed (else released).
@@ -454,6 +456,23 @@ impl Kernel {
         {
             return;
         }
+        // the context menu key and Shift+F10 ask for a context menu at the focused node
+        // (spec 13.2)
+        if logical == key::CONTEXT_MENU
+            || (logical == key::F10 && mods & CHORD_MODIFIERS == modifiers::SHIFT)
+        {
+            let path = focused.map(|f| self.ancestors(f)).unwrap_or_default();
+            let at = focused
+                .and_then(|f| self.layout.get().and_then(Option::as_ref)?.rect(f))
+                .map_or([0.0; 2], |r| [r.x, r.y + r.height]);
+            if self.context_menu_request(window, &path, at, 1) {
+                return;
+            }
+        }
+        // a menu's arrow keys: the right arrow opens a submenu, the left one closes it
+        if self.menu_key(focused, logical) {
+            return;
+        }
         // stage 4: shortcuts
         if let Some(node) = self.shortcut_target(window, focused, logical, mods, codes[0]) {
             self.activate(node, activate_source::SHORTCUT);
@@ -549,6 +568,10 @@ impl Kernel {
     }
 
     fn activate(&mut self, node: u32, source: u32) {
+        // a row of a menu the core shows acts on its item instead (spec 17.4)
+        if self.menu_row_activated(node) {
+            return;
+        }
         let mut e = Event::new(event_type::ACTIVATE);
         e.node = node;
         e.node_bound = true;
