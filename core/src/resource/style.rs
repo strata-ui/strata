@@ -80,8 +80,9 @@ pub struct Style {
     pub modes: Vec<String>,
     /// System setting (`light`, `dark`, `more_contrast_light`, `more_contrast_dark`) to mode.
     pub mapping: Vec<(String, String)>,
-    /// Accent tokens follow the system accent (spec 22.3).
-    pub accent_from_system: bool,
+    /// Accent tokens follow the system accent (spec 22.3); `None` when the file does not
+    /// say, so `extends` inherits the base's choice.
+    pub accent_from_system: Option<bool>,
     /// The tokens by name.
     pub tokens: BTreeMap<String, Token>,
 }
@@ -93,9 +94,20 @@ pub struct Style {
 /// A message with the line for KDL errors, a missing header or style block, unknown token
 /// kinds, malformed values or too many tokens.
 pub fn parse(bytes: &[u8]) -> Result<Style, String> {
+    parse_nodes(&nodes_of(bytes)?)
+}
+
+fn nodes_of(bytes: &[u8]) -> Result<Vec<Node>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "style.kdl is not UTF-8".to_owned())?;
-    let nodes = kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
-    let at = |n: &Node| format!("{}:{}", n.at.0, n.at.1);
+    kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))
+}
+
+fn at(n: &Node) -> String {
+    format!("{}:{}", n.at.0, n.at.1)
+}
+
+/// The first `strata-style` header, which must be version 1.
+fn header(nodes: &[Node]) -> Result<&Node, String> {
     let header = nodes
         .iter()
         .find(|n| n.name == "strata-style")
@@ -103,6 +115,11 @@ pub fn parse(bytes: &[u8]) -> Result<Style, String> {
     if header.prop("version").and_then(Value::as_f64) != Some(1.0) {
         return Err(format!("{}: unknown style format version", at(header)));
     }
+    Ok(header)
+}
+
+fn parse_nodes(nodes: &[Node]) -> Result<Style, String> {
+    header(nodes)?;
     let mut style = Style::default();
     let block = nodes
         .iter()
@@ -132,7 +149,7 @@ pub fn parse(bytes: &[u8]) -> Result<Style, String> {
                     .collect();
             }
             "accent-from-system" => {
-                style.accent_from_system = matches!(n.args.first(), Some(Value::Bool(true)));
+                style.accent_from_system = Some(matches!(n.args.first(), Some(Value::Bool(true))));
             }
             // license, description and later fields are metadata the core does not need
             _ => {}
@@ -327,7 +344,77 @@ impl Style {
         if self.mapping.is_empty() {
             self.mapping.clone_from(&base.mapping);
         }
+        self.accent_from_system = self.accent_from_system.or(base.accent_from_system);
         self
+    }
+
+    /// The style with its accent tokens derived from the system accent (spec 22.3) when it
+    /// sets `accent-from-system #true`; otherwise unchanged.
+    ///
+    /// The high-contrast modes keep the style's own values: they are the platform's fixed
+    /// palettes, not the accent's (spec 18.5).
+    #[must_use]
+    pub fn with_system_accent(mut self, accent: [f32; 4]) -> Self {
+        if self.accent_from_system != Some(true) {
+            return self;
+        }
+        let modes: Vec<String> = if self.modes.is_empty() {
+            vec![String::new()]
+        } else {
+            self.modes
+                .iter()
+                .filter(|m| !m.starts_with("high_contrast"))
+                .cloned()
+                .collect()
+        };
+        for mode in modes {
+            let on_accent = self.color("text/on-accent", &mode).unwrap_or([1.0; 4]);
+            let surface = self.color("bg/surface", &mode).unwrap_or([1.0; 4]);
+            let default = oklch::reach_contrast(accent, on_accent);
+            let l = oklch::lightness(default);
+            let subtle = std::array::from_fn(|i| {
+                if i == 3 {
+                    surface[3]
+                } else {
+                    surface[i] + (default[i] - surface[i]) * 0.12
+                }
+            });
+            for (name, value) in [
+                ("accent/default", default),
+                ("accent/hover", oklch::with_lightness(default, l - 0.08)),
+                ("accent/pressed", oklch::with_lightness(default, l - 0.16)),
+                ("accent/subtle", subtle),
+                ("accent/text", oklch::reach_contrast(default, surface)),
+                ("focus/ring", default),
+            ] {
+                self.set_color(name, &mode, value);
+            }
+        }
+        self
+    }
+
+    /// Sets a color token's value in `mode` (`""`: the value for all modes).
+    fn set_color(&mut self, name: &str, mode: &str, value: [f32; 4]) {
+        let token = self.tokens.entry(name.to_owned()).or_insert(Token::Color {
+            all: None,
+            modes: Vec::new(),
+        });
+        if !matches!(token, Token::Color { .. }) {
+            *token = Token::Color {
+                all: None,
+                modes: Vec::new(),
+            };
+        }
+        let Token::Color { all, modes } = token else {
+            return;
+        };
+        if mode.is_empty() {
+            *all = Some(value);
+        } else if let Some(entry) = modes.iter_mut().find(|(m, _)| m == mode) {
+            entry.1 = value;
+        } else {
+            modes.push((mode.to_owned(), value));
+        }
     }
 
     /// Checks that color tokens name only modes of the style (after `extends` gave it its
@@ -510,6 +597,11 @@ pub fn standard() -> Style {
 /// The official styles are bundled, so `extends` can name them and the meta style System
 /// can pick one without files.
 pub fn official(id: &str) -> Option<Style> {
+    official_at(id, 4)
+}
+
+/// [`official`] with at most `depth` bases, so a bundled `extends` cycle ends.
+fn official_at(id: &str, depth: u8) -> Option<Style> {
     let own: &[u8] = match id {
         "strata-standard" => return Some(standard()),
         "fusion" => include_bytes!("../../../styles/fusion/style.kdl"),
@@ -517,8 +609,67 @@ pub fn official(id: &str) -> Option<Style> {
         "material-3" => include_bytes!("../../../styles/material-3/style.kdl"),
         _ => return None,
     };
-    // the bundled files extend the standard style (test `the_official_styles_resolve`)
-    parse(own).ok().map(|s| s.over(&standard()))
+    let style = parse(own).ok()?;
+    match style.extends.as_str() {
+        "" => Some(style),
+        base if depth > 0 && base != id => official_at(base, depth - 1).map(|b| style.over(&b)),
+        _ => None,
+    }
+}
+
+/// The system accent until the platform's is read; `SYSTEM_SETTINGS` reports the same.
+pub const SYSTEM_ACCENT: [f32; 4] = [0.0, 0.47, 0.84, 1.0];
+
+/// Decodes a style resource (spec 22.1, 22.6): the meta style System becomes the platform's
+/// official style, `extends` merges over an official style, and the accent tokens follow
+/// `accent` where the style asks for it (spec 22.3).
+///
+/// # Errors
+///
+/// Parse errors, an unknown base style, a System file with its own blocks, a `system`
+/// value that is not a boolean, or a token in an unknown mode.
+pub fn load(bytes: &[u8], accent: [f32; 4]) -> Result<Style, String> {
+    let nodes = nodes_of(bytes)?;
+    let head = header(&nodes)?;
+    let system = match head.prop("system") {
+        None => head.args.iter().any(|a| a.as_str() == Some("system")),
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err(format!("{}: `system` is #true or #false", at(head))),
+    };
+    let style = if system {
+        if let Some(n) = nodes
+            .iter()
+            .find(|n| n.name == "style" || n.name == "tokens")
+        {
+            return Err(format!(
+                "{}: the meta style System has no `{}` block of its own",
+                at(n),
+                n.name
+            ));
+        }
+        let mut chosen = official(system_choice()).ok_or("the system style is missing")?;
+        // spec 22.6: with System, the accent always follows the system
+        chosen.accent_from_system = Some(true);
+        chosen
+    } else {
+        let own = parse_nodes(&nodes)?;
+        match own.extends.as_str() {
+            "" => own,
+            "system" => {
+                return Err(
+                    "the meta style System cannot be extended; extend an official \
+                            style by its ID"
+                        .into(),
+                );
+            }
+            base => match official(base) {
+                Some(base) => own.over(&base),
+                None => return Err(format!("unknown base style `{base}`")),
+            },
+        }
+    };
+    style.check_modes()?;
+    Ok(style.with_system_accent(accent))
 }
 
 /// The style the meta style System stands for on this platform (spec 22.6): Fluent 2 on
@@ -533,19 +684,90 @@ pub fn system_choice() -> &'static str {
     }
 }
 
-/// Whether a `style.kdl` is the meta style System: `system` in its header (spec 22.6).
-#[must_use]
-pub fn is_system(bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    kdl::parse(text).is_ok_and(|nodes| {
-        nodes.iter().any(|n| {
-            n.name == "strata-style"
-                && (n.args.iter().any(|a| a.as_str() == Some("system"))
-                    || matches!(n.prop("system"), Some(Value::Bool(true))))
-        })
-    })
+/// Lightness in OKLCH (spec 22.3), for deriving the accent tokens.
+mod oklch {
+    fn to_linear(c: f32) -> f32 {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn from_linear(c: f32) -> f32 {
+        if c <= 0.003_130_8 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    }
+
+    /// Oklab of an sRGB color (Björn Ottosson's matrices).
+    fn lab(color: [f32; 4]) -> [f32; 3] {
+        let [red, green, blue] = [color[0], color[1], color[2]].map(to_linear);
+        let long = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
+        let mid = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
+        let short = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
+        [
+            0.210_454_26 * long + 0.793_617_8 * mid - 0.004_072_047 * short,
+            1.977_998_5 * long - 2.428_592_2 * mid + 0.450_593_7 * short,
+            0.025_904_037 * long + 0.782_771_77 * mid - 0.808_675_77 * short,
+        ]
+    }
+
+    /// sRGB of an Oklab color, clipped to the gamut.
+    fn rgb([lightness, green_red, blue_yellow]: [f32; 3], alpha: f32) -> [f32; 4] {
+        let cone = |x: f32, y: f32| (lightness + x * green_red + y * blue_yellow).powi(3);
+        let long = cone(0.396_337_78, 0.215_803_76);
+        let mid = cone(-0.105_561_346, -0.063_854_17);
+        let short = cone(-0.089_484_18, -1.291_485_5);
+        let channel = |v: f32| from_linear(v.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        [
+            channel(4.076_741_7 * long - 3.307_711_6 * mid + 0.230_969_94 * short),
+            channel(-1.268_438 * long + 2.609_757_4 * mid - 0.341_319_38 * short),
+            channel(-0.004_196_086_3 * long - 0.703_418_6 * mid + 1.707_614_7 * short),
+            alpha,
+        ]
+    }
+
+    /// OKLCH lightness of an sRGB color.
+    pub(super) fn lightness(c: [f32; 4]) -> f32 {
+        lab(c)[0]
+    }
+
+    /// The color with OKLCH lightness `l`, chroma and hue kept.
+    pub(super) fn with_lightness(c: [f32; 4], l: f32) -> [f32; 4] {
+        let [_, a, b] = lab(c);
+        rgb([l.clamp(0.0, 1.0), a, b], c[3])
+    }
+
+    /// WCAG 2.2 relative luminance.
+    fn luminance(c: [f32; 4]) -> f32 {
+        let [r, g, b] = [c[0], c[1], c[2]].map(to_linear);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// WCAG 2.2 contrast ratio.
+    pub(super) fn contrast(a: [f32; 4], b: [f32; 4]) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// `c` darkened or lightened in OKLCH, away from `other`, until the two reach 4.5:1
+    /// (at most to black or white).
+    pub(super) fn reach_contrast(c: [f32; 4], other: [f32; 4]) -> [f32; 4] {
+        let start = lightness(c);
+        let darker = luminance(other) >= luminance(c);
+        let mut out = c;
+        for step in 0..=100_u8 {
+            if contrast(out, other) >= 4.5 {
+                break;
+            }
+            let delta = f32::from(step + 1) * 0.01;
+            out = with_lightness(c, if darker { start - delta } else { start + delta });
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -613,12 +835,75 @@ mod tests {
             assert_eq!(style.check_modes(), Ok(()), "{id}");
         }
         assert!(official("cupertino").is_none());
-        assert!(is_system(b"strata-style version=1 system=#true"));
-        assert!(is_system(b"strata-style \"system\" version=1"));
-        assert!(!is_system(include_bytes!(
-            "../../../styles/fusion/style.kdl"
-        )));
         assert!(official(system_choice()).is_some());
+    }
+
+    #[test]
+    fn the_meta_style_system_loads_the_platform_style() {
+        for header in [
+            "strata-style version=1 system=#true",
+            "strata-style \"system\" version=1",
+        ] {
+            let style = load(header.as_bytes(), SYSTEM_ACCENT);
+            assert_eq!(style.as_ref().map(|s| s.id.as_str()), Ok(system_choice()));
+            assert_eq!(style.map(|s| s.accent_from_system), Ok(Some(true)));
+        }
+        for bad in [
+            "strata-style version=2 system=#true",
+            "strata-style version=1 system=\"true\"",
+            "strata-style version=1 system=#true\ntokens {\n}",
+            "strata-style version=1\nstyle \"mine\" {\n    extends \"system\"\n}",
+        ] {
+            assert!(load(bad.as_bytes(), SYSTEM_ACCENT).is_err(), "{bad}");
+        }
+        // a style extending Fluent 2 inherits its `accent-from-system #true`
+        let own = load(
+            b"strata-style version=1\nstyle \"mine\" {\n    extends \"fluent-2\"\n}",
+            SYSTEM_ACCENT,
+        );
+        assert_eq!(own.map(|s| s.accent_from_system), Ok(Some(true)));
+    }
+
+    #[test]
+    fn the_system_accent_derives_the_accent_tokens() {
+        let base = official("fluent-2").unwrap_or_default();
+        // a light yellow and a dark red: both must be moved to reach the contrast
+        for accent in [[1.0, 0.9, 0.3, 1.0], [0.35, 0.0, 0.05, 1.0], SYSTEM_ACCENT] {
+            let style = base.clone().with_system_accent(accent);
+            for mode in ["light", "dark"] {
+                let get = |name: &str| style.color(name, mode).unwrap_or_default();
+                let default = get("accent/default");
+                assert!(
+                    contrast(default, get("text/on-accent")) >= 4.49,
+                    "{mode} {accent:?}"
+                );
+                assert!(
+                    contrast(get("accent/text"), get("bg/surface")) >= 4.49,
+                    "{mode}"
+                );
+                assert_eq!(
+                    get("focus/ring").map(f32::to_bits),
+                    default.map(f32::to_bits)
+                );
+                let l = oklch::lightness(default);
+                assert!(oklch::lightness(get("accent/hover")) < l);
+                assert!(
+                    oklch::lightness(get("accent/pressed")) < oklch::lightness(get("accent/hover"))
+                );
+            }
+            // the high-contrast palettes stay the style's own
+            for mode in ["high_contrast_light", "high_contrast_dark"] {
+                assert_eq!(
+                    style.color("accent/default", mode),
+                    base.color("accent/default", mode)
+                );
+            }
+        }
+        // styles without `accent-from-system #true` keep their accent
+        assert_eq!(
+            standard().with_system_accent([1.0, 0.0, 0.0, 1.0]),
+            standard()
+        );
     }
 
     const STYLE: &str = r##"

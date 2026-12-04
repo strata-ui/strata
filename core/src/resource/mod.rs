@@ -187,25 +187,10 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
             .map(|f| Loaded::Template(Arc::new(f)))
             .map_err(|e| LoadError::Template(e.0)),
         // spec 22.1: `style.kdl`; a style that extends the standard style inherits its tokens
-        // spec 22.6: the meta style System stands for the platform's official style
-        resource_kind::STYLE if style::is_system(bytes) => style::official(style::system_choice())
+        // spec 22.6: the meta style System, and `extends` of the bundled official styles
+        resource_kind::STYLE => style::load(bytes, style::SYSTEM_ACCENT)
             .map(|s| Loaded::Style(Arc::new(s)))
-            .ok_or_else(|| LoadError::Decode("the system style is missing".into())),
-        resource_kind::STYLE => {
-            let own = style::parse(bytes).map_err(LoadError::Decode)?;
-            // the official styles are bundled and can be extended by ID (spec 22.6)
-            let merged = match own.extends.as_str() {
-                "" => own,
-                base => match style::official(base) {
-                    Some(base) => own.over(&base),
-                    None => {
-                        return Err(LoadError::Decode(format!("unknown base style `{base}`")));
-                    }
-                },
-            };
-            merged.check_modes().map_err(LoadError::Decode)?;
-            Ok(Loaded::Style(Arc::new(merged)))
-        }
+            .map_err(LoadError::Decode),
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();
