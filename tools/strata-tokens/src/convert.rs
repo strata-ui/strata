@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use strata::resource::style::{Style, Token};
 
-use crate::figma::{Exported, Plain, Variables};
+use crate::figma::{Exported, Plain, Variable, Variables};
 
 /// `#RRGGBB`, or `#RRGGBBAA` when not opaque.
 fn hex(c: [f32; 4]) -> String {
@@ -24,7 +24,7 @@ fn hex(c: [f32; 4]) -> String {
     }
 }
 
-/// A KDL string literal.
+/// A KDL string literal; every line break the KDL parser knows is escaped.
 fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for ch in s.chars() {
@@ -32,7 +32,7 @@ fn quote(s: &str) -> String {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
-            c if c.is_control() => {
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
             c => out.push(c),
@@ -48,6 +48,9 @@ fn num(n: f32) -> String {
     s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
 }
 
+/// The longest duration a token keeps: one hour.
+const MAX_DURATION_MS: f32 = 3_600_000.0;
+
 /// What an import was told about the style it writes.
 pub(crate) struct Header<'a> {
     /// `style "<id>"`.
@@ -56,6 +59,96 @@ pub(crate) struct Header<'a> {
     pub(crate) name: &'a str,
     /// `extends`, empty for none.
     pub(crate) extends: &'a str,
+}
+
+/// A variable's single value: its default mode's, else the first of the style's modes.
+fn single<'v>(var: &'v Variable, modes: &[String]) -> Option<&'v Plain> {
+    var.default_mode
+        .as_ref()
+        .and_then(|m| var.values.get(m))
+        .or_else(|| modes.iter().find_map(|m| var.values.get(m)))
+        .or_else(|| var.values.values().next())
+}
+
+/// The token line of one variable, or `None` with a note.
+fn token_line(var: &Variable, modes: &[String], notes: &mut Vec<String>) -> Option<String> {
+    let name = quote(&var.name);
+    if var.kind == "COLOR" {
+        let per_mode: Vec<(&String, [f32; 4])> = modes
+            .iter()
+            .filter_map(|m| match var.values.get(m) {
+                Some(Plain::Color(c)) => Some((m, *c)),
+                _ => None,
+            })
+            .collect();
+        if var.in_main && !per_mode.is_empty() {
+            let mut line = format!("    color {name}");
+            for (mode, c) in per_mode {
+                let _ = write!(line, " {}={}", quote(mode), quote(&hex(c)));
+            }
+            return Some(line);
+        }
+        let Some(Plain::Color(c)) = single(var, modes) else {
+            notes.push(format!("{}: no color value", var.name));
+            return None;
+        };
+        if var.values.len() > 1 {
+            notes.push(format!(
+                "{}: its collection has other modes than the style; its default mode's value \
+                 counts for every mode",
+                var.name
+            ));
+        }
+        return Some(format!("    color {name} {}", quote(&hex(*c))));
+    }
+    let distinct = var
+        .values
+        .values()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| w[0] != w[1]);
+    if distinct {
+        notes.push(format!(
+            "{}: differs per mode; style.kdl has one value for non-colors, the default mode's is kept",
+            var.name
+        ));
+    }
+    let unfitting = ["OPACITY", "FONT_WEIGHT", "LINE_HEIGHT"];
+    match (var.kind.as_str(), single(var, modes)) {
+        ("FLOAT", _) if var.scopes.iter().any(|s| unfitting.contains(&s.as_str())) => {
+            notes.push(format!(
+                "{}: a number for {} has no token kind in style.kdl",
+                var.name,
+                var.scopes.join(", ")
+            ));
+            None
+        }
+        ("FLOAT", Some(Plain::Number(n))) if var.name.starts_with("duration/") => {
+            if (0.0..=MAX_DURATION_MS).contains(n) {
+                Some(format!("    duration {name} {}", num(*n)))
+            } else {
+                notes.push(format!(
+                    "{}: a duration of {n} ms is out of range",
+                    var.name
+                ));
+                None
+            }
+        }
+        ("FLOAT", Some(Plain::Number(n))) => Some(format!(
+            "    length {name} {}",
+            quote(&format!("{}px", num(*n)))
+        )),
+        ("STRING", Some(Plain::Text(t))) if var.name.starts_with("easing/") => {
+            Some(format!("    easing {name} {}", quote(t)))
+        }
+        (kind, _) => {
+            notes.push(format!(
+                "{}: no token kind fits a {kind} variable here",
+                var.name
+            ));
+            None
+        }
+    }
 }
 
 /// A `style.kdl` with the variables as tokens; `notes` gets what could not be carried over.
@@ -72,69 +165,10 @@ pub(crate) fn to_style(vars: &Variables, header: &Header<'_>, notes: &mut Vec<St
         let _ = writeln!(out, "    modes {}", modes.join(" "));
     }
     out.push_str("}\n\ntokens {\n");
-    let first = |v: &BTreeMap<String, Plain>| {
-        vars.modes
-            .iter()
-            .find_map(|m| v.get(m))
-            .or_else(|| v.values().next())
-            .cloned()
-    };
     for var in &vars.list {
-        let name = quote(&var.name);
-        let colors: Vec<(&String, [f32; 4])> = var
-            .values
-            .iter()
-            .filter_map(|(m, p)| match p {
-                Plain::Color(c) => Some((m, *c)),
-                _ => None,
-            })
-            .collect();
-        if !colors.is_empty() {
-            let in_modes: Vec<(&String, [f32; 4])> = vars
-                .modes
-                .iter()
-                .filter_map(|mode| {
-                    colors
-                        .iter()
-                        .find(|(m, _)| *m == mode)
-                        .map(|(m, c)| (*m, *c))
-                })
-                .collect();
-            if in_modes.is_empty() {
-                // a variable of another collection (one value, `Value` mode): for every mode
-                let _ = writeln!(out, "    color {name} {}", quote(&hex(colors[0].1)));
-            } else {
-                let mut line = format!("    color {name}");
-                for (mode, c) in in_modes {
-                    let _ = write!(line, " {mode}={}", quote(&hex(c)));
-                }
-                let _ = writeln!(out, "{line}");
-            }
-            continue;
-        }
-        let distinct = var
-            .values
-            .values()
-            .collect::<Vec<_>>()
-            .windows(2)
-            .any(|w| w[0] != w[1]);
-        if distinct {
-            notes.push(format!(
-                "{}: differs per mode; style.kdl has one value for non-colors, the first mode's is kept",
-                var.name
-            ));
-        }
-        match first(&var.values) {
-            Some(Plain::Number(n)) if var.name.starts_with("duration/") => {
-                let _ = writeln!(out, "    duration {name} {}", num(n));
-            }
-            Some(Plain::Number(n)) => {
-                let _ = writeln!(out, "    length {name} {}", quote(&format!("{}px", num(n))));
-            }
-            Some(Plain::Text(t)) if var.name.starts_with("easing/") => {
-                let _ = writeln!(out, "    easing {name} {}", quote(&t));
-            }
-            _ => notes.push(format!("{}: no token kind fits this variable", var.name)),
+        if let Some(line) = token_line(var, &vars.modes, notes) {
+            out.push_str(&line);
+            out.push('\n');
         }
     }
     out.push_str("}\n");
@@ -144,11 +178,25 @@ pub(crate) fn to_style(vars: &Variables, header: &Header<'_>, notes: &mut Vec<St
 /// The tokens of a style as Figma variables: name, resolved type and value per mode.
 #[must_use]
 pub(crate) fn from_style(style: &Style, notes: &mut Vec<String>) -> (Vec<String>, Vec<Exported>) {
-    let modes: Vec<String> = if style.modes.is_empty() {
-        vec!["default".to_owned()]
-    } else {
-        style.modes.clone()
-    };
+    // a style without `modes` (a variant over its base) names its modes in its colors
+    let mut modes: Vec<String> = style.modes.clone();
+    if modes.is_empty() {
+        for token in style.tokens.values() {
+            if let Token::Color {
+                modes: per_mode, ..
+            } = token
+            {
+                for (m, _) in per_mode {
+                    if !modes.contains(m) {
+                        modes.push(m.clone());
+                    }
+                }
+            }
+        }
+    }
+    if modes.is_empty() {
+        modes.push("default".to_owned());
+    }
     let mut out = Vec::new();
     let every = |v: Plain| -> BTreeMap<String, Plain> {
         modes.iter().map(|m| (m.clone(), v.clone())).collect()
@@ -159,11 +207,7 @@ pub(crate) fn from_style(style: &Style, notes: &mut Vec<String>) -> (Vec<String>
                 let values = modes
                     .iter()
                     .filter_map(|m| {
-                        let mode = if style.modes.is_empty() {
-                            ""
-                        } else {
-                            m.as_str()
-                        };
+                        let mode = if m == "default" { "" } else { m.as_str() };
                         Some((m.clone(), Plain::Color(style.color(name, mode)?)))
                     })
                     .collect();
@@ -199,6 +243,93 @@ pub(crate) fn from_style(style: &Style, notes: &mut Vec<String>) -> (Vec<String>
 mod tests {
     use super::*;
 
+    /// A two-collection export with the given Theme mode names.
+    fn themed(light: &str, dark: &str) -> serde_json::Value {
+        serde_json::json!({"meta": {
+            "variableCollections": {
+                "p": {"name": "Primitives", "modes": [{"modeId": "v", "name": "Value"}], "defaultModeId": "v"},
+                "t": {"name": "Theme", "modes": [{"modeId": "l", "name": light}, {"modeId": "d", "name": dark}], "defaultModeId": "l"}
+            },
+            "variables": {
+                "a": {"name": "white", "resolvedType": "COLOR", "variableCollectionId": "p", "valuesByMode": {"v": {"r": 1, "g": 1, "b": 1, "a": 1}}},
+                "b": {"name": "black", "resolvedType": "COLOR", "variableCollectionId": "p", "valuesByMode": {"v": {"r": 0, "g": 0, "b": 0, "a": 1}}},
+                "c": {"name": "gray", "resolvedType": "COLOR", "variableCollectionId": "p", "valuesByMode": {"v": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1}}},
+                "d": {"name": "bg/canvas", "resolvedType": "COLOR", "variableCollectionId": "t", "valuesByMode": {
+                    "l": {"type": "VARIABLE_ALIAS", "id": "a"}, "d": {"type": "VARIABLE_ALIAS", "id": "b"}}},
+                "e": {"name": "old", "resolvedType": "COLOR", "variableCollectionId": "t", "deletedButReferenced": true,
+                    "valuesByMode": {"l": {"r": 1, "g": 0, "b": 0, "a": 1}}},
+                "f": {"name": "opacity/disabled", "resolvedType": "FLOAT", "variableCollectionId": "t", "scopes": ["OPACITY"],
+                    "valuesByMode": {"l": 0.4, "d": 0.4}},
+                "g": {"name": "duration/slow", "resolvedType": "FLOAT", "variableCollectionId": "t", "valuesByMode": {"l": -5, "d": -5}}
+            }
+        }})
+    }
+
+    #[test]
+    fn variants_export_their_modes_and_names_stay_on_one_line() {
+        let variant = br##"strata-style version=1
+style "v" {
+    extends "strata-standard"
+}
+tokens {
+    color "accent/default" light="#112233" dark="#AABBCC"
+}
+"##;
+        let style = strata::resource::style::parse(variant).unwrap_or_default();
+        let mut notes = Vec::new();
+        let (modes, vars) = from_style(&style, &mut notes);
+        assert_eq!(modes, ["light", "dark"]);
+        let dark = vars.first().and_then(|v| v.2.get("dark")).map(|p| match p {
+            Plain::Color(c) => hex(*c),
+            _ => String::new(),
+        });
+        assert_eq!(dark.as_deref(), Some("#AABBCC"));
+        assert_eq!(quote("a\u{2028}b"), "\"a\\u{2028}b\"");
+    }
+
+    #[test]
+    fn the_theme_collection_gives_the_modes_and_odd_names_stay_valid() {
+        let mut notes = Vec::new();
+        let header = Header {
+            id: "t",
+            name: "T",
+            extends: "",
+        };
+        // the multi-mode collection wins over the one with more colors; odd names are quoted
+        let vars = crate::figma::read(&themed("Dark (v2)", "2024"), None).unwrap_or_default();
+        assert_eq!(vars.modes, ["dark_(v2)", "2024"]);
+        let text = to_style(&vars, &header, &mut notes);
+        let parsed = strata::resource::style::parse(text.as_bytes());
+        let Ok(parsed) = parsed else {
+            panic!(
+                "{parsed:?}
+{text}"
+            )
+        };
+        assert_eq!(
+            parsed.color("bg/canvas", "2024"),
+            Some([0.0, 0.0, 0.0, 1.0])
+        );
+        // deleted variables, opacities and negative durations are left out, with notes
+        assert!(
+            !text.contains("old") && !text.contains("opacity") && !text.contains("duration"),
+            "{text}"
+        );
+        for name in ["old", "opacity/disabled", "duration/slow"] {
+            assert!(
+                notes.iter().any(|n| n.starts_with(name)),
+                "{name}: {notes:?}"
+            );
+        }
+        // two modes with one name in style.kdl, or an unknown collection, are errors
+        assert!(crate::figma::read(&themed("High Contrast", "high-contrast"), None).is_err());
+        assert!(crate::figma::read(&themed("Light", "Dark"), Some("Nope")).is_err());
+        // naming the collection picks it
+        let primitives =
+            crate::figma::read(&themed("Light", "Dark"), Some("Primitives")).unwrap_or_default();
+        assert_eq!(primitives.modes, ["value"]);
+    }
+
     #[test]
     fn the_standard_style_goes_to_figma_and_back() {
         let bytes = include_bytes!("../../../styles/strata-standard/style.kdl");
@@ -206,7 +337,7 @@ mod tests {
         let mut notes = Vec::new();
         let (modes, vars) = from_style(&style, &mut notes);
         let json = crate::figma::write("Strata Standard", &modes, &vars);
-        let read = crate::figma::read(&json).unwrap_or_default();
+        let read = crate::figma::read(&json, None).unwrap_or_default();
         assert_eq!(read.modes, style.modes);
         let text = to_style(
             &read,
@@ -280,7 +411,7 @@ mod tests {
                 }
             }
         });
-        let vars = crate::figma::read(&json).unwrap_or_default();
+        let vars = crate::figma::read(&json, None).unwrap_or_default();
         assert_eq!(vars.modes, ["light", "dark"]);
         let mut notes = Vec::new();
         let text = to_style(
@@ -293,7 +424,7 @@ mod tests {
             &mut notes,
         );
         assert!(
-            text.contains("color \"accent/default\" light=\"#4D4DE6\" dark=\"#FFFFFF80\""),
+            text.contains("color \"accent/default\" \"light\"=\"#4D4DE6\" \"dark\"=\"#FFFFFF80\""),
             "{text}"
         );
         assert!(text.contains("length \"spacing/md\" \"12px\""), "{text}");
