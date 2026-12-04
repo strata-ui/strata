@@ -66,7 +66,7 @@ impl Event {
 }
 
 /// The context's queue of undelivered events.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct EventQueue {
     events: VecDeque<Event>,
     dropped: bool,
@@ -126,8 +126,45 @@ impl EventQueue {
         self.events.is_empty()
     }
 
+    /// A copy for a recording (spec 27.4): events `secret` accepts lose their text and keys.
+    /// The bytes keep their lengths, so the copy writes the same events into the same space.
+    #[must_use]
+    pub fn redacted(&self, secret: impl Fn(&Event) -> bool) -> Self {
+        let mut copy = self.clone();
+        for e in &mut copy.events {
+            if !secret(e) {
+                continue;
+            }
+            match e.ty {
+                event_type::KEY_DOWN | event_type::KEY_UP => {
+                    // the logical key and the physical code name the character
+                    e.a = 0;
+                    e.v[0] = 0;
+                }
+                _ => {
+                    if let Some(data) = &mut e.data {
+                        let mut bytes = data.bytes.to_vec();
+                        let nested: Vec<usize> = data
+                            .relocs
+                            .iter()
+                            .filter_map(|&r| usize::try_from(r).ok())
+                            .collect();
+                        for (i, b) in bytes.iter_mut().enumerate() {
+                            // nested DataRef offsets stay, so the buffer stays readable
+                            if !nested.iter().any(|&r| (r..r + 4).contains(&i)) {
+                                *b = b'*';
+                            }
+                        }
+                        data.bytes = bytes.into();
+                    }
+                }
+            }
+        }
+        copy
+    }
+
     /// Replaces the node of every queued event by `f` of it.
-    pub fn map_nodes(&mut self, f: impl Fn(u32) -> u32) {
+    pub fn map_nodes(&mut self, mut f: impl FnMut(u32) -> u32) {
         for e in &mut self.events {
             e.node = f(e.node);
         }

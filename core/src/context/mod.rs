@@ -230,7 +230,11 @@ impl Context {
             !headless,
             backend.waker(),
         );
+        let recorder = start_recording(config);
         let mut kernel = Kernel::new(backend.info(), renderer);
+        if recorder.is_some() {
+            kernel.start_recording();
+        }
         kernel.set_clipboard(platform::clipboard::for_context(headless));
         let shared = Shared {
             pending: Mutex::new(Pending::default()),
@@ -243,7 +247,7 @@ impl Context {
             started: AtomicBool::new(false),
             loader,
             images: Mutex::default(),
-            recorder: Mutex::new(start_recording(config)),
+            recorder: Mutex::new(recorder),
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -326,11 +330,16 @@ impl Context {
             }
             // spec 05.6: loads start now, results arrive in this or a later frame
             let mut done = Vec::new();
-            let jobs = kernel.take_load_jobs();
-            self.record_resources(&jobs);
+            let mut jobs = kernel.take_load_jobs();
+            if self.recording() {
+                for job in &mut jobs {
+                    job.keep_bytes = true;
+                }
+            }
             self.shared.loader.start(jobs, &mut done);
             done.extend(self.shared.loader.finished());
             for result in done {
+                self.record_resource(&result);
                 kernel.finish_load(result);
             }
             drop(kernel);
@@ -375,7 +384,7 @@ impl Context {
             }
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
-                self.record_events(&kernel, events.get(..written.bytes).unwrap_or(&[]));
+                self.record_events(&kernel);
                 return Ok(FrameOutput {
                     events: written.count,
                     written: written.bytes,
@@ -416,40 +425,31 @@ impl Context {
         }
     }
 
+    fn recording(&self) -> bool {
+        self.shared.recorder.lock().is_ok_and(|slot| slot.is_some())
+    }
+
     fn record_commands(&self, kernel: &Kernel, batch: &Batch) {
         self.with_recorder(|r| {
-            let bytes =
-                record::redact_commands(batch, &|node| kernel.password_input(node), &|window| {
-                    kernel.typing_into_password(window)
-                });
+            let bytes = record::redact_commands(batch, kernel.secret_records());
             r.entry(record::kind::COMMANDS, &bytes)
         });
     }
 
-    fn record_resources(&self, jobs: &[kernel::resources::LoadJob]) {
+    /// The bytes the loader read for a path resource, in load order (spec 27.5 kind 4).
+    fn record_resource(&self, result: &kernel::resources::LoadResult) {
+        let Some((path, bytes)) = &result.read else {
+            return;
+        };
         self.with_recorder(|r| {
-            jobs.iter().all(|job| {
-                let path = match &job.source {
-                    kernel::resources::Source::Bytes(_) => return true,
-                    kernel::resources::Source::Path(p) | kernel::resources::Source::Url(p) => p,
-                };
-                // what the core reads now is what a replay needs; unreadable files fail the
-                // same way when replayed
-                match self.shared.loader.read_source(&job.source) {
-                    Some(content) => r.entry(
-                        record::kind::RESOURCE,
-                        &record::resource_entry(job.id, path, &content),
-                    ),
-                    None => true,
-                }
-            })
+            let entry = record::resource_entry(result.id, bytes.as_deref(), path);
+            r.entry(record::kind::RESOURCE, &entry)
         });
     }
 
-    fn record_events(&self, kernel: &Kernel, buffer: &[u8]) {
+    fn record_events(&self, kernel: &Kernel) {
         self.with_recorder(|r| {
-            let bytes = record::redact_events(buffer, &|node| kernel.password_input(node));
-            r.entry(record::kind::EVENTS, &bytes) && r.flush()
+            r.entry(record::kind::EVENTS, kernel.recorded_events()) && r.flush()
         });
     }
 
@@ -517,6 +517,8 @@ impl Context {
     /// [`Error::NotUiThread`].
     pub fn shutdown(&self) -> Result<(), Error> {
         self.check_ui_thread()?;
+        // a recording keeps what came after the last frame (spec 27.4)
+        self.with_recorder(record::Recorder::flush);
         // both locks guard plain data, so a panic elsewhere must not stop the shutdown: a
         // backend left behind would keep native windows open and the event loop taken
         let mut pending = self

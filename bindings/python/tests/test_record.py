@@ -58,9 +58,12 @@ def test_a_recording_hides_passwords_and_replays_without_the_files() -> None:
     if not (library and replay):
         msg = "STRATA_LIBRARY and STRATA_REPLAY are needed"
         raise unittest.SkipTest(msg)
-    image = ROOT / "conformance" / "render" / "boxes.png"
+    original = ROOT / "conformance" / "render" / "boxes.png"
     with tempfile.TemporaryDirectory() as directory:
         record = pathlib.Path(directory) / "session.strec"
+        # a copy that is gone before the replay: the content must come from the recording
+        image = pathlib.Path(directory) / "boxes.png"
+        image.write_bytes(original.read_bytes())
         env = {
             **os.environ,
             "STRATA_RECORD": str(record),
@@ -78,7 +81,8 @@ def test_a_recording_hides_passwords_and_replays_without_the_files() -> None:
         assert 3 in kinds
         resources = [payload for kind, payload in entries if kind == 4]
         assert resources
-        assert resources[0].endswith(image.read_bytes())
+        assert resources[0].endswith(original.read_bytes())
+        image.unlink()
         result = subprocess.run(  # noqa: S603 - the built tool under test
             [replay, str(record), "--headless"],
             capture_output=True,
