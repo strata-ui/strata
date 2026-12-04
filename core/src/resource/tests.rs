@@ -152,3 +152,42 @@ fn oversized_images_fail_before_allocating() {
     assert_eq!(result.unwrap_err(), LoadError::Limit);
     assert!(start.elapsed() < std::time::Duration::from_secs(1));
 }
+
+fn keyframes_bytes(value_type: u32, offsets: &[f32]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(value_type.to_le_bytes());
+    b.extend(u32::try_from(offsets.len()).unwrap_or(0).to_le_bytes());
+    for o in offsets {
+        b.extend(o.to_le_bytes());
+        b.extend([0u8; 44]);
+    }
+    b
+}
+
+#[test]
+fn keyframes_decode_and_reject_bad_data() {
+    let ok = decode(
+        resource_kind::KEYFRAMES,
+        &keyframes_bytes(3, &[0.0, 0.5, 1.0]),
+    );
+    assert!(matches!(ok, Ok(Loaded::Keyframes(k)) if k.frames.len() == 3 && k.value_type == 3));
+    let bad = |bytes: &[u8]| {
+        matches!(
+            decode(resource_kind::KEYFRAMES, bytes),
+            Err(LoadError::Decode(_))
+        )
+    };
+    assert!(bad(&[]));
+    assert!(bad(&keyframes_bytes(5, &[0.0])));
+    assert!(bad(&keyframes_bytes(0, &[])));
+    assert!(bad(&keyframes_bytes(0, &[0.5, 0.2])));
+    assert!(bad(&keyframes_bytes(0, &[0.0, 1.5])));
+    assert!(bad(&keyframes_bytes(0, &[f32::NAN])));
+    let mut short = keyframes_bytes(0, &[0.0, 1.0]);
+    short.pop();
+    assert!(bad(&short));
+    // a count far beyond the data is rejected before anything is allocated
+    let mut huge = keyframes_bytes(0, &[0.0]);
+    huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(bad(&huge));
+}

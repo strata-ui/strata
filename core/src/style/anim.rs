@@ -5,6 +5,8 @@
 //! Only `+`, `-`, `*`, `/` and comparisons are used (no `libm`), so headless frames on the
 //! manual clock are the same bits on every platform (spec 14.8, 27.1).
 
+use std::sync::Arc;
+
 use crate::schema::ValueType;
 use crate::schema::enums::easing;
 
@@ -60,6 +62,12 @@ fn cubic(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
 }
 
 impl Curve {
+    /// `linear`.
+    pub const LINEAR: Self = Self {
+        easing: easing::LINEAR,
+        params: [0.0; 4],
+    };
+
     /// Eased progress for linear progress `t` in 0..=1. Springs are not a function of `t`
     /// ([`Spring`]); here they act like `linear`.
     pub fn ease(self, t: f64) -> f64 {
@@ -219,8 +227,47 @@ pub fn project(from_old: [u32; 4], to_old: [u32; 4], from_new: [u32; 4], to_new:
     if len > 0.0 { dot / len } else { 0.0 }
 }
 
-/// One running animation of one property (spec 15.3, 15.4).
+/// One keyframe of an `ANIMATE_KEYFRAMES` animation (spec 15.4).
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keyframe {
+    /// Position in the iteration, 0..=1, ascending.
+    pub offset: f64,
+    /// Easing towards the next keyframe; springs act like `linear` here.
+    pub curve: Curve,
+    /// The value.
+    pub value: [u32; 4],
+}
+
+/// The value of keyframes at iteration progress `phase`.
+fn keyframes_at(ty: ValueType, frames: &[Keyframe], phase: f64) -> [u32; 4] {
+    let Some(first) = frames.first() else {
+        return [0; 4];
+    };
+    if phase <= first.offset {
+        return first.value;
+    }
+    for pair in frames.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if phase <= b.offset {
+            let span = b.offset - a.offset;
+            let local = if span > 0.0 {
+                (phase - a.offset) / span
+            } else {
+                1.0
+            };
+            let k = a.curve.ease(local);
+            return interpolate(ty, a.value, b.value, k).unwrap_or(if k >= 1.0 {
+                b.value
+            } else {
+                a.value
+            });
+        }
+    }
+    frames.last().map_or(first.value, |f| f.value)
+}
+
+/// One running animation of one property (spec 15.3, 15.4).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
     /// Value type of the property.
     pub ty: ValueType,
@@ -242,6 +289,9 @@ pub struct Animation {
     pub explicit: bool,
     /// The state of a spring curve.
     pub spring: Option<Spring>,
+    /// Keyframes instead of `from` and `to` (`ANIMATE_KEYFRAMES`), with the iteration count
+    /// (infinite allowed).
+    pub keyframes: Option<(Arc<[Keyframe]>, f64)>,
 }
 
 impl Animation {
@@ -261,6 +311,9 @@ impl Animation {
             let done = settled && !self.endless;
             return jump(if settled { 1.0 } else { k }, done, self);
         }
+        if let Some((frames, iterations)) = &self.keyframes {
+            return keyframes_sample(self, frames, *iterations, elapsed);
+        }
         if self.duration_ms <= 0.0 || !self.duration_ms.is_finite() {
             return (self.to, !self.endless);
         }
@@ -275,6 +328,56 @@ impl Animation {
         }
         jump(self.curve.ease(phase), false, self)
     }
+}
+
+/// Progress of a keyframes animation `elapsed` ms after its start.
+fn keyframes_sample(
+    a: &Animation,
+    frames: &[Keyframe],
+    iterations: f64,
+    elapsed: f64,
+) -> ([u32; 4], bool) {
+    let iterations = if iterations.is_nan() || iterations <= 0.0 {
+        1.0
+    } else {
+        iterations
+    };
+    let phase_of = |local: f64| {
+        let iteration = local.floor();
+        let mut phase = local - iteration;
+        // the exact end of an iteration shows its last keyframe
+        if phase == 0.0 && local > 0.0 {
+            phase = 1.0;
+        }
+        let odd = ((if phase.to_bits() == 1.0f64.to_bits() {
+            iteration - 1.0
+        } else {
+            iteration
+        }) * 0.5)
+            .fract()
+            != 0.0;
+        if a.alternate && odd {
+            1.0 - phase
+        } else {
+            phase
+        }
+    };
+    if a.duration_ms <= 0.0 || !a.duration_ms.is_finite() {
+        let end = if iterations.is_finite() {
+            iterations
+        } else {
+            1.0
+        };
+        return (
+            keyframes_at(a.ty, frames, phase_of(end)),
+            iterations.is_finite(),
+        );
+    }
+    let local = elapsed / a.duration_ms;
+    if iterations.is_finite() && local >= iterations {
+        return (keyframes_at(a.ty, frames, phase_of(iterations)), true);
+    }
+    (keyframes_at(a.ty, frames, phase_of(local)), false)
 }
 
 #[cfg(test)]
@@ -385,6 +488,7 @@ mod tests {
             alternate: false,
             explicit: true,
             spring: None,
+            keyframes: None,
         };
         assert_eq!(a.sample(50.0), (w(0.0), false));
         assert_eq!(a.sample(200.0), (w(0.5), false));
@@ -395,5 +499,51 @@ mod tests {
         assert_eq!(a.sample(350.0), (w(0.75), false));
         // a reversal projects the velocity backwards
         assert!(project(w(0.0), w(10.0), w(5.0), w(0.0)) + 2.0 < 1e-12);
+    }
+
+    #[test]
+    fn keyframes_run_per_segment_and_alternate() {
+        let w = |v: f32| [v.to_bits(), 0, 0, 0];
+        let linear = Curve {
+            easing: easing::LINEAR,
+            params: [0.0; 4],
+        };
+        let frames: Arc<[Keyframe]> = Arc::from(vec![
+            Keyframe {
+                offset: 0.0,
+                curve: linear,
+                value: w(0.0),
+            },
+            Keyframe {
+                offset: 0.5,
+                curve: linear,
+                value: w(10.0),
+            },
+            Keyframe {
+                offset: 1.0,
+                curve: linear,
+                value: w(0.0),
+            },
+        ]);
+        let mut a = Animation {
+            ty: ValueType::F32,
+            from: w(0.0),
+            to: w(0.0),
+            start_ms: 0.0,
+            duration_ms: 100.0,
+            curve: linear,
+            endless: false,
+            alternate: false,
+            explicit: true,
+            spring: None,
+            keyframes: Some((frames, 2.0)),
+        };
+        assert_eq!(a.sample(25.0), (w(5.0), false));
+        assert_eq!(a.sample(50.0), (w(10.0), false));
+        assert_eq!(a.sample(175.0), (w(5.0), false));
+        assert_eq!(a.sample(200.0), (w(0.0), true));
+        a.alternate = true;
+        // the second iteration runs back: at 130 ms the phase is 0.7
+        assert_eq!(a.sample(130.0), (w(6.0), false));
     }
 }
