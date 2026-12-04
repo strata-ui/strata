@@ -70,15 +70,16 @@ python:core:
   extends: .strata-rust
   script:
     - rustup toolchain install # the version pinned in rust-toolchain.toml
-    - cargo build --release -p strata-core -p strata-host -p strata-replay --locked
+    - cargo build --release -p strata-core -p strata-host -p strata-replay -p strata-mcp --locked
     - export STRATA_LIBRARY="$PWD/target/release/libstrata.so"
     - export STRATA_HOST="$PWD/target/release/strata-host"
     - export STRATA_REPLAY="$PWD/target/release/strata-replay"
+    - export STRATA_MCP="$PWD/target/release/strata-mcp"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_ffi; test_ffi.test_hello_through_the_c_abi()"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_ui; [f() for n, f in vars(test_ui).items() if n.startswith('test_')]"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_transport; [f() for n, f in vars(test_transport).items() if n.startswith('test_')]"
     - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_record; test_record.test_a_recording_hides_passwords_and_replays_without_the_files(); test_record.test_a_trace_shows_the_frame_stages()"
-    - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_agent; test_agent.test_an_agent_reads_the_tree_and_presses_a_button()"
+    - python3 -c "import sys; sys.path[:0] = ['bindings/python', 'bindings/python/tests']; import test_agent; test_agent.test_an_agent_reads_the_tree_and_presses_a_button(); test_agent.test_strata_mcp_operates_the_app()"
     - python3 examples/python/counter.py --auto 3
     - python3 bench/python_10k_animate.py --frames 30
 

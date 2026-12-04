@@ -2526,6 +2526,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "strata-replay"
 version = "0.1.0"
 dependencies = [
