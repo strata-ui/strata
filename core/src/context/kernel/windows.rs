@@ -100,6 +100,8 @@ impl Kernel {
         // a close earlier in this batch already queued WINDOW_CLOSED; it must outlive the node
         self.events.unbind(d.id.0, event_type::WINDOW_CLOSED);
         self.frames.remove(&d.id.0);
+        self.cursors.remove(&d.id.0);
+        self.cursor_at.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
             self.ops.push(WindowOp::Close(d.id.0));
             let mut e = Event::new(event_type::WINDOW_CLOSED);

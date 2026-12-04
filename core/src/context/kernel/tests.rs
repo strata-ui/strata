@@ -389,4 +389,26 @@ fn the_hovered_nodes_cursor_goes_to_the_platform_once() {
         })
         .collect();
     assert_eq!(cursors, [cursor::TEXT, cursor::POINTER, cursor::DEFAULT]);
+    // the pointer stands still over node 3; its cursor changes: found again after layout
+    let mut back = Buf::new(3);
+    back.flags = flags::QUIET;
+    back.rec(
+        opcode::HOST_POINTER,
+        0,
+        1,
+        host_pointer_kind::MOVE,
+        mouse,
+        [10f32.to_bits(), 10f32.to_bits(), 0, 0],
+    );
+    k.apply(&Batch::new(&back.bytes()).unwrap());
+    let _ = k.take_platform_ops();
+    let mut change = Buf::new(4);
+    change.flags = flags::QUIET;
+    change.set(3, prop::CURSOR, 0, [cursor::MOVE, 0, 0, 0]);
+    k.apply(&Batch::new(&change.bytes()).unwrap());
+    k.layout();
+    assert_eq!(
+        k.take_platform_ops(),
+        [WindowOp::Request(1, WindowRequest::SetCursor(cursor::MOVE))]
+    );
 }

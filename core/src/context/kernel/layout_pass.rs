@@ -262,6 +262,7 @@ impl Kernel {
         }
         if self.layout_dirty.any() {
             self.run_layout();
+            self.cursor_dirty = true;
         }
         for q in std::mem::take(&mut self.layout_queries) {
             let mut e = Event::new(event_type::QUERY_RESULT);
@@ -289,6 +290,7 @@ impl Kernel {
             };
             self.events.push(e);
         }
+        self.refresh_cursors();
     }
 
     fn run_layout(&mut self) {
