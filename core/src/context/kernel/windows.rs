@@ -11,14 +11,14 @@ use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, event_type, pr
 use crate::style::{Resolved, Value};
 
 /// Window state the kernel tracks beyond its properties.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct WindowModel {
     /// The native window exists (after the first show, until close).
     pub(super) open: bool,
     /// Shown or hidden while open.
     visible: bool,
     /// [`field`] bits of the properties changed since the last sync.
-    changed: u32,
+    pub(super) changed: u32,
     /// Covered or minimized: not drawn (spec 10.3).
     occluded: bool,
     /// The state the platform reported last (enum `WindowState`); `None` before a report.
@@ -26,6 +26,22 @@ pub(super) struct WindowModel {
     /// `titlebar` and `caption_buttons system` when the native window was created; macOS
     /// keeps that style for the window's life.
     pub(super) created_titlebar: Option<(u32, bool)>,
+    /// Position and content size the platform reported last while the window was in its
+    /// normal state (spec 09.3 `window_geometry`).
+    pub(super) position: Option<[f32; 2]>,
+    pub(super) size: Option<[f32; 2]>,
+    /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync.
+    pub(super) restore: Option<super::displays::Geometry>,
+}
+
+/// `spec` with a restored geometry in place of the properties (spec 06).
+fn restored(mut spec: WindowSpec, restore: Option<super::displays::Geometry>) -> WindowSpec {
+    if let Some(g) = restore {
+        spec.position = g.position;
+        spec.size = g.size;
+        spec.state = g.state;
+    }
+    spec
 }
 
 /// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
@@ -178,7 +194,8 @@ impl Kernel {
                 continue;
             }
             if let Some(slot) = self.nodes.slot(NodeId(id)) {
-                let spec = self.spec(slot, visible);
+                let restore = self.windows.get_mut(&id).and_then(|m| m.restore.take());
+                let spec = restored(self.spec(slot, visible), restore);
                 self.ops.push(WindowOp::Sync(id, spec, fields));
             }
         }
@@ -194,7 +211,12 @@ impl Kernel {
         if !m.open {
             return;
         }
-        *m = WindowModel::default();
+        // the geometry stays for `window_geometry` (spec 09.3) after the close
+        *m = WindowModel {
+            position: m.position,
+            size: m.size,
+            ..WindowModel::default()
+        };
         self.frames.remove(&id);
         // a window opened again reports its insets again
         self.chrome_removed(id);
@@ -302,7 +324,8 @@ impl Kernel {
             if model.changed != 0 {
                 let (visible, fields) = (model.visible, model.changed);
                 model.changed = 0;
-                let spec = self.spec(slot, visible);
+                let restore = model.restore.take();
+                let spec = restored(self.spec(slot, visible), restore);
                 self.ops.push(WindowOp::Sync(r.node, spec, fields));
             }
             self.ops.push(WindowOp::Request(r.node, request));
@@ -397,6 +420,10 @@ impl Kernel {
                 }
                 return;
             }
+            PlatformEvent::Monitors(list) => {
+                self.monitors_reported(list);
+                return;
+            }
             PlatformEvent::DialogResult {
                 request,
                 status,
@@ -470,13 +497,25 @@ impl Kernel {
             | PlatformEvent::Text(..)
             | PlatformEvent::Ime(..)
             | PlatformEvent::A11yAction(..)
-            | PlatformEvent::DialogResult { .. } => {
+            | PlatformEvent::DialogResult { .. }
+            | PlatformEvent::Monitors(_) => {
                 return;
             }
         };
         // reports for windows that were closed meanwhile are stale
         if !self.windows.get(&id).is_some_and(|m| m.open) {
             return;
+        }
+        // spec 09.3 `window_geometry`: the window as it is when not maximized
+        if let Some(m) = self.windows.get_mut(&id)
+            && m.state
+                .is_none_or(|s| s == crate::schema::enums::window_state::NORMAL)
+        {
+            match ev {
+                PlatformEvent::Resized(_, size, _) => m.size = Some(size),
+                PlatformEvent::Moved(_, pos) => m.position = Some(pos),
+                _ => {}
+            }
         }
         match ev {
             PlatformEvent::Resized(_, size, scale) => self.layout_window(id, size, scale),

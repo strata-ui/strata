@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod clipboard;
 mod headless;
+pub mod monitors;
 pub mod services;
 mod thread_bound;
 
@@ -224,6 +225,8 @@ pub enum PlatformEvent {
         /// The core asked (spec 18.7 `mixed`); the app hears nothing of it.
         core: bool,
     },
+    /// The displays, on the first pump and whenever they change (spec 08 `MONITORS_CHANGED`).
+    Monitors(Vec<monitors::Monitor>),
 }
 
 /// What the IME reports.
@@ -281,6 +284,8 @@ pub struct PlatformInfo {
     pub platform: u32,
     /// Feature bits 0 to 63.
     pub features: u64,
+    /// The backend reports its displays ([`PlatformEvent::Monitors`]).
+    pub monitors: bool,
 }
 
 /// Why no platform backend could be created (`STRATA_E_PLATFORM`).
