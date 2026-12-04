@@ -150,6 +150,19 @@ impl Kernel {
             );
             // the window buttons the core draws lie above the content (spec 16.3)
             scene.items.extend(self.chrome_items(id));
+            // spec 16.5: the open overlays above all of it in opening order, a modal one
+            // over its scrim
+            for o in self.overlays_of(id) {
+                scene.items.extend(self.overlay_scrim(o, size));
+                let layer = scene::build(
+                    &Source {
+                        kernel: self,
+                        layout: &layout,
+                    },
+                    o,
+                );
+                scene.items.extend(layer.items);
+            }
             // spec 18.4: the semantics tree goes with the frame that shows the change
             self.semantics_for(id, &layout);
             // an opaque window starts white until styles give it a background

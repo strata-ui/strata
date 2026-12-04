@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// Overlays and the order they opened in (spec 16.5).
+    overlays: overlay::Overlays,
     /// The clipboard (spec 17.5): in memory until the context sets the system's.
     clipboard: Box<dyn crate::platform::clipboard::Clipboard>,
     /// Title bar state per window (spec 16.3).
@@ -241,6 +243,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            overlays: overlay::Overlays::default(),
             clipboard: Box::new(crate::platform::clipboard::Memory::default()),
             chrome: titlebar::Chromes::default(),
             scroll_input: scroll_input::ScrollInput::default(),
@@ -606,6 +609,9 @@ impl Kernel {
             // a window is laid out even before it has children
             self.layout_touch(slot, Some(prop::WINDOW_SIZE));
         }
+        if node_type == NodeType::Overlay {
+            self.overlay_created(id.0);
+        }
         Ok(())
     }
 
@@ -630,6 +636,9 @@ impl Kernel {
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
+            if d.node_type == NodeType::Overlay {
+                self.overlay_destroyed(d.id.0);
+            }
             self.forget_window(d);
             self.animations_removed(d.id.0);
             self.focus_removed(d.id.0);
@@ -1124,6 +1133,7 @@ mod focus;
 mod input;
 mod instance;
 mod layout_pass;
+mod overlay;
 mod render_pass;
 pub(super) mod resources;
 mod scroll;

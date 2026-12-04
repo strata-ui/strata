@@ -668,7 +668,7 @@ entries = [
   { id = 0x0602, name = "anchor", group = "Overlay", type = "node", default = "0", nodes = "overlay", doc = "Node the overlay is positioned against." },
   { id = 0x0603, name = "anchor_rect", group = "Overlay", type = "rect", default = "0,0,0,0", nodes = "overlay", doc = "Alternatively: rectangle in window coordinates (when anchor is 0)." },
   { id = 0x0604, name = "placement", group = "Overlay", type = "enum:Placement", default = "bottom_start", nodes = "overlay", doc = "Preferred position relative to the anchor." },
-  { id = 0x0605, name = "placement_offset", group = "Overlay", type = "vec2", default = "0,4", nodes = "overlay", doc = "Offset along the main and cross axis (px)." },
+  { id = 0x0605, name = "placement_offset", group = "Overlay", type = "vec2", default = "0,4", nodes = "overlay", doc = "Offset along the cross and the main axis (px); the default keeps 4 px between anchor and overlay." },
   { id = 0x0606, name = "flip", group = "Overlay", type = "bool", default = "true", nodes = "overlay", doc = "Switch to the opposite side when space is short and shift inside screen edges." },
   { id = 0x0607, name = "modal", group = "Overlay", type = "bool", default = "false", nodes = "overlay", doc = "Blocks input in the owner window." },
   { id = 0x0608, name = "dismiss", group = "Overlay", type = "flags:Dismiss", default = "outside_pointer|escape", nodes = "overlay", doc = "When the kernel reports DISMISS and closes the overlay." },

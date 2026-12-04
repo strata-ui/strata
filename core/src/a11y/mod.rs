@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use crate::layout::Rect;
-use crate::schema::enums::{checked, expanded, role, state_mask};
+use crate::schema::enums::{checked, expanded, live_region, overlay_kind, role, state_mask};
 use crate::schema::{EnumInfo, NodeType, prop};
 
 /// Nodes deeper than this are not described (the tree's own depth limit, spec 05.7).
@@ -202,6 +202,14 @@ fn effective_role(src: &dyn Source, id: u32) -> u32 {
         Some(NodeType::Scroll) => role::SCROLL_VIEW,
         Some(NodeType::Canvas) => role::CANVAS,
         Some(NodeType::Input) => role::TEXT_INPUT,
+        // spec 16.5: the role of each overlay kind
+        Some(NodeType::Overlay) => match src.fixed(id, prop::OVERLAY_KIND)[0] {
+            overlay_kind::MENU => role::MENU,
+            overlay_kind::TOOLTIP => role::TOOLTIP,
+            overlay_kind::DIALOG | overlay_kind::SHEET => role::DIALOG,
+            overlay_kind::TOAST => role::STATUS,
+            _ => role::GROUP,
+        },
         _ => role::GENERIC,
     }
 }
@@ -313,7 +321,16 @@ fn describe(src: &dyn Source, id: u32) -> SemNode {
         bounds: src.rect(id).unwrap_or_default(),
         actions,
         level: src.fixed(id, prop::HEADING_LEVEL)[0],
-        live: src.fixed(id, prop::LIVE_REGION)[0],
+        // spec 16.5: a toast is a polite live region unless it says otherwise
+        live: match src.fixed(id, prop::LIVE_REGION)[0] {
+            live_region::OFF
+                if src.node_type(id) == Some(NodeType::Overlay)
+                    && src.fixed(id, prop::OVERLAY_KIND)[0] == overlay_kind::TOAST =>
+            {
+                live_region::POLITE
+            }
+            live => live,
+        },
         children: Vec::new(),
     }
 }
