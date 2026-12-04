@@ -137,13 +137,15 @@ impl Kernel {
                 let w = self.words(slot, prop::WINDOW_SIZE);
                 ([f32::from_bits(w[0]), f32::from_bits(w[1])], 1.0)
             });
-            let scene = scene::build(
+            let mut scene = scene::build(
                 &Source {
                     kernel: self,
                     layout: &layout,
                 },
                 id,
             );
+            // the window buttons the core draws lie above the content (spec 16.3)
+            scene.items.extend(self.chrome_items(id));
             // an opaque window starts white until styles give it a background
             // (docs/implementation-status.md); a transparent one shows the desktop
             let clear = if self.words(slot, prop::TRANSPARENT)[0] == 0 {
