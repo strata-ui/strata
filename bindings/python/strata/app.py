@@ -1,7 +1,7 @@
 """A thin context on top of layer 0 (spec 23.4): init, submit, frame, shutdown.
 
-This is the start of layer 2; components and signals follow. The core never calls into
-Python (rule N1): `frame` returns the events and the app reacts to them.
+Layer 2 builds on it (`strata.ui`). The core never calls into Python (rule N1): `frame`
+returns the events and the app reacts to them.
 """
 
 from __future__ import annotations
