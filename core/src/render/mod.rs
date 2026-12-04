@@ -356,6 +356,23 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                     depth -= 1;
                 }
             }
+            Item::Shadow {
+                rect,
+                radius,
+                std_dev,
+                color,
+            } => {
+                let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
+                let r = kurbo::Rect::new(
+                    x0,
+                    y0,
+                    x0 + f64::from(rect.width),
+                    y0 + f64::from(rect.height),
+                );
+                ctx.set_fill_rule(Fill::NonZero);
+                ctx.set_paint(paint(*color));
+                ctx.fill_blurred_rounded_rect(&r, *radius, *std_dev);
+            }
             Item::Path(p) => {
                 let outer = transforms.last().copied().unwrap_or(base);
                 draw_path(&mut ctx, p, outer);

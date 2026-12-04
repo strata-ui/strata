@@ -93,6 +93,20 @@ impl scene::Source for Source<'_> {
         self.kernel.input_view(id, width)
     }
 
+    fn bytes(&self, id: u32, p: u16) -> Vec<u8> {
+        let k = self.kernel;
+        let (Some(slot), Some(info)) = (
+            k.nodes.slot(NodeId(id)),
+            crate::schema::PropertyInfo::get(p),
+        ) else {
+            return Vec::new();
+        };
+        match k.effective(slot, info) {
+            crate::style::Resolved::Set(crate::style::Value::Data(d)) => d.to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     fn path(&self, id: u32) -> Option<(std::sync::Arc<str>, Vec<u8>)> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;
