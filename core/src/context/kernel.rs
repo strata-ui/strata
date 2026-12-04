@@ -174,6 +174,8 @@ pub struct Kernel {
     reduce_motion: bool,
     /// Focus per window and keyboard state (spec 13.3, 08.5).
     focus: focus::FocusState,
+    /// The mouse cursor last shown per window (spec 13.6).
+    cursors: crate::nodes::IdMap<u32, u32>,
 }
 
 impl Kernel {
@@ -209,6 +211,7 @@ impl Kernel {
             animations: animation::Animations::default(),
             reduce_motion: false,
             focus: focus::FocusState::default(),
+            cursors: crate::nodes::IdMap::default(),
         }
     }
 

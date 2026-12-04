@@ -14,7 +14,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
-    Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId, WindowLevel,
+    CursorIcon, Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId,
+    WindowLevel,
 };
 
 use super::{
@@ -23,8 +24,8 @@ use super::{
 };
 use crate::render::Frame;
 use crate::schema::enums::{
-    host_pointer_kind, modifiers, mouse_button, platform, pointer_type, window_kind, window_state,
-    window_theme,
+    cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, window_kind,
+    window_state, window_theme,
 };
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
@@ -328,6 +329,38 @@ fn current_state(window: &Window) -> u32 {
         window_state::MAXIMIZED
     } else {
         window_state::NORMAL
+    }
+}
+
+/// The winit icon of a `Cursor` value (spec 13.6); `none` hides the cursor instead.
+fn cursor_icon(c: u32) -> CursorIcon {
+    match c {
+        cursor::POINTER => CursorIcon::Pointer,
+        cursor::TEXT => CursorIcon::Text,
+        cursor::VERTICAL_TEXT => CursorIcon::VerticalText,
+        cursor::CROSSHAIR => CursorIcon::Crosshair,
+        cursor::MOVE => CursorIcon::Move,
+        cursor::GRAB => CursorIcon::Grab,
+        cursor::GRABBING => CursorIcon::Grabbing,
+        cursor::NOT_ALLOWED => CursorIcon::NotAllowed,
+        cursor::WAIT => CursorIcon::Wait,
+        cursor::PROGRESS => CursorIcon::Progress,
+        cursor::HELP => CursorIcon::Help,
+        cursor::CONTEXT_MENU => CursorIcon::ContextMenu,
+        cursor::CELL => CursorIcon::Cell,
+        cursor::COPY => CursorIcon::Copy,
+        cursor::ALIAS => CursorIcon::Alias,
+        cursor::NO_DROP => CursorIcon::NoDrop,
+        cursor::ZOOM_IN => CursorIcon::ZoomIn,
+        cursor::ZOOM_OUT => CursorIcon::ZoomOut,
+        cursor::EW_RESIZE => CursorIcon::EwResize,
+        cursor::NS_RESIZE => CursorIcon::NsResize,
+        cursor::NESW_RESIZE => CursorIcon::NeswResize,
+        cursor::NWSE_RESIZE => CursorIcon::NwseResize,
+        cursor::COL_RESIZE => CursorIcon::ColResize,
+        cursor::ROW_RESIZE => CursorIcon::RowResize,
+        cursor::ALL_SCROLL => CursorIcon::AllScroll,
+        _ => CursorIcon::Default,
     }
 }
 
@@ -660,6 +693,10 @@ impl State {
                 w.request_user_attention(Some(UserAttentionType::Informational));
             }
             WindowRequest::BeginMove => drop(w.drag_window()),
+            WindowRequest::SetCursor(c) => {
+                w.set_cursor_visible(c != cursor::NONE);
+                w.set_cursor(cursor_icon(c));
+            }
             WindowRequest::Center => {
                 // a window that was just created may not know its monitor yet
                 if let Some(monitor) = w.current_monitor().or_else(|| el.primary_monitor()) {

@@ -103,6 +103,8 @@ pub enum WindowRequest {
     RequestAttention,
     /// Start moving with the pressed pointer.
     BeginMove,
+    /// Show this mouse cursor (enum `Cursor`, spec 13.6) over the window's content.
+    SetCursor(u32),
 }
 
 /// What the kernel asks the platform to do, in order.
