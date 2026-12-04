@@ -149,6 +149,90 @@
           "request": 7
         }
       ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "display",
+          "value": "none"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 500
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 6
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 600
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 7
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 8,
+          "width": "inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 9,
+          "width": -10
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 10,
+          "width": "-inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_content_size",
+          "request": 11,
+          "width": "inf"
+        },
+        {
+          "op": "DESTROY",
+          "node": 4
+        }
+      ]
     }
   ],
   "expect": [
@@ -219,6 +303,40 @@
         84,
         27
       ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 8,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        27.24
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 9,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        54.48
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 10,
+      "a": 4
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 4,
+      "b": 11,
+      "a": 5
     }
   ]
 }
