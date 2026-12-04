@@ -1,0 +1,322 @@
+{
+  "id": "kernel/clipboard",
+  "spec": "17-platform.md#175-services",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CLIPBOARD_WRITE",
+          "items": [
+            {
+              "format": "html",
+              "text": "<b>x</b>"
+            }
+          ]
+        },
+        {
+          "op": "CLIPBOARD_WRITE",
+          "items": [
+            {
+              "format": "text",
+              "text": "hi"
+            },
+            {
+              "format": "custom",
+              "mime": "application/x-strata-node",
+              "text": "abcd"
+            }
+          ]
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 1,
+          "format": "text"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 2,
+          "format": "custom",
+          "mime": "application/x-strata-node"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 3,
+          "format": "html"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 4,
+          "format": "custom",
+          "mime": "application/x-other"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_formats",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "FOCUS",
+          "node": 2
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "v",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Home",
+          "pressed": true,
+          "modifiers": "shift"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_formats",
+          "request": 6
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 7,
+          "format": "text"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CLIPBOARD_WRITE",
+          "items": [
+            {
+              "format": "file_list",
+              "list": [
+                "/a",
+                "/bc"
+              ]
+            }
+          ]
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 8,
+          "format": "file_list"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CLIPBOARD_WRITE",
+          "items": [
+            {
+              "format": "text",
+              "text": "x"
+            },
+            {
+              "format": "custom",
+              "text": "y"
+            }
+          ]
+        },
+        {
+          "op": "RAW",
+          "opcode": 96,
+          "data_hex": "05000000"
+        },
+        {
+          "op": "RAW",
+          "opcode": 96,
+          "data_hex": "010000000900000000000000000000000000000000000000"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 9,
+          "format": "file_list"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 10,
+          "format": "png",
+          "mime": "ignored"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "text": "hi"
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "text": "abcd"
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "data_u32": [
+        2,
+        0,
+        null,
+        0,
+        6,
+        null,
+        25
+      ]
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "hi"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 2,
+      "b": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "data_u32": [
+        1,
+        0,
+        null,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "text": "hi"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "data_u32": [
+        2,
+        2,
+        24879,
+        3
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "MALFORMED_DATA",
+      "node": 0
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "node": 0
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 1
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 5,
+      "b": 2
+    }
+  ]
+}

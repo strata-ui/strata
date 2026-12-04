@@ -84,8 +84,6 @@ struct Input {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Inputs {
     map: IdMap<u32, Input>,
-    /// The clipboard of a context without a platform clipboard yet (spec 17.5 follows).
-    clipboard: String,
     /// When the caret last moved or the focus came: it shows for a blink interval from then.
     caret_since: f64,
     /// Inputs whose preedit the IME cleared in this frame; without a commit it was a cancel.
@@ -653,7 +651,7 @@ impl Kernel {
                 if !self.password(slot) {
                     let selected = self.input_selected(node);
                     if !selected.is_empty() {
-                        self.inputs.clipboard = selected;
+                        self.clipboard_put_text(&selected);
                         if letter('x') && !read_only {
                             self.input_apply(slot, Edit::Backspace, Kind::Discrete, "");
                         }
@@ -662,8 +660,9 @@ impl Kernel {
                 true
             }
             _ if has(primary) && letter('v') => {
-                let text = self.inputs.clipboard.clone();
-                self.input_insert(slot, &text, Kind::Discrete, false);
+                if let Some(text) = self.clipboard_text() {
+                    self.input_insert(slot, &text, Kind::Discrete, false);
+                }
                 true
             }
             _ if has(primary) && letter('z') && !shift => {

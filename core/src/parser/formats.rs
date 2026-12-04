@@ -156,6 +156,32 @@ pub fn string_list<'a>(c: &mut Cursor<'a>) -> Result<Vec<&'a str>, DataError> {
     Ok(out)
 }
 
+/// One entry of a `ClipboardData` (spec 04.4): format, MIME type (`custom` only), content.
+pub type ClipEntry<'a> = (u32, &'a str, &'a [u8]);
+
+/// Decodes a `ClipboardData` (spec 04.4); `area` is the data area its `DataRef`s point into.
+///
+/// # Errors
+///
+/// [`DataError`] for a malformed list, a reference out of range or a MIME type that is not
+/// UTF-8.
+pub fn clipboard_data<'a>(
+    entry: &'a [u8],
+    area: &'a [u8],
+) -> Result<Vec<ClipEntry<'a>>, DataError> {
+    let mut c = Cursor::new(entry);
+    let count = c.count(20)?;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let format = c.u32()?;
+        let mime = utf8(resolve(area, c.data_ref()?)?)?;
+        let data = resolve(area, c.data_ref()?)?;
+        out.push((format, mime, data));
+    }
+    c.finish()?;
+    Ok(out)
+}
+
 fn fixed_list(c: &mut Cursor<'_>, size: usize, max: u32) -> Result<(), DataError> {
     let count = c.count(size)?;
     if count > max {

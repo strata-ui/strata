@@ -2,6 +2,7 @@
 //! threads. The only module that talks to the operating system or to winit (architecture.md);
 //! the rest of the core sees it through [`Backend`].
 
+pub mod clipboard;
 mod headless;
 mod thread_bound;
 

@@ -516,6 +516,39 @@ impl Writer {
                 [0; 4],
             ),
             "MARK" => self.rec(opcode::MARK, 0, 0, u(op, "marker"), 0, [0; 4]),
+            // spec 04.4 ClipboardData: [{"format", "mime" (custom), "text" or "list"}]
+            "CLIPBOARD_WRITE" => {
+                let mut entries = Vec::new();
+                for item in op["items"].as_array().unwrap() {
+                    let format =
+                        lookup_enum("ClipboardFormat", item["format"].as_str().unwrap()).unwrap();
+                    let mime = item.get("mime").and_then(Json::as_str).unwrap_or("");
+                    let data = match item.get("list").and_then(Json::as_array) {
+                        Some(list) => {
+                            let mut out = u32::try_from(list.len()).unwrap().to_le_bytes().to_vec();
+                            for text in list {
+                                let text = text.as_str().unwrap().as_bytes();
+                                out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+                                out.extend(text);
+                                out.resize(out.len().next_multiple_of(4), 0);
+                            }
+                            out
+                        }
+                        None => item["text"].as_str().unwrap().as_bytes().to_vec(),
+                    };
+                    let [mo, ml] = self.data(mime.as_bytes());
+                    let [o, l] = self.data(&data);
+                    entries.push([format, mo, ml, o, l]);
+                }
+                let mut list = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
+                for entry in entries {
+                    for word in entry {
+                        list.extend(word.to_le_bytes());
+                    }
+                }
+                let [o, l] = self.data(&list);
+                self.rec(opcode::CLIPBOARD_WRITE, 0, node, 0, 0, [o, l, 0, 0]);
+            }
             "QUERY" => {
                 let kind = query_kind::from_name(op["kind"].as_str().unwrap()).unwrap();
                 // text_measure: f32[0] maximum width, u32[2..3] DataRef to the text
@@ -530,6 +563,15 @@ impl Writer {
                 }
                 if let Some(text) = op.get("text").and_then(Json::as_str) {
                     let [offset, len] = self.data(text.as_bytes());
+                    v[2] = offset;
+                    v[3] = len;
+                }
+                // clipboard_read: u32[0] ClipboardFormat, u32[2..3] MIME type for custom
+                if let Some(format) = op.get("format").and_then(Json::as_str) {
+                    v[0] = lookup_enum("ClipboardFormat", format).unwrap();
+                }
+                if let Some(mime) = op.get("mime").and_then(Json::as_str) {
+                    let [offset, len] = self.data(mime.as_bytes());
                     v[2] = offset;
                     v[3] = len;
                 }
