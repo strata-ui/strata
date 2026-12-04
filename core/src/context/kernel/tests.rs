@@ -538,3 +538,107 @@ fn a_huge_paste_into_a_password_input_keeps_bullets_and_text_in_step() {
     assert_eq!(shown.chars().count(), real.chars().count());
     assert!(shown.len() <= 1 << 20 && real.len() < 400_000);
 }
+
+#[test]
+fn the_title_bar_leaves_pressed_content_and_fixed_windows_alone() {
+    use crate::platform::{PlatformEvent, WindowOp, WindowRequest};
+    use crate::schema::enums::{host_pointer_kind, mouse_button, pointer_type, window_role};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set(1, prop::TITLEBAR, 0, [enums::titlebar::EXTENDED, 0, 0, 0]);
+    b.set(2, prop::WIDTH, 0, [200f32.to_bits(), 0, 0, 0]);
+    b.set(2, prop::HEIGHT, 0, [30f32.to_bits(), 0, 0, 0]);
+    b.set(2, prop::WINDOW_ROLE, 0, [window_role::DRAG, 0, 0, 0]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let mouse = pointer_type::MOUSE << 8;
+    let requests = |k: &mut Kernel, presses: &[(u32, u32, f32, f32)]| {
+        let mut p = Buf::new(9);
+        p.flags = flags::QUIET;
+        for &(kind, button, x, y) in presses {
+            p.rec(
+                opcode::HOST_POINTER,
+                0,
+                1,
+                kind,
+                mouse | button,
+                [x.to_bits(), y.to_bits(), 0, 0],
+            );
+        }
+        k.apply(&Batch::new(&p.bytes()).unwrap());
+        k.take_platform_ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                WindowOp::Request(1, r) => Some(r),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (down, up, mv) = (
+        host_pointer_kind::DOWN,
+        host_pointer_kind::UP,
+        host_pointer_kind::MOVE,
+    );
+    let (primary, none) = (mouse_button::PRIMARY, mouse_button::NONE);
+    // a press in the content keeps its moves even over the resize border
+    let got = requests(
+        &mut k,
+        &[
+            (down, primary, 20.0, 50.0),
+            (mv, none, 197.0, 50.0),
+            (up, primary, 197.0, 50.0),
+        ],
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // a press after the window moved is no double press
+    let got = requests(
+        &mut k,
+        &[(down, primary, 20.0, 10.0), (up, primary, 20.0, 10.0)],
+    );
+    assert_eq!(got, [WindowRequest::BeginMove]);
+    k.platform_event(PlatformEvent::Moved(1, [50.0, 50.0]));
+    let got = requests(
+        &mut k,
+        &[(down, primary, 20.0, 10.0), (up, primary, 20.0, 10.0)],
+    );
+    assert_eq!(got, [WindowRequest::BeginMove]);
+    // a window that cannot be resized has no resize borders
+    let mut fixed = Buf::new(10);
+    fixed.flags = flags::QUIET;
+    fixed.set(1, prop::RESIZABLE, 0, [0, 0, 0, 0]);
+    k.apply(&Batch::new(&fixed.bytes()).unwrap());
+    let _ = k.take_platform_ops();
+    let got = requests(
+        &mut k,
+        &[(down, primary, 197.0, 50.0), (up, primary, 197.0, 50.0)],
+    );
+    assert!(
+        !got.iter()
+            .any(|r| matches!(r, WindowRequest::BeginResize(_))),
+        "{got:?}"
+    );
+}

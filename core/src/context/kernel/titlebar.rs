@@ -11,7 +11,7 @@ use crate::platform::{PlatformEvent, ResizeEdge, WindowOp, WindowRequest};
 use crate::scene::{Color, Item, Shape};
 use crate::schema::enums::{
     caption_buttons, cursor, focusable, host_pointer_kind, layout_direction, mouse_button,
-    platform, pointer_events, titlebar, window_role, window_state, window_theme,
+    platform, pointer_events, titlebar, window_kind, window_role, window_state, window_theme,
 };
 use crate::schema::{NodeId, event_type, prop};
 
@@ -109,8 +109,19 @@ impl Kernel {
     /// The title bar of a window with `titlebar extended` or `hidden`; `None` with `native`.
     pub(super) fn bar(&self, window: u32) -> Option<Bar> {
         let slot = self.nodes.slot(NodeId(window))?;
-        let mode = self.words(slot, prop::TITLEBAR)[0];
-        if mode == titlebar::NATIVE {
+        let macos = self.info.platform == platform::MACOS;
+        // macOS takes the title bar style only when it creates the window
+        let created = self.windows.get(&window).and_then(|m| m.created_titlebar);
+        let (mode, system) = match created {
+            Some(c) if macos => c,
+            _ => (
+                self.words(slot, prop::TITLEBAR)[0],
+                self.words(slot, prop::CAPTION_BUTTONS)[0] == caption_buttons::SYSTEM,
+            ),
+        };
+        // a splash window has no frame and no buttons (spec 16.6)
+        if mode == titlebar::NATIVE || self.words(slot, prop::WINDOW_KIND)[0] == window_kind::SPLASH
+        {
             return None;
         }
         let state = self.window_state(window);
@@ -118,7 +129,6 @@ impl Kernel {
         if state == window_state::FULLSCREEN {
             return Some(Bar::default());
         }
-        let macos = self.info.platform == platform::MACOS;
         let set = f32::from_bits(self.words(slot, prop::TITLEBAR_HEIGHT)[0]);
         let height = if set.is_finite() && set > 0.0 {
             set.min(1.0e4)
@@ -127,7 +137,6 @@ impl Kernel {
         } else {
             HEIGHT_DEFAULT
         };
-        let system = self.words(slot, prop::CAPTION_BUTTONS)[0] == caption_buttons::SYSTEM;
         let mut bar = Bar {
             height,
             ..Bar::default()
@@ -284,11 +293,18 @@ impl Kernel {
 
     /// The pointer over the title bar: window buttons and resize borders come before the
     /// content (spec 16.3); true when the pointer event is used up.
-    pub(super) fn chrome_pointer(&mut self, input: &PointerInput) -> bool {
+    pub(super) fn chrome_pointer(&mut self, input: &PointerInput, busy: bool) -> bool {
         let window = input.window;
         let Some(bar) = self.bar(window) else {
             return false;
         };
+        let pressed = self
+            .chrome
+            .get(&window)
+            .is_some_and(|c| c.pressed.is_some());
+        if busy && !pressed {
+            return false;
+        }
         let p = input.position;
         let over = bar
             .buttons
@@ -358,16 +374,22 @@ impl Kernel {
         self.ops.push(WindowOp::Request(window, request));
     }
 
-    /// The `window_role` that answers for the deepest node of `path` (spec 16.4): its own role,
-    /// `no_drag` for a node with interaction of its own, otherwise the role of its parent.
+    /// The `window_role` that answers for the deepest node of `path` (spec 16.4): its own role;
+    /// without one, `drag` when it lies in a `drag` area and has no interaction of its own,
+    /// else `no_drag`.
     fn role_on(&self, path: &[u32]) -> (u32, Option<u32>) {
-        for &n in path {
+        for (depth, &n) in path.iter().enumerate() {
             let Some(slot) = self.nodes.slot(NodeId(n)) else {
                 continue;
             };
             let role = self.words(slot, prop::WINDOW_ROLE)[0];
             if role != window_role::NONE {
-                return (role, Some(n));
+                // only `drag` passes to the nodes inside
+                return if depth == 0 || role == window_role::DRAG {
+                    (role, Some(n))
+                } else {
+                    (window_role::NO_DRAG, Some(n))
+                };
             }
             let interactive = self.words(slot, prop::ACTIVATABLE)[0] != 0
                 || self.words(slot, prop::FOCUSABLE)[0] != focusable::NONE
@@ -495,6 +517,13 @@ impl Kernel {
             }
         }
         items
+    }
+
+    /// The window moved: the next press on a drag area starts over.
+    pub(super) fn chrome_moved(&mut self, window: u32) {
+        if let Some(c) = self.chrome.get_mut(&window) {
+            c.last_drag = None;
+        }
     }
 
     /// Forgets the title bar state of a destroyed window.

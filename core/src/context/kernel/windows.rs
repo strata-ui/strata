@@ -23,6 +23,9 @@ pub(super) struct WindowModel {
     occluded: bool,
     /// The state the platform reported last (enum `WindowState`); `None` before a report.
     pub(super) state: Option<u32>,
+    /// `titlebar` and `caption_buttons system` when the native window was created; macOS
+    /// keeps that style for the window's life.
+    pub(super) created_titlebar: Option<(u32, bool)>,
 }
 
 /// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
@@ -205,6 +208,11 @@ impl Kernel {
                 format!("node {}: WINDOW_ACTION needs a window", r.node),
             ));
         }
+        let created_titlebar = (
+            self.words(slot, prop::TITLEBAR)[0],
+            self.words(slot, prop::CAPTION_BUTTONS)[0]
+                == crate::schema::enums::caption_buttons::SYSTEM,
+        );
         let Some(model) = self.windows.get_mut(&r.node) else {
             return Ok(());
         };
@@ -215,6 +223,7 @@ impl Kernel {
                 if show && !model.open {
                     // the native window is created with every property
                     model.changed = field::ALL;
+                    model.created_titlebar = Some(created_titlebar);
                 } else if model.open {
                     model.changed |= field::VISIBLE;
                 }
@@ -350,6 +359,8 @@ impl Kernel {
                 (id, e)
             }
             PlatformEvent::Moved(id, pos) => {
+                // a press after moving the window is no double press on its title bar
+                self.chrome_moved(id);
                 let mut e = Event::new(event_type::WINDOW_MOVED);
                 e.v = [pos[0].to_bits(), pos[1].to_bits(), 0, 0];
                 (id, e)

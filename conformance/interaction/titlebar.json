@@ -1,6 +1,6 @@
 {
   "id": "interaction/titlebar",
-  "spec": "16-windows-overlays.md#163-title-bar",
+  "spec": "16-windows-overlays.md#164-window-roles",
   "batches": [
     {
       "batch_id": 1,
@@ -166,6 +166,82 @@
       ],
       "ops": [
         {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "activatable",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 50,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 50,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 50,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 50,
+          "y": 10,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
           "op": "SET",
           "node": 1,
           "prop": "titlebar_height",
@@ -174,7 +250,7 @@
       ]
     },
     {
-      "batch_id": 5,
+      "batch_id": 7,
       "flags": [
         "QUIET"
       ],
@@ -188,7 +264,137 @@
       ]
     },
     {
-      "batch_id": 6,
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 100,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 250,
+          "y": 100,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "enter_fullscreen"
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "exit_fullscreen"
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "prevent_close",
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "titlebar",
+          "value": "native"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "titlebar",
+          "value": "extended"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "prevent_close",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
       "flags": [
         "QUIET"
       ],
@@ -252,6 +458,14 @@
       "a": 0
     },
     {
+      "type": "ACTIVATE",
+      "node": 4
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 4
+    },
+    {
       "type": "WINDOW_INSETS_CHANGED",
       "node": 1,
       "data_f32": [
@@ -267,6 +481,92 @@
         0,
         138,
         48
+      ]
+    },
+    {
+      "type": "WINDOW_INSETS_CHANGED",
+      "node": 1,
+      "data_f32": [
+        48,
+        138,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        138,
+        48
+      ]
+    },
+    {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 3
+    },
+    {
+      "type": "WINDOW_INSETS_CHANGED",
+      "node": 1,
+      "data_f32": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 0
+    },
+    {
+      "type": "WINDOW_INSETS_CHANGED",
+      "node": 1,
+      "data_f32": [
+        48,
+        138,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        138,
+        48
+      ]
+    },
+    {
+      "type": "WINDOW_CLOSE_REQUESTED",
+      "node": 1
+    },
+    {
+      "type": "WINDOW_INSETS_CHANGED",
+      "node": 1,
+      "data_f32": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
       ]
     },
     {
