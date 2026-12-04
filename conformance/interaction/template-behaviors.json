@@ -223,6 +223,113 @@
           "node": 1,
           "kind": "down",
           "button": "primary",
+          "x": 10,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 80,
+          "y": 60
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 98,
+          "y": 60
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 60,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 60,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 90,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 11
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "PageDown",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "disabled",
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
           "x": 15,
           "y": 35
         },
@@ -237,7 +344,7 @@
       ]
     },
     {
-      "batch_id": 9,
+      "batch_id": 12,
       "flags": [
         "QUIET"
       ],
@@ -266,7 +373,7 @@
       ]
     },
     {
-      "batch_id": 10,
+      "batch_id": 13,
       "flags": [
         "QUIET"
       ],
@@ -359,6 +466,72 @@
       "a": 32769,
       "v": [
         10.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        0.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        1.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        5.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        8.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        10.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        6.0,
         0,
         0,
         0

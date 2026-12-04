@@ -32,7 +32,7 @@ Coordinates: `v.f32[0..1]` are local to the border box of the target node (conve
 A key press passes through these stages. The first stage that consumes it ends processing:
 
 1. IME composition (if active).
-2. Focused `input`: text input, caret, selection and standard shortcuts (copy, paste, cut, select all, undo, redo, word navigation).
+2. Focused `input`: text input, caret, selection and standard shortcuts (copy, paste, cut, select all, undo, redo, word navigation). Likewise a focused template instance (or a part of it) whose behaviors take keys: `drag_value` and `increment` take the arrows, Page Up and Page Down, Home and End ([21.3](21-templates-widgets.md#213-behavior-building-blocks)).
 3. Native menus (macOS menu bar).
 4. `shortcut` and `item_shortcut`: first nodes on the focus path (from the focus to the root), then all other visible, enabled nodes of the window in tree order.
 5. Focus navigation: Tab, Shift+Tab, arrow keys in focus groups.
