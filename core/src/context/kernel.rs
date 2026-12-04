@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// `destroy_doomed_overlays` is running.
+    draining_overlays: bool,
     /// The bundled style and the theme the instances were resolved with (spec 22).
     theme: theme::Theme,
     /// Overlays and the order they opened in (spec 16.5).
@@ -245,6 +247,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            draining_overlays: false,
             theme: theme::Theme::default(),
             overlays: overlay::Overlays::default(),
             clipboard: Box::new(crate::platform::clipboard::Memory::default()),
@@ -646,6 +649,12 @@ impl Kernel {
 
     /// Destroys the overlays of destroyed template instances (each is a root of its own).
     fn destroy_doomed_overlays(&mut self) {
+        // only the outermost call drains: the destroys below add to the list instead of
+        // recursing, so chains of overlays cannot exhaust the stack (rule N6)
+        if self.draining_overlays {
+            return;
+        }
+        self.draining_overlays = true;
         let mut doomed = self.take_doomed_overlays();
         while let Some(o) = doomed.pop() {
             if let Some(slot) = self.nodes.slot(NodeId(o)) {
@@ -655,6 +664,7 @@ impl Kernel {
             }
             doomed.extend(self.take_doomed_overlays());
         }
+        self.draining_overlays = false;
     }
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
