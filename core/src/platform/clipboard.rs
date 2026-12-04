@@ -24,13 +24,15 @@ pub struct ClipItem {
 pub enum ClipError {
     /// The platform's clipboard cannot hold this format.
     Unsupported,
-    /// The platform's clipboard refused or is not reachable.
+    /// The platform's clipboard is not reachable, busy, or the content is unusable (too
+    /// large, not convertible).
     Failed,
 }
 
 /// A clipboard. Reads happen only on an explicit request (spec 26.3: no monitoring).
 pub trait Clipboard: std::fmt::Debug + Send {
-    /// Replaces the content with `items`, all formats of one piece of content.
+    /// Replaces the content with `items`, all formats of one piece of content; no items
+    /// clear it. Formats the clipboard cannot hold are left out.
     ///
     /// # Errors
     ///
@@ -71,9 +73,10 @@ impl Clipboard for Memory {
     }
 }
 
-/// The clipboard of a new context: the system's outside headless mode.
+/// The clipboard of a new context: the system's outside headless mode on desktop platforms
+/// (arboard has no Android backend; iOS follows after 1.0, spec 17.6).
 pub fn for_context(headless: bool) -> Box<dyn Clipboard> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
     if !headless {
         return Box::new(system::System::default());
     }
@@ -82,6 +85,7 @@ pub fn for_context(headless: bool) -> Box<dyn Clipboard> {
 }
 
 /// Encodes paths or URIs as a `StringList` (spec 04.4).
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 fn string_list<S: AsRef<str>>(items: &[S]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(u32::try_from(items.len()).unwrap_or(0).to_le_bytes());
@@ -94,7 +98,7 @@ fn string_list<S: AsRef<str>>(items: &[S]) -> Vec<u8> {
     out
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))]
 mod system {
     use std::path::PathBuf;
 
@@ -127,7 +131,6 @@ mod system {
         match r {
             Ok(v) => Ok(Some(v)),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(arboard::Error::ConversionFailure) => Err(ClipError::Unsupported),
             Err(_) => Err(ClipError::Failed),
         }
     }
@@ -162,6 +165,7 @@ mod system {
                 (None, None, Some(files)) => board
                     .set()
                     .file_list(&files.iter().map(PathBuf::from).collect::<Vec<_>>()),
+                (None, None, None) if items.is_empty() => board.clear(),
                 (None, None, None) => return Err(ClipError::Unsupported),
             };
             done.map_err(|_| ClipError::Failed)
@@ -171,7 +175,8 @@ mod system {
             let board = self.open()?;
             let found = match format {
                 clipboard_format::TEXT => content(board.get().text())?.map(String::into_bytes),
-                clipboard_format::HTML => content(board.get().html())?.map(String::into_bytes),
+                // arboard's Windows backend reports missing HTML as an unknown error
+                clipboard_format::HTML => board.get().html().ok().map(String::into_bytes),
                 clipboard_format::FILE_LIST => content(board.get().file_list())?.map(|files| {
                     let names: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
                     string_list(&names)

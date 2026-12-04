@@ -164,7 +164,7 @@ pub type ClipEntry<'a> = (u32, &'a str, &'a [u8]);
 /// # Errors
 ///
 /// [`DataError`] for a malformed list, a reference out of range or a MIME type that is not
-/// UTF-8.
+/// UTF-8. The MIME type is read only for `custom` (spec 04.4); other formats get an empty one.
 pub fn clipboard_data<'a>(
     entry: &'a [u8],
     area: &'a [u8],
@@ -174,7 +174,12 @@ pub fn clipboard_data<'a>(
     let mut out = Vec::new();
     for _ in 0..count {
         let format = c.u32()?;
-        let mime = utf8(resolve(area, c.data_ref()?)?)?;
+        let mime_ref = c.data_ref()?;
+        let mime = if format == crate::schema::enums::clipboard_format::CUSTOM {
+            utf8(resolve(area, mime_ref)?)?
+        } else {
+            ""
+        };
         let data = resolve(area, c.data_ref()?)?;
         out.push((format, mime, data));
     }

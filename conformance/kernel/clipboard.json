@@ -205,8 +205,142 @@
           "op": "QUERY",
           "kind": "clipboard_read",
           "request": 10,
-          "format": "png",
-          "mime": "ignored"
+          "format": "png"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 96,
+          "data_hex": "00000000"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_formats",
+          "request": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "input_kind",
+          "value": "password"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "value",
+          "value": "pw"
+        },
+        {
+          "op": "FOCUS",
+          "node": 3
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "a",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "x",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 12,
+          "format": "text"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 2
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "a",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "x",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 13,
+          "format": "text"
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CLIPBOARD_WRITE",
+          "items": [
+            {
+              "format": "text",
+              "text": "a\r\nb"
+            }
+          ]
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "v",
+          "pressed": true,
+          "modifiers": "ctrl"
         }
       ]
     }
@@ -295,6 +429,11 @@
     },
     {
       "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "node": 0
+    },
+    {
+      "type": "DIAGNOSTIC",
       "code": "MALFORMED_DATA",
       "node": 0
     },
@@ -306,7 +445,11 @@
     {
       "type": "QUERY_RESULT",
       "b": 9,
-      "a": 1
+      "a": 0,
+      "data_u32": [
+        2,
+        2
+      ]
     },
     {
       "type": "QUERY_RESULT",
@@ -316,7 +459,54 @@
     {
       "type": "BATCH_APPLIED",
       "a": 5,
+      "b": 3
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "data_u32": [
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
+      "a": 1
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 3,
+      "a": 0,
       "b": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 13,
+      "a": 0,
+      "text": "hi"
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": ""
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 0
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "a b"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 3,
+      "b": 3
     }
   ]
 }
