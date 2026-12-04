@@ -2532,6 +2532,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-preview"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "strata",
+ "strata-core",
+]
+
+[[package]]
 name = "strata-replay"
 version = "0.1.0"
 dependencies = [
