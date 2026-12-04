@@ -777,3 +777,121 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
     assert_eq!(x_of(&events, 4), Some(15.0));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn hot_reload_keeps_only_what_the_app_set() {
+    use crate::schema::enums::{query_kind, resource_flags, resource_kind};
+    use crate::schema::{event_type, opcode};
+    let dir = std::env::temp_dir().join(format!("strata-hot2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("pair.kdl");
+    // parameters without IDs: their IDs follow their order in the file
+    let write = |params: &str, stamp: u64| {
+        std::fs::write(
+            &file,
+            format!(
+                "strata-template version=1\ntemplate \"Pair\" {{\n{params}    root {{\n        bind width=\"w\"\n        bind height=\"h\"\n    }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        let at = std::time::SystemTime::now() + Duration::from_secs(stamp);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|f| f.set_modified(at))
+            .unwrap();
+    };
+    write(
+        "    param \"w\" type=\"length\" default=\"10px\"\n    param \"h\" type=\"length\" default=\"10px\"\n",
+        0,
+    );
+    let ctx = Context::new(&Config {
+        flags: init_flags::HEADLESS | init_flags::DEBUG,
+        ..config()
+    })
+    .unwrap();
+    ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap();
+    let mut b = Buf::new(1);
+    let path = b.data(file.to_string_lossy().as_bytes());
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        50,
+        resource_kind::TEMPLATE,
+        resource_flags::DATA_IS_PATH,
+        [path[0], path[1], 0, 0],
+    );
+    b.create(1, nt::WINDOW);
+    b.set(
+        1,
+        crate::schema::prop::ALIGN_ITEMS,
+        0,
+        [crate::schema::enums::align_items::START, 0, 0, 0],
+    );
+    run(&ctx, &b);
+    let mut b = Buf::new(2);
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 10, 50, 0, [0; 4]);
+    b.append(1, 10);
+    // the app sets `w` (0x8000) only
+    b.set(10, 0x8000, 0, [40f32.to_bits(), 0, 0, 0]);
+    run(&ctx, &b);
+    let size = |ctx: &Context, request: u32| {
+        let mut b = Buf::new(10 + request);
+        b.rec(opcode::QUERY, 0, 10, query_kind::NODE_RECT, request, [0; 4]);
+        run(ctx, &b)
+            .iter()
+            .find(|e| e.ty == event_type::QUERY_RESULT && e.b == request)
+            .map(|e| (f32::from_bits(e.v[2]), f32::from_bits(e.v[3])))
+    };
+    assert_eq!(size(&ctx, 1), Some((40.0, 10.0)));
+    // a new parameter before `w` shifts the IDs, and `h` gets a new default
+    write(
+        "    param \"gap\" type=\"length\" default=\"0px\"\n    param \"w\" type=\"length\" default=\"10px\"\n    param \"h\" type=\"length\" default=\"30px\"\n",
+        2,
+    );
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+    }
+    // the app's `w` follows its name, `h` takes the new default, nothing is reported
+    let mut b = Buf::new(3);
+    b.rec(opcode::QUERY, 0, 10, query_kind::NODE_RECT, 2, [0; 4]);
+    let events = run(&ctx, &b);
+    assert!(
+        !events.iter().any(|e| e.ty == event_type::DIAGNOSTIC),
+        "{events:?}"
+    );
+    let got = events
+        .iter()
+        .find(|e| e.ty == event_type::QUERY_RESULT && e.b == 2)
+        .map(|e| (f32::from_bits(e.v[2]), f32::from_bits(e.v[3])));
+    assert_eq!(got, Some((40.0, 30.0)));
+    // destroyed while a reload is under way, then created again: built as a new resource
+    write(
+        "    param \"w\" type=\"length\" default=\"12px\"\n    param \"h\" type=\"length\" default=\"12px\"\n",
+        4,
+    );
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+        assert!(!k.take_load_jobs().is_empty(), "a reload was queued");
+        k.reload_resource(50);
+    }
+    let mut b = Buf::new(4);
+    let path = b.data(file.to_string_lossy().as_bytes());
+    b.rec(opcode::DESTROY, 0, 10, 0, 0, [0; 4]);
+    b.rec(opcode::RESOURCE_DESTROY, 0, 50, 0, 0, [0; 4]);
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        50,
+        resource_kind::TEMPLATE,
+        resource_flags::DATA_IS_PATH,
+        [path[0], path[1], 0, 0],
+    );
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 10, 50, 0, [0; 4]);
+    b.append(1, 10);
+    run(&ctx, &b);
+    assert_eq!(size(&ctx, 3), Some((12.0, 12.0)));
+    let _ = std::fs::remove_dir_all(dir);
+}

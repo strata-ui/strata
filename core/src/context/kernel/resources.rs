@@ -40,6 +40,8 @@ pub struct LoadJob {
     pub source: Source,
     /// Keep the bytes read for a recording (spec 27.5 entry kind 4).
     pub keep_bytes: bool,
+    /// A hot reload (spec 27.4), which a recording does not keep.
+    pub reload: bool,
 }
 
 /// What the loader reports back.
@@ -177,6 +179,7 @@ impl Kernel {
                 kind: r.a,
                 source,
                 keep_bytes: false,
+                reload: false,
             });
         }
         Ok(())
@@ -184,6 +187,8 @@ impl Kernel {
 
     /// `RESOURCE_DESTROY` (spec 05.6 step 5).
     pub(super) fn resource_destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
+        // a reload in flight belongs to this resource, not to one created with its ID later
+        self.resources.reloading.remove(&r.node);
         let Some(entry) = self.resources.entries.remove(&r.node) else {
             return Err(diag(
                 D::UnknownResource,
@@ -415,6 +420,7 @@ impl Kernel {
             kind: entry.kind,
             source,
             keep_bytes: false,
+            reload: true,
         });
     }
 

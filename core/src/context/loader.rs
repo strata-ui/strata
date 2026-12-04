@@ -324,6 +324,7 @@ mod tests {
                     kind: resource_kind::IMAGE,
                     source: Source::Path("one.png".into()),
                     keep_bytes: false,
+                    reload: false,
                 },
                 LoadJob {
                     id: 2,
@@ -331,6 +332,7 @@ mod tests {
                     kind: resource_kind::IMAGE,
                     source: Source::Url("https://example.invalid/x.png".into()),
                     keep_bytes: false,
+                    reload: false,
                 },
             ],
             &mut now,
