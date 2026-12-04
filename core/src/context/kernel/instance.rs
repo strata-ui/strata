@@ -65,6 +65,17 @@ pub(super) struct Instances {
     next: u32,
     /// `drag_value` drags: pointer and instance.
     drags: Vec<(u32, u32)>,
+    /// The overlays of templates (spec 21.1): overlay root to its instance.
+    overlays: IdMap<u32, u32>,
+    /// Template overlays whose instance was destroyed, to destroy after it.
+    doomed: Vec<u32>,
+}
+
+impl Instances {
+    /// Template overlay roots and their instances.
+    pub(super) fn overlay_map(&self) -> &IdMap<u32, u32> {
+        &self.overlays
+    }
 }
 
 /// Parameters, states, `mode`, `platform` and the style's tokens for expressions.
@@ -372,6 +383,7 @@ impl Kernel {
         nodes[0] = id;
         let mut slots = vec![0u32; t.slots.len()];
         let mut nested = Vec::new();
+        let mut overlays: Vec<(u32, u32, Option<String>)> = Vec::new();
         let mut exhausted = false;
         for (i, (e, parent)) in order.iter().enumerate().skip(1) {
             let parent_node = nodes[*parent];
@@ -379,8 +391,8 @@ impl Kernel {
                 Kind::Node(nt) => Some(*nt),
                 Kind::Slot(_) => Some(NodeType::Box),
                 Kind::Use(_) => Some(NodeType::TemplateInstance),
-                // overlays open as OS windows or overlay nodes (spec 16): later
-                Kind::Overlay { .. } | Kind::Root => None,
+                Kind::Overlay { .. } => Some(NodeType::Overlay),
+                Kind::Root => None,
             };
             let (Some(node_type), true) = (node_type, parent_node != 0) else {
                 continue;
@@ -389,6 +401,18 @@ impl Kernel {
                 exhausted = true;
                 continue;
             };
+            // a template overlay is a root of its own, opened in the instance's window
+            if let Kind::Overlay { kind, anchor } = &e.kind {
+                if self.new_node(node, NodeType::Overlay).is_err() {
+                    exhausted = true;
+                    continue;
+                }
+                self.overlay_created(node);
+                self.instances.overlays.insert(node, id);
+                overlays.push((node, *kind, anchor.clone()));
+                nodes[i] = node;
+                continue;
+            }
             let (Ok(child), Some(parent_slot)) = (
                 self.new_node(node, node_type),
                 self.nodes.slot(NodeId(parent_node)),
@@ -434,6 +458,21 @@ impl Kernel {
             }
             inst.params = params;
             inst.last_state = u32::MAX;
+        }
+        // spec 16.5: kind and anchor of the template's overlays
+        for (node, kind, anchor) in overlays {
+            let Some(slot) = self.nodes.slot(NodeId(node)) else {
+                continue;
+            };
+            let anchor = anchor.and_then(|a| self.part_node(id, &a)).unwrap_or(id);
+            for (p, w) in [(prop::OVERLAY_KIND, kind), (prop::ANCHOR, anchor)] {
+                self.store.set(
+                    slot,
+                    PropertyId(p),
+                    StateMask::BASE,
+                    Value::Fixed([w, 0, 0, 0]),
+                );
+            }
         }
         // parameters set while the template loaded
         let pending = self
@@ -611,6 +650,28 @@ impl Kernel {
                         .reset(nslot, Some(PropertyId(*p)), Some(StateMask::BASE));
                     self.layout_touch(nslot, Some(*p));
                     self.transitions_after_set(node, Some(*p));
+                }
+            }
+        }
+        // spec 16.5: a template overlay opens in the instance's window
+        if let Some(window) = self.window_of_slot(slot) {
+            let mine: Vec<u32> = self
+                .instances
+                .overlays
+                .iter()
+                .filter(|(_, i)| **i == id)
+                .map(|(o, _)| *o)
+                .collect();
+            for o in mine {
+                if let Some(os) = self.nodes.slot(NodeId(o))
+                    && self.words(os, prop::OWNER_WINDOW)[0] != window
+                {
+                    self.store.set(
+                        os,
+                        PropertyId(prop::OWNER_WINDOW),
+                        StateMask::BASE,
+                        Value::Fixed([window, 0, 0, 0]),
+                    );
                 }
             }
         }
@@ -846,6 +907,29 @@ impl Kernel {
     pub(super) fn instance_removed(&mut self, id: u32) {
         self.instances.map.remove(&id);
         self.instances.drags.retain(|(_, i)| *i != id);
+        // its overlays are roots of their own: they go after it
+        let mine: Vec<u32> = self
+            .instances
+            .overlays
+            .iter()
+            .filter(|(_, i)| **i == id)
+            .map(|(o, _)| *o)
+            .collect();
+        for o in mine {
+            self.instances.overlays.remove(&o);
+            self.instances.doomed.push(o);
+        }
+        self.instances.overlays.remove(&id);
+    }
+
+    /// Template overlays whose instance is gone, to destroy now.
+    pub(super) fn take_doomed_overlays(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.instances.doomed)
+    }
+
+    /// The instance a template overlay belongs to.
+    pub(super) fn overlay_instance(&self, overlay: u32) -> Option<u32> {
+        self.instances.overlays.get(&overlay).copied()
     }
 
     /// The instances, for a `STRICT` snapshot.
@@ -865,18 +949,32 @@ pub(super) fn is_internal(id: u32) -> bool {
 }
 
 /// The node the app knows for `id`: an internal node is reported as its nearest ancestor
-/// outside the kernel range, its template instance.
-pub(super) fn public_node(nodes: &crate::nodes::NodeTable, id: u32) -> u32 {
+/// outside the kernel range, its template instance; a template overlay continues at its
+/// instance.
+pub(super) fn public_node(
+    nodes: &crate::nodes::NodeTable,
+    overlays: &IdMap<u32, u32>,
+    id: u32,
+) -> u32 {
     if !is_internal(id) {
         return id;
     }
     let mut cur = nodes.slot(NodeId(id));
+    // each overlay is passed once at most, so the walk ends
+    let mut hops = 0;
     while let Some(slot) = cur {
         let n = nodes.id(slot).0;
         if !is_internal(n) {
             return n;
         }
-        cur = nodes.parent(slot);
+        cur = match nodes.parent(slot) {
+            Some(p) => Some(p),
+            None if hops <= overlays.len() => {
+                hops += 1;
+                overlays.get(&n).and_then(|i| nodes.slot(NodeId(*i)))
+            }
+            None => None,
+        };
     }
     id
 }
@@ -988,7 +1086,11 @@ impl Kernel {
             if self.instances.map.contains_key(&n) {
                 return Some(n);
             }
-            cur = self.nodes.parent(s);
+            // a template overlay belongs to its instance
+            cur = self.nodes.parent(s).or_else(|| {
+                self.overlay_instance(n)
+                    .and_then(|i| self.nodes.slot(NodeId(i)))
+            });
         }
         None
     }

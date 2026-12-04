@@ -496,7 +496,8 @@ impl Kernel {
         let covered = input.kind != host_pointer_kind::LEAVE
             && self.overlay_covers(input.window, input.position);
         if input.kind == host_pointer_kind::DOWN && !covered {
-            self.overlays_pressed(input.window, None);
+            let under = self.hit_test(input.window, input.position);
+            self.overlays_pressed(input.window, under);
         }
         if !covered && self.chrome_pointer(&input, busy) {
             // the content under the title bar is no longer hovered
