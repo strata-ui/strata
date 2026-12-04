@@ -1,0 +1,12 @@
+strata-template version=1
+
+template "Slider" {
+    role "slider"
+    param "value" type="f32" default=0 id=0x8001
+    behavior "drag_value" param="value" min=0 max=10 step=1 track="track"
+    root {
+        node "box" part="track" {
+            set width="100px" height="10px"
+        }
+    }
+}

@@ -1,0 +1,12 @@
+strata-template version=1
+
+template "Field" {
+    role "group"
+    param "text" type="string" default="" id=0x8001
+    behavior "text_field" part="field" param="text"
+    root {
+        node "input" part="field" {
+            set width="80px"
+        }
+    }
+}

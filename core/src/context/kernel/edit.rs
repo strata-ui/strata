@@ -1035,8 +1035,11 @@ impl Kernel {
                 let mut e = Event::new(event_type::TEXT_CHANGED);
                 e.node = id;
                 e.node_bound = true;
-                e.data = Some(Payload::plain(self.input_text(id).as_bytes()));
+                let text = self.input_text(id);
+                e.data = Some(Payload::plain(text.as_bytes()));
                 self.events.push(e);
+                // the input of a `text_field` template drives its parameter (spec 21.3)
+                self.text_field_typed(id, &text);
             }
             // positions inside preedit text are no selection of the content
             if self.input_composing(id) {
