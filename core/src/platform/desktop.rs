@@ -12,6 +12,7 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
     CursorIcon, Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId,
@@ -439,11 +440,13 @@ fn logical_key(key: &Key) -> u32 {
     match key {
         // the space bar produces the character as well (spec 04.5)
         Key::Named(NamedKey::Space) => 0x20,
+        // the logo key is Meta (index 28) whatever the platform calls it
+        Key::Named(NamedKey::Meta) => 0x0011_001C,
         Key::Named(n) => index(&NAMED, n)
             .map(|i| 0x0011_0000 + i)
             .or_else(|| index(&F_KEYS, n).map(|i| 0x0011_0100 + i))
             .unwrap_or(UNKNOWN),
-        // Shift changes letters only in case; lowercase gives the unmodified key
+        // the key without modifiers; letters are lowercase in spec 04.5
         Key::Character(s) => s
             .chars()
             .next()
@@ -506,7 +509,7 @@ fn physical_key(key: PhysicalKey) -> u32 {
         KeyCode::BracketRight,
         KeyCode::Backslash,
     ];
-    const FROM_33: [KeyCode; 33] = [
+    const FROM_33: [KeyCode; 51] = [
         KeyCode::Semicolon,
         KeyCode::Quote,
         KeyCode::Backquote,
@@ -540,6 +543,39 @@ fn physical_key(key: PhysicalKey) -> u32 {
         KeyCode::ArrowDown,
         KeyCode::ArrowUp,
         KeyCode::NumLock,
+        KeyCode::NumpadDivide,
+        KeyCode::NumpadMultiply,
+        KeyCode::NumpadSubtract,
+        KeyCode::NumpadAdd,
+        KeyCode::NumpadEnter,
+        KeyCode::Numpad1,
+        KeyCode::Numpad2,
+        KeyCode::Numpad3,
+        KeyCode::Numpad4,
+        KeyCode::Numpad5,
+        KeyCode::Numpad6,
+        KeyCode::Numpad7,
+        KeyCode::Numpad8,
+        KeyCode::Numpad9,
+        KeyCode::Numpad0,
+        KeyCode::NumpadDecimal,
+        KeyCode::IntlBackslash,
+        KeyCode::ContextMenu,
+    ];
+    // HID 0x68 to 0x73
+    const F13_TO_F24: [KeyCode; 12] = [
+        KeyCode::F13,
+        KeyCode::F14,
+        KeyCode::F15,
+        KeyCode::F16,
+        KeyCode::F17,
+        KeyCode::F18,
+        KeyCode::F19,
+        KeyCode::F20,
+        KeyCode::F21,
+        KeyCode::F22,
+        KeyCode::F23,
+        KeyCode::F24,
     ];
     const MODIFIERS: [KeyCode; 8] = [
         KeyCode::ControlLeft,
@@ -563,6 +599,7 @@ fn physical_key(key: PhysicalKey) -> u32 {
     usage(&LETTERS, 0x04)
         .or_else(|| usage(&FROM_1E, 0x1E))
         .or_else(|| usage(&FROM_33, 0x33))
+        .or_else(|| usage(&F13_TO_F24, 0x68))
         .or_else(|| usage(&MODIFIERS, 0xE0))
         .map_or(0, |u| 0x0007_0000 | u)
 }
@@ -781,11 +818,18 @@ impl ApplicationHandler for State {
                 .events
                 .push(PlatformEvent::OcclusionChanged(id, !occluded)),
             WindowEvent::ModifiersChanged(m) => self.modifiers = modifiers(m.state()),
-            WindowEvent::KeyboardInput { event, .. } => {
+            // synthetic presses (keys held while the window gains focus) are no input
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                // spec 04.5: the key without modifiers (no Shift, AltGr or Option)
+                let unmodified = event.key_without_modifiers();
                 self.events.push(PlatformEvent::Key(
                     id,
                     KeyReport {
-                        logical: logical_key(&event.logical_key),
+                        logical: logical_key(&unmodified),
                         physical: physical_key(event.physical_key),
                         location: match event.location {
                             KeyLocation::Left => 1,

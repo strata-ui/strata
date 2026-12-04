@@ -101,6 +101,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Focusable" => enums::focusable::from_name(value),
         "Severity" => enums::severity::from_name(value),
         "FocusScope" => enums::focus_scope::from_name(value),
+        "LayoutDirection" => enums::layout_direction::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
 }

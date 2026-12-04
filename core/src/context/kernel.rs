@@ -134,7 +134,8 @@ fn value_diag(e: ValueError, node: u32, info: &PropertyInfo) -> Diagnostic {
 struct BatchState {
     batch_id: u32,
     errors: u32,
-    per_code: HashMap<D, (u32, usize, u16)>,
+    /// Per code and warning flag: count, first index, opcode.
+    per_code: HashMap<(D, bool), (u32, usize, u16)>,
 }
 
 /// UI-thread state of a context.
@@ -363,7 +364,7 @@ impl Kernel {
         if d.code.severity() == enums::severity::ERROR && !d.warning {
             st.errors += 1;
         }
-        let entry = st.per_code.entry(d.code).or_insert((0, 0, op));
+        let entry = st.per_code.entry((d.code, d.warning)).or_insert((0, 0, op));
         entry.0 += 1;
         if entry.0 <= DIAGNOSTICS_PER_CODE {
             self.push_diag(st, index, op, d);
@@ -371,18 +372,19 @@ impl Kernel {
     }
 
     fn flush_merged(&mut self, st: &mut BatchState) {
-        let merged: Vec<(D, u32, u16)> = st
+        let merged: Vec<((D, bool), u32, u16)> = st
             .per_code
             .iter()
             .filter(|(_, (n, _, _))| *n > DIAGNOSTICS_PER_CODE)
             .map(|(code, (n, _, op))| (*code, n - DIAGNOSTICS_PER_CODE, *op))
             .collect();
-        for (code, more, op) in merged {
-            let d = diag(
+        for ((code, warning), more, op) in merged {
+            let mut d = diag(
                 code,
                 0,
                 format!("and {more} more {} diagnostics in this batch", code.name()),
             );
+            d.warning = warning;
             self.push_diag(st, 0, op, &d);
         }
     }
@@ -711,6 +713,9 @@ impl Kernel {
             mask,
             Value::Data(Arc::from(bytes)),
         );
+        if r.prop == prop::SHORTCUT {
+            self.shortcut_index(r.node);
+        }
         Ok(())
     }
 
@@ -731,6 +736,9 @@ impl Kernel {
         let before = self.window_spec(slot);
         self.store.reset(slot, prop, mask);
         self.transitions_after_set(r.node, prop.map(|p| p.0));
+        if prop.is_none_or(|p| p.0 == prop::SHORTCUT) {
+            self.shortcut_index(r.node);
+        }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
         Ok(())
