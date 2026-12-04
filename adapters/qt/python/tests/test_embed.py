@@ -17,7 +17,7 @@ if sys.platform != "win32":
     pytest.skip("host surfaces are drawn on Windows only so far", allow_module_level=True)
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QInputMethodEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QSplitter, QWidget
 from strata._generated.ids import EventType, NodeType
@@ -45,7 +45,8 @@ def _rgb(color: QColor) -> tuple[int, int, int]:
 
 
 def test_a_strata_view_runs_in_a_pyside6_app() -> None:
-    """The window's red background shows inside the widget only; typing reaches an input."""
+    """The window's red background shows inside the widget only; typing and an IME
+    composition reach an input."""
     app = QApplication.instance() or QApplication([])
     context = Context("dev.strata.qt-test", "Qt test", embedded=True)
     host = QtHost(context)
@@ -98,6 +99,28 @@ def test_a_strata_view_runs_in_a_pyside6_app() -> None:
                 if event.type == EventType.TEXT_CHANGED and event.node == 2:
                     text = event.data
     assert text == b"hi"
+
+    # an IME composition: preedit with its caret, then the committed text (HOST_IME)
+    cursor = QInputMethodEvent.Attribute(QInputMethodEvent.AttributeType.Cursor, 1, 1)
+    app.sendEvent(view.surface, QInputMethodEvent("ka", [cursor]))
+    commit = QInputMethodEvent()
+    commit.setCommitString("か")
+    app.sendEvent(view.surface, commit)
+    want = "hiか".encode()
+    phases: list[tuple[int, bytes | None]] = []
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and text != want:
+        app.processEvents()
+        time.sleep(0.02)
+        phases = []
+        for buffer in buffers:
+            for event in read_events(buffer)[1]:
+                if event.type == EventType.TEXT_CHANGED and event.node == 2:
+                    text = event.data
+                if event.type == EventType.COMPOSITION and event.node == 2:
+                    phases.append((event.sub, event.data))
+    assert text == want
+    assert phases[0] == (0, b"ka")
 
     split.close()
     host.close()
