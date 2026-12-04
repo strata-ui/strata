@@ -6,6 +6,8 @@ mod headless;
 mod thread_bound;
 
 #[cfg(not(target_family = "wasm"))]
+mod a11y_bridge;
+#[cfg(not(target_family = "wasm"))]
 mod desktop;
 
 use std::sync::Arc;
@@ -154,6 +156,21 @@ pub enum WindowOp {
     Request(u32, WindowRequest),
     /// Destroy the native window; the node keeps existing (spec 16.1).
     Close(u32),
+    /// The window's semantics tree changed (spec 18.4).
+    Semantics(u32, Box<crate::a11y::SemTree>),
+}
+
+/// An action assistive technology requests on a node (spec 18.3).
+#[derive(Clone, Debug, PartialEq)]
+pub enum A11yRequest {
+    /// Activate it.
+    Click,
+    /// Focus it.
+    Focus,
+    /// Scroll it into view.
+    ScrollIntoView,
+    /// Another action of enum `A11yActions` by name, with a value for `set_value`.
+    Other(&'static str, Option<f32>),
 }
 
 /// What the platform reports; node IDs identify the windows.
@@ -179,6 +196,8 @@ pub enum PlatformEvent {
     Text(u32, String),
     /// The IME's composition (spec 08.5 stage 1).
     Ime(u32, ImeReport),
+    /// Assistive technology asks for an action on a node of the window.
+    A11yAction(u32, u32, A11yRequest),
 }
 
 /// What the IME reports.

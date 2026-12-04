@@ -120,7 +120,7 @@ impl Kernel {
     }
 
     /// Focusable (spec 13.3): `focusable` not `none`, visible, enabled and attached.
-    fn can_focus(&self, id: u32) -> bool {
+    pub(super) fn can_focus(&self, id: u32) -> bool {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return false;
         };
@@ -521,6 +521,16 @@ impl Kernel {
         e.b = mods;
         e.v = [codes[0], codes[1], 0, 0];
         self.events.push(e);
+    }
+
+    /// `ACTIVATE` from `source` (assistive technology, agents).
+    pub(super) fn activate_from(&mut self, node: u32, source: u32) {
+        self.activate(node, source);
+    }
+
+    /// Focus moved by the core on request (assistive technology), with the ring.
+    pub(super) fn focus_programmatic(&mut self, window: u32, node: u32, reason: u32) {
+        self.set_focus(window, node, reason, true);
     }
 
     fn activate(&mut self, node: u32, source: u32) {

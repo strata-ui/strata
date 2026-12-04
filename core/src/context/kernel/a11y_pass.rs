@@ -1,0 +1,172 @@
+//! The semantics tree in the kernel (spec 18): the node tree as [`a11y::Source`], the
+//! `a11y_snapshot` query, updates for the platform's accessibility interface and the actions
+//! assistive technology requests.
+
+use super::Kernel;
+use crate::a11y::{self, SemTree};
+use crate::layout::Rect;
+use crate::nodes::IdMap;
+use crate::platform::{A11yRequest, WindowOp};
+use crate::schema::enums::{
+    activate_source, focus_reason, input_kind, scroll_align, scroll_behavior,
+};
+use crate::schema::{EnumInfo, NodeId, NodeType, event_type, prop};
+
+/// The trees last sent to the platform, per window.
+pub(super) type Sent = IdMap<u32, SemTree>;
+
+struct Source<'a> {
+    kernel: &'a Kernel,
+    layout: Option<&'a crate::layout::Layout>,
+}
+
+impl a11y::Source for Source<'_> {
+    fn node_type(&self, id: u32) -> Option<NodeType> {
+        let k = self.kernel;
+        k.nodes.slot(NodeId(id)).and_then(|s| k.nodes.node_type(s))
+    }
+
+    fn children(&self, id: u32) -> Vec<u32> {
+        let k = self.kernel;
+        k.nodes.slot(NodeId(id)).map_or_else(Vec::new, |s| {
+            k.nodes.children(s).map(|c| k.nodes.id(c).0).collect()
+        })
+    }
+
+    fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
+        let k = self.kernel;
+        k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
+    }
+
+    fn text(&self, id: u32, p: u16) -> String {
+        let k = self.kernel;
+        k.nodes
+            .slot(NodeId(id))
+            .map_or_else(String::new, |s| k.text(s, p))
+    }
+
+    fn content(&self, id: u32) -> Option<String> {
+        let k = self.kernel;
+        let slot = k.nodes.slot(NodeId(id))?;
+        match k.nodes.node_type(slot)? {
+            NodeType::Text => k.text_of(slot).map(std::borrow::Cow::into_owned),
+            // spec 18.3: a password's content stays out
+            NodeType::Input if k.words(slot, prop::INPUT_KIND)[0] != input_kind::PASSWORD => {
+                Some(k.input_text(id))
+            }
+            _ => None,
+        }
+    }
+
+    fn rect(&self, id: u32) -> Option<Rect> {
+        self.layout?.rect(id)
+    }
+
+    fn states(&self, id: u32) -> u32 {
+        let k = self.kernel;
+        k.nodes.slot(NodeId(id)).map_or(0, |s| k.state(s).0)
+    }
+
+    fn focusable(&self, id: u32) -> bool {
+        self.kernel.can_focus(id)
+    }
+
+    fn template_role(&self, id: u32) -> Option<u32> {
+        self.kernel.instance_role(id)
+    }
+
+    fn internal(&self, id: u32) -> bool {
+        super::instance::is_internal(id)
+    }
+}
+
+impl Kernel {
+    /// The semantics tree below `node`.
+    pub(super) fn semantics_of(&self, node: u32) -> SemTree {
+        let layout = self.layout.get().and_then(Option::as_ref);
+        let focused = self.focused_now().map(|(_, n, _)| n);
+        a11y::build(
+            &Source {
+                kernel: self,
+                layout,
+            },
+            node,
+            focused,
+        )
+    }
+
+    /// The `a11y_snapshot` query (spec 09.3): the subtree as JSON.
+    pub(super) fn a11y_snapshot(&self, node: u32) -> String {
+        self.semantics_of(node).to_json()
+    }
+
+    /// Stage 8: the semantics trees of the windows drawn in this frame go to the platform
+    /// when they changed (spec 18.4: at the latest with the frame that shows the change).
+    pub(super) fn semantics_for(&mut self, window: u32, layout: &crate::layout::Layout) {
+        if self.surface(window).is_some() {
+            return;
+        }
+        let focused = self.focused_now().map(|(_, n, _)| n);
+        let tree = a11y::build(
+            &Source {
+                kernel: self,
+                layout: Some(layout),
+            },
+            window,
+            focused,
+        );
+        if self.sent_semantics.get(&window) == Some(&tree) {
+            return;
+        }
+        self.sent_semantics.insert(window, tree.clone());
+        self.ops.push(WindowOp::Semantics(window, Box::new(tree)));
+    }
+
+    /// An action of assistive technology (spec 18.3): click, focus and scrolling the core
+    /// does itself; the rest becomes `A11Y_ACTION`.
+    pub(super) fn a11y_action(&mut self, window: u32, node: u32, request: &A11yRequest) {
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return;
+        };
+        if self.window_of_slot(slot) != Some(window) || self.disabled(slot) {
+            return;
+        }
+        match request {
+            A11yRequest::Click => {
+                if self.words(slot, prop::ACTIVATABLE)[0] != 0 {
+                    self.activate_from(node, activate_source::A11Y);
+                }
+            }
+            A11yRequest::Focus => {
+                if self.can_focus(node) {
+                    self.focus_from_a11y(window, node);
+                }
+            }
+            A11yRequest::ScrollIntoView => {
+                self.reveal_later(node, scroll_behavior::INSTANT, scroll_align::NEAREST);
+            }
+            A11yRequest::Other(name, value) => {
+                let Some(bit) = EnumInfo::by_name("A11yActions").and_then(|e| e.value(name)) else {
+                    return;
+                };
+                let mut e = crate::context::events::Event::new(event_type::A11Y_ACTION);
+                e.node = node;
+                e.node_bound = true;
+                e.a = bit.trailing_zeros();
+                if let Some(v) = value {
+                    e.v = [v.to_bits(), 0, 0, 0];
+                }
+                self.events.push(e);
+            }
+        }
+    }
+
+    fn focus_from_a11y(&mut self, window: u32, node: u32) {
+        self.focus_programmatic(window, node, focus_reason::PROGRAMMATIC);
+    }
+
+    /// Forgets the tree of a closed or destroyed window.
+    pub(super) fn semantics_removed(&mut self, id: u32) {
+        self.sent_semantics.remove(&id);
+    }
+}

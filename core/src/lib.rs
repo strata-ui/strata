@@ -20,6 +20,8 @@ pub mod layout;
 
 pub mod scene;
 
+pub mod a11y;
+
 pub mod render;
 
 pub mod platform;

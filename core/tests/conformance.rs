@@ -113,7 +113,10 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Overscroll" => enums::overscroll::from_name(value),
         "WindowRole" => enums::window_role::from_name(value),
         "CaptionButtons" => enums::caption_buttons::from_name(value),
-        other => panic!("runner: add enum {other} to lookup_enum"),
+        // every other enum by its schema names (generated, spec 07.6)
+        other => strata::schema::EnumInfo::by_name(other)
+            .unwrap_or_else(|| panic!("runner: unknown enum {other}"))
+            .value(value),
     }
 }
 

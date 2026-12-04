@@ -25,6 +25,8 @@ vello_cpu.workspace = true
 
 # spec 01.3: winit only in the platform module (architecture.md "OS access only in platform")
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+accesskit.workspace = true
+accesskit_winit.workspace = true
 softbuffer.workspace = true
 winit.workspace = true
 

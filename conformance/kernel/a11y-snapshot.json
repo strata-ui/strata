@@ -1,0 +1,225 @@
+{
+  "id": "kernel/a11y-snapshot",
+  "spec": "18-accessibility-agents.md#181-semantics-tree",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "title",
+          "value": "Settings"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "activatable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "text",
+          "value": "OK"
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 5
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "placeholder",
+          "value": "Name"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "value",
+          "value": "Ada"
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET_DATA",
+          "node": 6,
+          "prop": "text",
+          "value": "secret"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "a11y_hidden",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "role",
+          "value": "slider"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "label",
+          "value": "Volume"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "description",
+          "value": "0 to 10"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "value_now",
+          "value": 3
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "value_min",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "value_max",
+          "value": 10
+        },
+        {
+          "op": "FOCUS",
+          "node": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "a11y_snapshot",
+          "request": 1
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "text": "{\"id\":1,\"role\":\"window\",\"name\":\"Settings\",\"description\":\"\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[0,0,200,100],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[{\"id\":3,\"role\":\"button\",\"name\":\"OK\",\"description\":\"\",\"states\":[\"focus\"],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[0,0,20,19],\"actions\":[\"click\",\"focus\",\"scroll_into_view\"],\"level\":0,\"children\":[{\"id\":4,\"role\":\"label\",\"name\":\"OK\",\"description\":\"\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[0,0,20,19],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[]}]},{\"id\":5,\"role\":\"text_input\",\"name\":\"Name\",\"description\":\"\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"Ada\",\"range\":[null,null,null],\"bounds\":[20,0,200,19],\"actions\":[\"focus\",\"scroll_into_view\"],\"level\":0,\"children\":[]},{\"id\":7,\"role\":\"slider\",\"name\":\"Volume\",\"description\":\"0 to 10\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[3,0,10],\"bounds\":[0,38,50,10],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[]}]}"
+    }
+  ],
+  "note": "The box 2 only groups and is left out; the button is named by its text, the input by its placeholder with its content as value; the a11y_hidden text is missing; the slider has its range."
+}

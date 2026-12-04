@@ -865,3 +865,13 @@ impl Kernel {
         out
     }
 }
+
+impl Kernel {
+    /// The role an instance has from its template (spec 18.1).
+    pub(super) fn instance_role(&self, id: u32) -> Option<u32> {
+        let inst = self.instances.map.get(&id)?;
+        let file = inst.file.as_ref()?;
+        let t = template_of(file, inst.name.as_deref())?;
+        (t.role != 0).then_some(t.role)
+    }
+}
