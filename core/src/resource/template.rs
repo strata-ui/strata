@@ -812,7 +812,7 @@ fn f32_of(v: f64) -> Result<f32, String> {
 
 /// A length from text: `8px`, `50%`, `1.5em`, `1fr`, `auto`, `none`, `min_content`,
 /// `max_content`, or a bare number (px).
-fn length(s: &str) -> Result<[u32; 4], String> {
+pub(crate) fn length(s: &str) -> Result<[u32; 4], String> {
     let named = |u: u32| Ok([0, u, 0, 0]);
     match s {
         "auto" => return named(unit::AUTO),
@@ -839,7 +839,7 @@ fn length(s: &str) -> Result<[u32; 4], String> {
     Ok([f32_of(v)?.to_bits(), u, 0, 0])
 }
 
-fn color(s: &str) -> Result<[u32; 4], String> {
+pub(crate) fn color(s: &str) -> Result<[u32; 4], String> {
     let hex = s
         .strip_prefix('#')
         .filter(|h| matches!(h.len(), 6 | 8) && h.chars().all(|c| c.is_ascii_hexdigit()))
