@@ -856,3 +856,72 @@ fn a_native_ime_commit_is_no_cancel_and_a_hidden_cursor_keeps_the_ime() {
     );
     assert_eq!(phases, [start, commit]);
 }
+
+#[test]
+fn semantics_reach_the_platform_and_actions_come_back() {
+    use crate::platform::{A11yRequest, PlatformEvent, WindowOp};
+    use crate::schema::enums::{activate_source, focusable};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.set_f32(2, prop::WIDTH, 20.0)
+        .set_f32(2, prop::HEIGHT, 20.0);
+    b.set(2, prop::ACTIVATABLE, 0, [1, 0, 0, 0]);
+    b.set(2, prop::FOCUSABLE, 0, [focusable::TAB, 0, 0, 0]);
+    b.set(2, prop::A11Y_ACTIONS, 0, [1 << 2, 0, 0, 0]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(PlatformEvent::FocusChanged(1, true));
+    k.layout();
+    let _ = k.scenes();
+    let sent: Vec<WindowOp> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter(|op| matches!(op, WindowOp::Semantics(..)))
+        .collect();
+    let [WindowOp::Semantics(1, tree)] = sent.as_slice() else {
+        panic!("{sent:?}");
+    };
+    assert!(tree.nodes.iter().any(|n| n.id == 2));
+    // an unchanged tree is not sent again
+    k.layout();
+    let _ = k.scenes();
+    assert!(
+        !k.take_platform_ops()
+            .iter()
+            .any(|op| matches!(op, WindowOp::Semantics(..)))
+    );
+    // click activates with source a11y, focus focuses, increment becomes A11Y_ACTION
+    let _ = run(&mut k, &Buf::new(2));
+    k.platform_event(PlatformEvent::A11yAction(1, 2, A11yRequest::Click));
+    k.platform_event(PlatformEvent::A11yAction(1, 2, A11yRequest::Focus));
+    k.platform_event(PlatformEvent::A11yAction(
+        1,
+        2,
+        A11yRequest::Other("increment", None),
+    ));
+    let mut out = vec![0u8; 1 << 16];
+    let w = k.write_events(&mut out).unwrap();
+    let got: Vec<(u16, u32, u32)> = decode(&out[..w.bytes])
+        .1
+        .iter()
+        .map(|e| (e.ty, e.node, e.a))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (event_type::ACTIVATE, 2, activate_source::A11Y),
+            (event_type::A11Y_ACTION, 2, 2),
+        ]
+    );
+    assert_eq!(k.focused_node(1), Some(2));
+}

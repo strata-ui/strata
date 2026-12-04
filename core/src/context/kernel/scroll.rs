@@ -333,6 +333,11 @@ impl Kernel {
         Ok(())
     }
 
+    /// Scrolls `node` into view after this frame's layout, as `SCROLL_INTO_VIEW` does.
+    pub(super) fn reveal_later(&mut self, node: u32, behavior: u32, align: u32) {
+        self.scroll.into_view.push((node, behavior, align));
+    }
+
     /// Runs the `SCROLL_INTO_VIEW` commands of this frame after its layout; true when one
     /// moved something, so layout runs again.
     pub(super) fn reveal_after_layout(&mut self) -> bool {

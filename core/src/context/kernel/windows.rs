@@ -200,8 +200,9 @@ impl Kernel {
         if self.surface(id).is_none() {
             self.ops.push(WindowOp::Close(id));
         }
-        // reopened, it reports its cursor and caret again
+        // reopened, it reports its cursor, caret and semantics again
         self.cursors.remove(&id);
+        self.semantics_removed(id);
         self.embed_closed(id);
         let mut e = Event::new(event_type::WINDOW_CLOSED);
         e.node = id;
@@ -363,6 +364,12 @@ impl Kernel {
                 }
                 return;
             }
+            PlatformEvent::A11yAction(window, node, request) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    self.a11y_action(window, node, &request);
+                }
+                return;
+            }
             PlatformEvent::Text(window, text) => {
                 if self.windows.get(&window).is_some_and(|m| m.open) {
                     let focused = self.focused_in(window);
@@ -427,7 +434,8 @@ impl Kernel {
             PlatformEvent::Pointer(..)
             | PlatformEvent::Key(..)
             | PlatformEvent::Text(..)
-            | PlatformEvent::Ime(..) => {
+            | PlatformEvent::Ime(..)
+            | PlatformEvent::A11yAction(..) => {
                 return;
             }
         };
