@@ -65,18 +65,38 @@ int main(int argc, char** argv) {
         QObject::connect(host.events(), &strata::qt::EventSource::eventsReady, &app,
                          [&seen](const QByteArray& buffer) { seen = seen || applied(buffer, 77); });
         const auto bytes = batch(77);
-        strata_submit(context, bytes.data(), bytes.size());
+        if (strata_submit(context, bytes.data(), bytes.size()) != STRATA_OK) return 3;
         host.requestFrame();
         QElapsedTimer timer;
         timer.start();
         while (!seen && timer.elapsed() < 5000) QTest::qWait(10);
-        // a moved host keeps working, the moved-from one is empty
+        // a moved host keeps working, the moved-from one is empty; a self-move changes nothing
         strata::qt::QtHost moved(std::move(host));
+        auto& alias = moved;
+        moved = std::move(alias);
         const bool empty = host.events() == nullptr && moved.events() != nullptr;
+        // reset from inside an eventsReady slot is safe (the host goes after the emit)
+        bool reset = false;
+        QObject::connect(moved.events(), &strata::qt::EventSource::eventsReady, &app,
+                         [&moved, &reset](const QByteArray&) {
+                             if (!reset) {
+                                 reset = true;
+                                 moved.reset();
+                             }
+                         });
+        const auto again = batch(78);
+        if (strata_submit(context, again.data(), again.size()) != STRATA_OK) return 3;
+        moved.requestFrame();
+        timer.restart();
+        while (!reset && timer.elapsed() < 5000) QTest::qWait(10);
+        QTest::qWait(20);
         try {
             (void)host.createSurface(nullptr, 1);
         } catch (const strata::qt::Error& e) {
-            result = seen && empty && e.code() == STRATA_E_INVALID_ARGUMENT ? 0 : 1;
+            result = seen && empty && reset && moved.handle() == nullptr &&
+                             e.code() == STRATA_E_INVALID_ARGUMENT
+                         ? 0
+                         : 1;
         }
     }
     strata_shutdown(context);
