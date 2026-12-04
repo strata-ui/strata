@@ -251,7 +251,8 @@ impl Kernel {
         let mut open: Vec<u32> = self
             .windows
             .iter()
-            .filter(|(_, m)| m.open)
+            // the Inspector (spec 27.4) is the core's, not the app's
+            .filter(|(id, m)| m.open && **id != self.inspector.window)
             .map(|(id, _)| *id)
             .collect();
         open.sort_unstable();

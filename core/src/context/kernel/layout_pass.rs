@@ -310,6 +310,8 @@ impl Kernel {
         // first, so that instances in an overlay resolve their tokens in the owner window's mode
         self.destroy_closed_menus();
         self.tick_tooltips();
+        // spec 27.4: the Inspector's window and content
+        self.inspector_frame();
         // spec 21.5: DataGrids write their header and the app's rows
         self.grids_sync();
         // stage 3: instances whose states changed evaluate their `when` and `bind` again

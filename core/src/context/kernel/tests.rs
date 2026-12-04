@@ -1163,3 +1163,68 @@ fn the_agent_protocol_answers_from_the_semantics_tree() {
             .is_none()
     );
 }
+
+#[test]
+fn the_inspector_shows_the_tree_and_the_selected_node() {
+    use crate::schema::enums::{host_pointer_kind, window_action};
+    let mut k = kernel();
+    // spec 27.4: STRATA_INSPECT=1 sets this
+    k.set_inspect(true);
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.set(2, prop::WIDTH, 0, [30f32.to_bits(), 0, 0, 0]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [100f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    let first = run(&mut k, &b);
+    k.layout();
+    let window = k.inspector.window;
+    assert!(
+        instance::is_internal(window),
+        "the window is the core's own"
+    );
+    let lines: Vec<String> = k.inspector_tree().into_iter().map(|(_, _, s)| s).collect();
+    assert!(lines.iter().any(|l| l == "window #1"), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "box #2"), "{lines:?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("(internal)")),
+        "the inspector's own nodes are not listed: {lines:?}"
+    );
+    // a press on the line of #2 selects it; its width is the app's
+    let line = k
+        .inspector
+        .tree_nodes
+        .iter()
+        .find(|(_, n)| *n == 2)
+        .map(|(l, _)| *l)
+        .expect("a line for #2");
+    k.inspector_pointer(host_pointer_kind::DOWN, &[line, window]);
+    k.layout();
+    assert_eq!(k.inspector.selected, Some(2));
+    let details = k.inspector_details();
+    assert!(
+        details.iter().any(|l| l == "  width = 30 px (app)"),
+        "{details:?}"
+    );
+    assert!(
+        details.iter().any(|l| l.starts_with("box: ")),
+        "{details:?}"
+    );
+    // the app hears nothing of the inspector's window
+    let mut out = vec![0u8; 1 << 16];
+    let w = k.write_events(&mut out).unwrap();
+    let (_, later) = decode(&out[..w.bytes]);
+    for e in first.iter().chain(&later) {
+        assert!(matches!(e.node, 0..=2), "event {} on node {}", e.ty, e.node);
+        assert!(
+            !(e.node == 0 && event_type::name(e.ty).is_some_and(|n| n.starts_with("WINDOW"))),
+            "a window event of the inspector reached the app"
+        );
+    }
+}

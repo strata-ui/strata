@@ -163,7 +163,12 @@ impl EventQueue {
         copy
     }
 
-    /// Replaces the node of every queued event by `f` of it.
+    /// The queued events in order.
+    pub fn iter(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter()
+    }
+
+    /// Replaces each event's node with `f(node)`.
     pub fn map_nodes(&mut self, mut f: impl FnMut(u32) -> u32) {
         for e in &mut self.events {
             e.node = f(e.node);

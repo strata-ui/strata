@@ -162,6 +162,7 @@ pub struct Kernel {
     events: EventQueue,
     debug_flags: u32,
     debug: debug_pass::DebugState,
+    inspector: inspector::Inspector,
     lints: lint_pass::Lints,
     clock_ms: f64,
     info: PlatformInfo,
@@ -244,6 +245,7 @@ impl Kernel {
             events: EventQueue::default(),
             debug_flags: 0,
             debug: debug_pass::DebugState::default(),
+            inspector: inspector::Inspector::default(),
             lints: lint_pass::Lints::default(),
             clock_ms: 0.0,
             info,
@@ -314,6 +316,7 @@ impl Kernel {
 
     /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
     pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
+        self.inspector_log();
         self.retarget_events();
         if self.rec.on {
             // the same events as delivered, with password text and keys masked (spec 27.4)
@@ -348,6 +351,18 @@ impl Kernel {
     /// Events of a template's internal nodes name the instance instead (spec 05.2: the app
     /// cannot address internal nodes).
     fn retarget_events(&mut self) {
+        // spec 27.4: the Inspector's own events stay in the core
+        if self.inspector.window != 0 {
+            let own: std::collections::HashSet<u32> = self
+                .events
+                .iter()
+                .map(|e| e.node)
+                .filter(|n| self.in_inspector(*n))
+                .collect();
+            if !own.is_empty() {
+                self.events.retain_after(0, |e| !own.contains(&e.node));
+            }
+        }
         let nodes = &self.nodes;
         let overlays = self.instances.overlay_map();
         let recording = self.rec.on;
@@ -463,6 +478,7 @@ impl Kernel {
             self.lints.once = true;
         }
         self.lints.dirty = true;
+        self.inspector.dirty = true;
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
             (
@@ -1306,6 +1322,8 @@ mod edit;
 mod embed;
 mod focus;
 mod input;
+mod inspector;
+mod inspector_view;
 mod instance;
 mod layout_pass;
 mod lint_pass;

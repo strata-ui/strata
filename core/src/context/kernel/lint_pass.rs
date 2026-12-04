@@ -71,7 +71,13 @@ impl Kernel {
         if !(once || (on && dirty)) {
             return;
         }
-        let mut windows: Vec<u32> = self.windows.keys().copied().collect();
+        let inspector = self.inspector.window;
+        let mut windows: Vec<u32> = self
+            .windows
+            .keys()
+            .copied()
+            .filter(|w| *w != inspector)
+            .collect();
         windows.sort_unstable();
         let mut found: Vec<(u32, Lint, String)> = Vec::new();
         for window in windows {

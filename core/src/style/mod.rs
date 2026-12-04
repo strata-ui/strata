@@ -94,6 +94,11 @@ impl Store {
         }
     }
 
+    /// Every value set on the node: property, variant and value, in property order.
+    pub fn entries(&self, slot: Slot) -> impl Iterator<Item = (PropertyId, StateMask, &Value)> {
+        self.values(slot).iter().map(|e| (e.prop, e.mask, &e.value))
+    }
+
     /// The value stored for exactly this property and variant (no selection rule).
     pub fn exact(&self, slot: Slot, prop: PropertyId, mask: StateMask) -> Option<&Value> {
         let entries = self.values(slot);
