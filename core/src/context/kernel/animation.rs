@@ -699,7 +699,7 @@ impl Kernel {
 
     /// Spec 15.6: reduced motion applies to this animation.
     fn reduced(&self, essential: bool) -> bool {
-        !essential && self.system.reduce_motion && self.follows_system_settings()
+        !essential && self.reduce_motion()
     }
 
     /// The effective value without a running animation, as words.

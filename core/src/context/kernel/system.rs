@@ -59,6 +59,12 @@ impl Kernel {
         }
     }
 
+    /// Reduced motion as the kernel applies it (spec 15.6, 17.1): the system's setting with
+    /// `follow_system_settings`, else off.
+    pub(super) fn reduce_motion(&self) -> bool {
+        self.system.reduce_motion && self.follows_system_settings()
+    }
+
     /// A property's effective words as text and layout use them: `font_size` with the
     /// system's text scale applied (spec 17.1), every other property as stored.
     pub(super) fn scaled_words(&self, slot: Slot, p: u16) -> [u32; 4] {
@@ -223,8 +229,8 @@ mod tests {
         assert_eq!(k.text_style(slot).size.to_bits(), 80.0f32.to_bits());
     }
 
-    /// An endless, alternating `ANIMATE` of `opacity` on node 1 (spec 15.4).
-    fn endless_fade(batch: u32) -> Buf {
+    /// An endless, alternating `ANIMATE` of `opacity` on `node` (spec 15.4).
+    fn endless_fade(batch: u32, node: u32) -> Buf {
         let mut b = Buf::new(batch);
         let mut spec = Vec::new();
         let target = [0.5f32.to_bits(), 0, 0, 0];
@@ -237,7 +243,7 @@ mod tests {
             spec.extend(u32::to_le_bytes(w));
         }
         let [o, l] = b.data(&spec);
-        b.rec(opcode::ANIMATE, prop::OPACITY, 1, 0, 0, [o, l, 0, 0]);
+        b.rec(opcode::ANIMATE, prop::OPACITY, node, 0, 0, [o, l, 0, 0]);
         b
     }
 
@@ -245,19 +251,90 @@ mod tests {
     fn reduced_motion_from_the_platform_stops_endless_animations() {
         let mut k = kernel();
         let mut b = Buf::new(1);
-        b.create(1, nt::BOX);
+        b.create(1, nt::BOX).create(2, nt::BOX);
         apply(&mut k, &b);
-        let ended = |got: &[(Ev, Vec<u8>)]| {
-            got.iter()
-                .any(|(e, _)| e.ty == event_type::ANIMATION_END && e.node == 1)
-        };
-        let started = apply(&mut k, &endless_fade(2));
-        assert!(!ended(&started));
-        assert!(started.iter().all(|(e, _)| e.ty != event_type::DIAGNOSTIC));
         report(&mut k, |s| s.reduce_motion = true);
         events(&mut k);
-        // spec 15.6: an endless animation does not start
-        assert!(ended(&apply(&mut k, &endless_fade(3))));
+        // spec 15.6: an endless animation does not start and ends as cancelled
+        let got = apply(&mut k, &endless_fade(2, 1));
+        let ends: Vec<&Ev> = got
+            .iter()
+            .map(|(e, _)| e)
+            .filter(|e| e.ty == event_type::ANIMATION_END)
+            .collect();
+        assert_eq!(ends.len(), 1, "{got:?}");
+        assert_eq!(ends[0].node, 1);
+        assert_eq!(ends[0].a, u32::from(prop::OPACITY));
+        assert_eq!(ends[0].b, 1, "cancelled");
+        assert!(!k.animating());
+        // without `follow_system_settings` the system's setting does not apply (spec 17.1)
+        let mut b = Buf::new(3);
+        b.set(NodeId::APP.0, prop::FOLLOW_SYSTEM_SETTINGS, 0, [0; 4]);
+        apply(&mut k, &b);
+        let got = apply(&mut k, &endless_fade(4, 2));
+        assert!(
+            got.iter()
+                .all(|(e, _)| e.ty != event_type::ANIMATION_END && e.ty != event_type::DIAGNOSTIC),
+            "{got:?}"
+        );
+        assert!(k.animating());
+    }
+
+    /// Page Down on a scroll area 50 px high with 500 px of content, under the pointer.
+    fn page_down(k: &mut Kernel, batch: u32) -> [f32; 2] {
+        use crate::context::kernel::focus::key;
+        use crate::schema::enums::{host_pointer_kind, mouse_button, pointer_type};
+        let mut b = Buf::new(batch);
+        b.create(1, nt::WINDOW)
+            .create(2, nt::SCROLL)
+            .create(3, nt::BOX);
+        b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+        b.rec(opcode::APPEND, 0, 2, 3, 0, [0; 4]);
+        b.set_f32(2, prop::WIDTH, 80.0)
+            .set_f32(2, prop::HEIGHT, 50.0)
+            .set_f32(3, prop::HEIGHT, 500.0);
+        let got = apply(k, &b);
+        assert!(
+            got.iter().all(|(e, _)| e.ty != event_type::DIAGNOSTIC),
+            "{got:?}"
+        );
+        k.layout();
+        let mut b = Buf::new(batch + 1);
+        let at = [20f32.to_bits(), 20f32.to_bits(), 0, 0];
+        let mouse = (pointer_type::MOUSE << 8) | mouse_button::NONE;
+        b.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            host_pointer_kind::MOVE,
+            mouse,
+            at,
+        );
+        b.rec(opcode::HOST_KEY, 0, 1, key::PAGE_DOWN, 1 << 31, [0; 4]);
+        let got = apply(k, &b);
+        assert!(
+            got.iter().all(|(e, _)| e.ty != event_type::DIAGNOSTIC),
+            "{got:?}"
+        );
+        k.scroll_now(2).expect("a scroll node with a layout").0
+    }
+
+    #[test]
+    fn reduced_motion_makes_kernel_scrolling_instant_only_when_followed() {
+        // spec 15.6, 17.1: with `follow_system_settings`, the scroll jumps at once
+        let mut k = kernel();
+        report(&mut k, |s| s.reduce_motion = true);
+        let pos = page_down(&mut k, 1);
+        assert!(pos[1] > 0.0, "{pos:?}");
+        // without it the scroll stays smooth: nothing moved yet
+        let mut k = kernel();
+        report(&mut k, |s| s.reduce_motion = true);
+        let mut b = Buf::new(1);
+        b.set(NodeId::APP.0, prop::FOLLOW_SYSTEM_SETTINGS, 0, [0; 4]);
+        apply(&mut k, &b);
+        let pos = page_down(&mut k, 2);
+        assert!(pos[1].abs() < f32::EPSILON, "{pos:?}");
+        assert!(k.animating());
     }
 
     #[test]

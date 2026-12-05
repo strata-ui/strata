@@ -271,7 +271,7 @@ impl Kernel {
             }
             let mut to = pos;
             to[axis] = target;
-            let behavior = if self.system.reduce_motion {
+            let behavior = if self.reduce_motion() {
                 scroll_behavior::INSTANT
             } else {
                 scroll_behavior::SMOOTH
