@@ -487,7 +487,7 @@ impl Kernel {
         let Some(enabled) = self.input_menu_state(input) else {
             return false;
         };
-        let labels = standard_labels(&super::platform_info::locale());
+        let labels = standard_labels(&self.system.locale);
         let Some((menu, _)) = self.menu_node(NodeType::Menu, None) else {
             return false;
         };

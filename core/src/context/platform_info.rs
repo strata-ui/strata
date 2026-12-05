@@ -1,10 +1,11 @@
 //! Payloads of `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 04.4).
 //!
-//! Platform and feature bits come from the platform backend. System settings are fixed values
-//! for now (reading them from the OS is spec 17 work), which keeps headless tests reproducible.
+//! Platform and feature bits come from the platform backend, and so do the system settings
+//! (spec 17.1); headless contexts report fixed ones, which keeps tests reproducible.
 
 use super::events::{Payload, PayloadWriter};
 use crate::platform::PlatformInfo;
+use crate::platform::settings::SystemSettings;
 use crate::schema::enums;
 
 /// Capabilities structure (spec 04.4). Feature bits come from the platform backend.
@@ -23,36 +24,26 @@ pub(super) fn capabilities(info: PlatformInfo, renderer: u32) -> Payload {
     w.finish()
 }
 
-/// System settings structure (spec 04.4) with the fixed headless defaults.
-/// The selection color reported in `SYSTEM_SETTINGS` until the platform's is read.
-pub(crate) const SELECTION: [f32; 4] = [0.0, 0.47, 0.84, 0.35];
-
-/// The caret blink interval reported in `SYSTEM_SETTINGS` (ms; 0 = steady).
-pub(crate) const CARET_BLINK_MS: u32 = 530;
-
-/// The locale `SYSTEM_SETTINGS` reports (fixed until the platform's is read).
-pub(super) fn locale() -> String {
-    "en-US".to_owned()
-}
-
-pub(super) fn system_settings() -> Payload {
+/// System settings structure (spec 04.4).
+pub(super) fn system_settings(s: &SystemSettings) -> Payload {
     let mut w = PayloadWriter::default();
-    w.u32(enums::color_scheme::LIGHT);
-    for c in crate::resource::style::SYSTEM_ACCENT {
+    w.u32(s.color_scheme);
+    for c in s.accent {
         w.f32(c);
     }
-    for c in SELECTION {
+    for c in s.highlight {
         w.f32(c);
     }
-    w.u32(enums::contrast::NORMAL);
-    w.u32(0).u32(0); // reduce_motion, reduce_transparency
-    w.f32(1.0);
-    w.u32(CARET_BLINK_MS).u32(500); // caret blink, double click
-    w.f32(4.0);
-    w.u32(0); // overlay scrollbars
-    w.data_ref(b"en-US");
-    w.data_ref(b"Inter");
-    w.f32(14.0);
+    w.u32(s.contrast);
+    w.u32(u32::from(s.reduce_motion))
+        .u32(u32::from(s.reduce_transparency));
+    w.f32(s.text_scale);
+    w.u32(s.caret_blink_ms).u32(s.double_click_ms);
+    w.f32(s.double_click_distance);
+    w.u32(u32::from(s.overlay_scrollbars));
+    w.data_ref(s.locale.as_bytes());
+    w.data_ref(s.ui_font_family.as_bytes());
+    w.f32(s.ui_font_size);
     w.u32(0).u32(0).u32(0);
     w.finish()
 }

@@ -1,0 +1,56 @@
+{
+  "id": "kernel/system-settings",
+  "spec": "17-platform.md#171-system-values",
+  "note": "Headless contexts report fixed system settings (spec 04.4 SystemSettings), so tests stay reproducible: light, the default accent, normal contrast, no reduced motion or transparency, text scale 1, caret blink 530 ms, double click 500 ms and 4 px, no overlay scrollbars, en-US, Inter 14 px. DataRef offsets are not pinned.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 0,
+          "kind": "system_settings",
+          "request": 1
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "node": 0,
+      "a": 0,
+      "b": 1,
+      "data_u32": [
+        0,
+        0,
+        1055957975,
+        1062668861,
+        1065353216,
+        0,
+        1055957975,
+        1062668861,
+        1051931443,
+        0,
+        0,
+        0,
+        1065353216,
+        530,
+        500,
+        1082130432,
+        0,
+        null,
+        5,
+        null,
+        5,
+        1096810496,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

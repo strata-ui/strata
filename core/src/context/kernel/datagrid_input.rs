@@ -16,8 +16,6 @@ use crate::schema::enums::{
 const RESIZE_EDGE: f32 = 5.0;
 /// A header press that moves this far is a drag (reorder), not a click (sort).
 const DRAG_DISTANCE: f32 = 4.0;
-/// Two presses on one row within this time are a double click.
-const DOUBLE_CLICK_MS: f64 = 500.0;
 /// Typed text older than this starts a new type-ahead search.
 const TYPE_AHEAD_MS: f64 = 1000.0;
 /// The longest type-ahead text, in characters.
@@ -551,12 +549,14 @@ impl Kernel {
                 };
                 self.grid_go(id, &p, row, pick);
                 let now = self.now_ms();
+                // two presses on one row within the system's time are a double click
+                let (double_ms, _) = self.double_click();
                 let double = self
                     .instances
                     .grids
                     .get(&id)
                     .and_then(|g| g.last_click)
-                    .is_some_and(|(r, t)| r == row && now - t <= DOUBLE_CLICK_MS);
+                    .is_some_and(|(r, t)| r == row && now - t <= double_ms);
                 if let Some(g) = self.instances.grids.get_mut(&id) {
                     g.last_click = if double { None } else { Some((row, now)) };
                 }
