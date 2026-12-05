@@ -60,8 +60,9 @@ pub enum ServiceOp {
     Tray(u32, super::shell::TraySpec),
     /// A `tray` node that went away.
     TrayRemove(u32),
-    /// The badge on the app's taskbar buttons; `None` clears it.
-    Badge(Option<String>),
+    /// The badge on the app's taskbar buttons: `app_badge_count` and `app_badge_text`
+    /// (0 and empty clear it); the platform shortens them to what it can show.
+    Badge(u32, String),
     /// Local documents newly in `app_recent_documents`.
     RecentDocuments(Vec<String>),
 }
@@ -181,9 +182,9 @@ pub(super) fn run(
         }
         ServiceOp::Tray(tray, spec) => super::shell::set_tray(tray, &spec, results, Box::new(wake)),
         ServiceOp::TrayRemove(tray) => super::shell::remove_tray(tray),
-        ServiceOp::Badge(label) => {
+        ServiceOp::Badge(count, text) => {
             if let Some(hwnd) = hwnd {
-                super::shell::badge(hwnd, label.as_deref());
+                super::shell::badge(hwnd, super::shell::badge_label(count, &text).as_deref());
             }
         }
         ServiceOp::RecentDocuments(paths) => super::shell::recent(&paths),

@@ -566,6 +566,10 @@ impl Kernel {
         for (index, record) in batch.records().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let before = self.rec.on && self.record_is_secret(record);
+            // spec 17.5: what the shell shows is looked at again after this batch
+            if self.shell_concerns(record.opcode, record.node) {
+                self.shell_touched();
+            }
             if let Err(d) = self.command(batch, record, &mut st, index) {
                 self.report(&mut st, index, record.opcode, &d);
             } else if lint_pass::changes_node(record.opcode) {

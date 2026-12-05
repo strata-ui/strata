@@ -145,8 +145,8 @@ struct State {
     services: super::services::Results,
     /// The displays reported last, and when they were looked at.
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
-    /// The badge, for windows opened later.
-    badge: Option<String>,
+    /// The badge (count and text), for windows opened later and buttons made again.
+    badge: Option<(u32, String)>,
 }
 
 /// Native windows on winit.
@@ -755,8 +755,9 @@ impl State {
             native.a11y = adapter;
             native.a11y_latest = latest;
             self.windows.insert(id, native);
-            if self.badge.is_some() {
-                self.badge_window(id);
+            // the badge goes on once the taskbar button exists (spec 17.5)
+            if let Some(hwnd) = self.hwnd_of(id) {
+                super::shell::watch_taskbar_button(hwnd);
             }
             return;
         };
@@ -951,10 +952,9 @@ impl State {
 
     /// Puts the badge on window `id`'s taskbar button (spec 17.5).
     fn badge_window(&self, id: u32) {
-        if let Some(hwnd) = self.hwnd_of(id) {
-            let label = self.badge.clone();
+        if let (Some(hwnd), Some((count, text))) = (self.hwnd_of(id), self.badge.clone()) {
             super::services::run(
-                super::services::ServiceOp::Badge(label),
+                super::services::ServiceOp::Badge(count, text),
                 Some(hwnd),
                 &self.services,
                 || {},
@@ -966,8 +966,8 @@ impl State {
     fn service(&mut self, op: super::services::ServiceOp) {
         use super::services::ServiceOp;
         // the badge goes on every window's taskbar button, now and when one opens
-        if let ServiceOp::Badge(label) = &op {
-            self.badge.clone_from(label);
+        if let ServiceOp::Badge(count, text) = &op {
+            self.badge = Some((*count, text.clone()));
             let ids: Vec<u32> = self.windows.keys().copied().collect();
             for id in ids {
                 self.badge_window(id);
@@ -982,7 +982,7 @@ impl State {
             | ServiceOp::Reveal(_)
             | ServiceOp::Tray(..)
             | ServiceOp::TrayRemove(_)
-            | ServiceOp::Badge(_)
+            | ServiceOp::Badge(..)
             | ServiceOp::RecentDocuments(_) => 0,
         };
         let hwnd = self.windows.get(&window).and_then(|native| {
@@ -1182,5 +1182,18 @@ impl ApplicationHandler for State {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_queued(el);
         self.check_monitors(el);
+        // taskbar buttons made (or made again after explorer restarted) get the badge
+        let made = super::shell::take_new_buttons();
+        if self.badge.is_some() && !made.is_empty() {
+            let ids: Vec<u32> = self
+                .windows
+                .keys()
+                .copied()
+                .filter(|id| self.hwnd_of(*id).is_some_and(|h| made.contains(&h)))
+                .collect();
+            for id in ids {
+                self.badge_window(id);
+            }
+        }
     }
 }
