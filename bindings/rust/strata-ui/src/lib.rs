@@ -19,6 +19,11 @@
 //! and [`App::set_theme_mode`] (or [`Application::style`] and
 //! [`Application::theme_mode`]) switch the official styles and the theme mode.
 //!
+//! Text that follows the style and mode is [`text`] (and [`heading`], [`caption`]), a template
+//! of `strata-ui` on the style's type scale and text colors; a [`label`] is a plain `text`
+//! node with the schema's defaults. Windows show the style's canvas. A model hears the system
+//! settings (light or dark, contrast, locale) through [`Application::on_system_settings`].
+//!
 //! ```no_run
 //! use strata_ui::{App, Application, Element, button, checkbox, column, label, window};
 //!
@@ -70,6 +75,7 @@ mod app;
 mod diff;
 mod element;
 mod error;
+mod settings;
 mod signal;
 mod style;
 mod value;
@@ -79,14 +85,15 @@ pub mod widgets;
 pub use app::{App, Application, Query};
 pub use element::{Element, Key, column, input, label, row, window};
 pub use error::Error;
+pub use settings::SystemSettings;
 pub use signal::Signal;
 pub use strata_binding::{Event, ids};
 pub use style::{Style, ThemeMode};
 pub use value::{FromParam, PropValue};
 pub use widget::{ParamInfo, ParamKind, WidgetInfo, standard_widgets};
 pub use widgets::{
-    avatar, badge, button, card, checkbox, collapsible, dialog, divider, icon_button, image, link,
-    navigation_list, number_field, popover, progress_bar, radio, radio_group, search_field, slider,
-    spinner, splitter, status_bar, switch, tab, tabs, tag, text_area, text_field, toast,
-    toggle_button, toolbar, tooltip, virtual_list,
+    avatar, badge, button, caption, card, checkbox, collapsible, dialog, divider, heading,
+    icon_button, image, link, navigation_list, number_field, popover, progress_bar, radio,
+    radio_group, search_field, slider, spinner, splitter, status_bar, switch, tab, tabs, tag, text,
+    text_area, text_field, toast, toggle_button, toolbar, tooltip, virtual_list,
 };

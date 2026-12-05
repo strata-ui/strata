@@ -14,9 +14,12 @@ use strata_binding::{Batch, Event, read_events};
 
 mod resources;
 
+use resources::read_settings;
+
 use crate::diff::{Handlers, Mounted, Reconciler, widgets_of};
 use crate::element::{Element, Key};
 use crate::error::Error;
+use crate::settings::SystemSettings;
 use crate::style::{Style, ThemeMode};
 use crate::widget::{Templates, WidgetInfo};
 
@@ -51,6 +54,15 @@ pub trait Application {
     /// The theme mode the model wants (spec 22.2); `None` keeps what
     /// [`App::set_theme_mode`] set.
     fn theme_mode(&self) -> Option<ThemeMode> {
+        None
+    }
+
+    /// The system settings changed (`SYSTEM_SETTINGS` on the app node, spec 08: once after
+    /// startup and on every change, e.g. light and dark): a message for
+    /// [`Application::update`], or `None`. The core follows the system's color scheme by
+    /// itself with [`ThemeMode::Auto`]; this is for what the model shows of it.
+    fn on_system_settings(&self, settings: &SystemSettings) -> Option<Self::Msg> {
+        let _ = settings;
         None
     }
 }
@@ -117,6 +129,11 @@ pub struct App<A: Application> {
     style_resources: HashMap<Style, u32>,
     /// `DIAGNOSTIC` and `RESOURCE_FAILED` events not taken yet.
     diagnostics: Vec<Event>,
+    /// The system settings of each `SYSTEM_SETTINGS` read and not dispatched yet, in order
+    /// (`None` for an unreadable one).
+    settings_due: std::collections::VecDeque<Option<SystemSettings>>,
+    /// The last system settings dispatched.
+    system_settings: Option<SystemSettings>,
 }
 
 impl<A: Application> fmt::Debug for App<A> {
@@ -175,6 +192,8 @@ impl<A: Application> App<A> {
             theme_mode: ThemeMode::default(),
             style_resources: HashMap::new(),
             diagnostics: Vec::new(),
+            settings_due: std::collections::VecDeque::new(),
+            system_settings: None,
         };
         app.render()?;
         Ok(app)
@@ -382,6 +401,7 @@ impl<A: Application> App<A> {
             let buf = self.buffer.get(..written).unwrap_or(&[]);
             let (flags, mut events) = read_events(buf)?;
             self.param_data(buf, &mut events);
+            self.settings_due.extend(read_settings(buf, &events));
             out.extend(events);
             if flags & MORE == 0 {
                 return Ok(out);
@@ -423,6 +443,10 @@ impl<A: Application> App<A> {
             }
             if event.ty == event_type::WINDOW_CLOSED && self.windows.contains(&event.node) {
                 self.closed.insert(event.node);
+            }
+            if event.ty == event_type::SYSTEM_SETTINGS {
+                self.settings_changed();
+                continue;
             }
             if matches!(
                 event.ty,
@@ -485,6 +509,11 @@ impl<A: Application> App<A> {
     /// first 1,024 are kept. A command the core rejected changes nothing but shows here.
     pub fn take_diagnostics(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.diagnostics)
+    }
+
+    /// The system settings of the last `SYSTEM_SETTINGS` dispatched (spec 04.4).
+    pub fn system_settings(&self) -> Option<&SystemSettings> {
+        self.system_settings.as_ref()
     }
 
     /// Ends [`App::run`] after the current frame, or makes a later `run` return at once.

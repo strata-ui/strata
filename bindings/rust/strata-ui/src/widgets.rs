@@ -1,8 +1,8 @@
-//! Typed constructors for the standard widgets of Strata Standard (spec 21.4). Each is an
-//! [`Element::widget`] with its main parameters set; further parameters go through
-//! [`Element::param`], children through [`Element::child`] and [`Element::slot`], events
-//! through [`Element::on_activate`], [`Element::on_toggle`], [`Element::on_value`],
-//! [`Element::on_param`] and [`Element::on_dismiss`].
+//! Typed constructors for the standard widgets of Strata Standard (spec 21.4) and the themed
+//! [`text`] of `strata-ui`. Each is an [`Element::widget`] with its main parameters set;
+//! further parameters go through [`Element::param`], children through [`Element::child`] and
+//! [`Element::slot`], events through [`Element::on_activate`], [`Element::on_toggle`],
+//! [`Element::on_value`], [`Element::on_param`] and [`Element::on_dismiss`].
 
 use crate::element::Element;
 
@@ -221,4 +221,32 @@ pub fn image<M: 'static>(source: u32, alt: &str) -> Element<M> {
     Element::widget("Image")
         .param("source", source)
         .param("alt", alt)
+}
+
+/// `Text`, the themed text of `strata-ui` (its own template, not a widget of spec 21.4): text
+/// in the type scale and text color of the active style and mode, drawn again when either
+/// changes. `variant`: body (default), body-strong, label, caption, code, heading, title,
+/// display; `tone`: primary (default), secondary, disabled, accent, success, warning, danger.
+/// Color and font properties the app sets on it win. A [`label`](crate::label) is a plain
+/// `text` node with the schema's defaults instead (spec 07.1: black, 14 px `system-ui`).
+pub fn text<M: 'static>(content: &str) -> Element<M> {
+    Element::widget("Text").param("text", content)
+}
+
+/// [`text`] as a heading (role `heading`): level 1 in `type/display`, 2 in `type/title`,
+/// 3 and deeper in `type/heading`.
+pub fn heading<M: 'static>(level: u8, content: &str) -> Element<M> {
+    let variant = match level {
+        0 | 1 => "display",
+        2 => "title",
+        _ => "heading",
+    };
+    text(content).param("variant", variant)
+}
+
+/// [`text`] in `type/caption` and the secondary text color.
+pub fn caption<M: 'static>(content: &str) -> Element<M> {
+    text(content)
+        .param("variant", "caption")
+        .param("tone", "secondary")
 }

@@ -1,0 +1,32 @@
+strata-template version=1
+
+// Text (strata-ui; not a widget of spec 21.4): text in the type scale and text colors of the
+// active style and mode. It uses only tokens every official style defines (spec 22.4), so it
+// works with each of them. Color and font sit on the root and the text inherits them
+// (spec 07.1), so what the app sets on the instance wins (spec 21.1 precedence).
+// variant: body, body-strong, label, caption, code, heading, title, display
+// tone: primary, secondary, disabled, accent, success, warning, danger
+template "Text" {
+    role "label"
+    param "text" type="string" default=""
+    param "variant" type="string" default="body"
+    param "tone" type="string" default="primary"
+
+    root {
+        bind label="text"
+        bind role="variant == 'heading' || variant == 'title' || variant == 'display' ? 'heading' : 'label'"
+        set style="token(type/body)"
+        set style="token(type/body-strong)" when="variant == 'body-strong'"
+        set style="token(type/label)" when="variant == 'label'"
+        set style="token(type/caption)" when="variant == 'caption'"
+        set style="token(type/code)" when="variant == 'code'"
+        set style="token(type/heading)" when="variant == 'heading'"
+        set style="token(type/title)" when="variant == 'title'"
+        set style="token(type/display)" when="variant == 'display'"
+        bind color="tone == 'secondary' ? token(text/secondary) : (tone == 'disabled' ? token(text/disabled) : (tone == 'accent' ? token(accent/text) : (tone == 'success' ? token(success/fg) : (tone == 'warning' ? token(warning/fg) : (tone == 'danger' ? token(danger/fg) : token(text/primary))))))"
+
+        node "text" part="text" {
+            bind text="text"
+        }
+    }
+}

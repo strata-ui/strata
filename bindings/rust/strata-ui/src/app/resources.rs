@@ -10,6 +10,7 @@ use strata_binding::{Batch, Event, Value};
 
 use super::{App, Application};
 use crate::error::Error;
+use crate::settings::SystemSettings;
 use crate::style::{Style, ThemeMode};
 use crate::widget::{Templates, WidgetInfo, widget_info};
 
@@ -17,6 +18,30 @@ use crate::widget::{Templates, WidgetInfo, widget_info};
 const APP_NODE: u32 = 0xFFFF_FFFF;
 /// How long a render waits for the core to compile the templates it needs.
 const TEMPLATE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The `SystemSettings` of each `SYSTEM_SETTINGS` in `events` (spec 04.4), read while the data
+/// area of `buf` their strings point into is at hand; `None` for an unreadable one.
+pub(super) fn read_settings(buf: &[u8], events: &[Event]) -> Vec<Option<SystemSettings>> {
+    let word = |at: usize| {
+        buf.get(at..at + 4)
+            .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+    };
+    // header: data area offset and length (spec 03.1)
+    let area = match (usize::try_from(word(12)), usize::try_from(word(16))) {
+        (Ok(offset), Ok(len)) => buf.get(offset..offset.saturating_add(len)),
+        _ => None,
+    }
+    .unwrap_or_default();
+    events
+        .iter()
+        .filter(|e| e.ty == event_type::SYSTEM_SETTINGS)
+        .map(|e| {
+            e.data
+                .as_deref()
+                .and_then(|bytes| SystemSettings::read(bytes, area))
+        })
+        .collect()
+}
 
 impl<A: Application> App<A> {
     /// Writes `app_style` and `app_style_mode` when they change; the style resource it
@@ -175,6 +200,19 @@ impl<A: Application> App<A> {
 
     /// Layer 1 cannot know the type of a parameter: the data of a `VALUE_CHANGED` of a string
     /// or data parameter (spec 21.2, a `DataRef` in `v[2..3]`) is read here.
+    /// A `SYSTEM_SETTINGS` is dispatched: its settings become the app's and go to
+    /// [`Application::on_system_settings`].
+    pub(super) fn settings_changed(&mut self) {
+        let Some(Some(settings)) = self.settings_due.pop_front() else {
+            return;
+        };
+        if let Some(msg) = self.model.on_system_settings(&settings) {
+            self.model.update(msg);
+            self.dirty = true;
+        }
+        self.system_settings = Some(settings);
+    }
+
     pub(super) fn param_data(&self, buf: &[u8], events: &mut [Event]) {
         let word = |at: usize| {
             buf.get(at..at + 4)

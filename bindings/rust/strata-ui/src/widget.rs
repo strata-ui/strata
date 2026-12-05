@@ -1,5 +1,6 @@
-//! Template widgets (spec 21): the bundled Strata Standard templates, what the core reports
-//! about their parameters and slots, and the typing of parameter values.
+//! Template widgets (spec 21): the bundled Strata Standard templates and the templates of
+//! `strata-ui` itself, what the core reports about their parameters and slots, and the typing
+//! of parameter values.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -55,6 +56,10 @@ standard! {
     "IconButton" => "templates/icon-button.kdl",
     "VirtualList" => "templates/virtual-list.kdl",
 }
+
+/// The templates of `strata-ui` itself (not widgets of spec 21.4): name and source. They use
+/// only the tokens every official style defines (spec 22.4), so they work with each style.
+const OWN: &[(&str, &[u8])] = &[("Text", include_bytes!("../templates/text.kdl"))];
 
 /// The second names of spec 21.4 (`alias` in the manifest).
 const ALIASES: &[(&str, &str)] = &[("Accordion", "Collapsible"), ("Sidebar", "NavigationList")];
@@ -295,7 +300,7 @@ impl Templates {
             .map_or(name, |(_, widget)| widget)
     }
 
-    /// The source of widget `name`: the app's own, else the bundled one.
+    /// The source of widget `name`: the app's own, else a bundled one.
     pub(crate) fn source(&self, name: &str) -> Option<Rc<[u8]>> {
         let name = Self::canonical(name);
         if let Some(s) = self.custom.get(name) {
@@ -303,8 +308,10 @@ impl Templates {
         }
         STANDARD
             .iter()
-            .find(|(n, _, _)| *n == name)
-            .map(|(_, _, bytes)| Rc::from(*bytes))
+            .map(|(n, _, bytes)| (*n, *bytes))
+            .chain(OWN.iter().copied())
+            .find(|(n, _)| *n == name)
+            .map(|(_, bytes)| Rc::from(bytes))
     }
 
     /// Adds an app template (an alias names its widget); false when it is registered
@@ -372,6 +379,7 @@ mod tests {
         assert_eq!(ALIASES, aliases.as_slice());
         let mut t = Templates::default();
         assert!(t.source("Accordion").is_some());
+        assert!(t.source("Text").is_some());
         assert!(t.source("Nope").is_none());
         // an alias replaces the widget it names
         assert!(t.add("Accordion", b"own".to_vec()));
