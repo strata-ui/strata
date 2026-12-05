@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use serde_json::Value as Json;
-use strata_binding::{Batch, BulkError, Value, ids, read_events};
+use strata_binding::{Batch, BulkError, Value, events, ids, read_events};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance")
@@ -199,6 +199,9 @@ fn reader() {
         assert_eq!(events.len(), want.len(), "{id}: number of events");
         for (i, (got, w)) in events.iter().zip(want).enumerate() {
             assert_eq!(got.name(), w["type"].as_str(), "{id}: event {i} type");
+            // spec 23.5: the typed event names the same type
+            let typed = events::Event::from_raw(got);
+            assert_eq!(typed.name(), w["type"].as_str(), "{id}: event {i} typed");
             for (key, value) in [
                 ("sub", u32::from(got.sub)),
                 ("node", got.node),

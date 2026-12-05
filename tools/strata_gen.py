@@ -1142,14 +1142,20 @@ pub fn read_events(buf: &[u8]) -> Result<(u16, Vec<Event>), ReadError> {{
 
 
 def rs_files(m: Model) -> dict[str, str]:
-    """All files of the Rust backend."""
+    """All files of the Rust backend; the typed parts come from tools/strata_gen_rs.py."""
+    import strata_gen_rs  # noqa: PLC0415 - the backend imports this module
+
     mod = m.header("//") + (
         "//! Generated layers 0 and 1 (spec 23.2).\n\n"
-        "pub mod ids;\npub mod reader;\npub mod writer;\n"
+        "pub mod enums;\npub mod events;\npub mod ids;\npub mod queries;\npub mod reader;\n"
+        "pub mod writer;\n"
     )
     return {
         "mod.rs": mod,
         "ids.rs": rs_ids(m),
+        "enums.rs": strata_gen_rs.rs_enums(m),
+        "events.rs": strata_gen_rs.rs_events(m),
+        "queries.rs": strata_gen_rs.rs_queries(m),
         "writer.rs": rs_writer(m),
         "reader.rs": rs_reader(m),
     }

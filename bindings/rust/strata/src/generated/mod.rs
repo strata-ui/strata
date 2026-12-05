@@ -2,6 +2,9 @@
 // schema_version 1.0.0-draft.2 hash 810034a7bdd1ca25
 //! Generated layers 0 and 1 (spec 23.2).
 
+pub mod enums;
+pub mod events;
 pub mod ids;
+pub mod queries;
 pub mod reader;
 pub mod writer;
