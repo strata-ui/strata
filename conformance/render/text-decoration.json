@@ -1,0 +1,46 @@
+{
+  "id": "render/text-decoration",
+  "spec": "07-properties.md#text-0x0280-to-0x02ff",
+  "note": "Noto Sans at 20 px, content box at 4,8. Decoration lines come from the font: overline at the ascent (y 8 + 0), line-through from OS/2 (y 8 + 15), underline from post (y 8 + 23), each 1 px. x 19 lies between the two H, where no glyph covers. The second text is HHHHH cut with nowrap and ellipsis at width 40: x 21 at y 50 would be the left stem of the second H, which the ellipsis replaced; its first dot covers x 21 at y 55.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [64, 72] },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": 4 },
+        { "op": "SET", "node": 1, "prop": "padding_top", "value": 8 },
+        { "op": "SET", "node": 1, "prop": "flex_direction", "value": "column" },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "color", "value": [0, 0, 0.6, 1] },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 20 },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "HH" },
+        { "op": "SET", "node": 2, "prop": "text_decoration", "value": "underline|line_through|overline" },
+        { "op": "CREATE", "node": 3, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "SET_DATA", "node": 3, "prop": "text", "value": "HHHHH" },
+        { "op": "SET", "node": 3, "prop": "width", "value": 40 },
+        { "op": "SET", "node": 3, "prop": "text_wrap", "value": "nowrap" },
+        { "op": "SET", "node": 3, "prop": "text_overflow", "value": "ellipsis" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "text-decoration.png",
+    "pixels": [
+      [19, 8, [0, 0, 153, 255]],
+      [19, 23, [0, 0, 153, 255]],
+      [19, 31, [0, 0, 153, 255]],
+      [19, 27, [255, 255, 255, 255]],
+      [40, 23, [255, 255, 255, 255]],
+      [6, 50, [0, 0, 153, 255]],
+      [21, 50, [255, 255, 255, 255]],
+      [21, 55, [0, 0, 153, 255]]
+    ]
+  }
+}

@@ -360,6 +360,20 @@ impl Writer {
                     {
                         self.format_list(items)
                     }
+                    // spec 04.4 FontFeatures: [["tnum", value], ...]
+                    Json::Array(items)
+                        if info.ty == ValueType::Data(strata::schema::DataFormat::FontFeatures) =>
+                    {
+                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                        for feature in items {
+                            let tag: [u8; 4] =
+                                feature[0].as_str().unwrap().as_bytes().try_into().unwrap();
+                            out.extend(tag);
+                            let value = u32::try_from(feature[1].as_u64().unwrap()).unwrap();
+                            out.extend(value.to_le_bytes());
+                        }
+                        out
+                    }
                     // spec 04.4 KeyChordList: [[key, modifiers], ...]
                     Json::Array(items)
                         if info.ty == ValueType::Data(strata::schema::DataFormat::KeyChordList) =>

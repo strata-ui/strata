@@ -1,0 +1,28 @@
+{
+  "id": "layout/text-tabs",
+  "spec": "12-text.md#123-lines-and-alignment",
+  "note": "Noto Sans at 20 px (upem 1000): space 260 -> 5.2 px, so tab stops every 41.6 px; H is 14.82 px wide. H<tab>H: the tab ends at 41.6, the line is 56.42 wide. HHH<tab>H: HHH ends at 44.46, past the first stop, so the tab ends at 83.2 and the line is 98.02 wide.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "H\tH" },
+        { "op": "SET", "node": 2, "prop": "font_size", "value": 20 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 1 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 2, "width": "inf", "text": "H\tH" },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 3, "width": "inf", "text": "HHH\tH" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [56.42, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "v": [98.02, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "rect": [0, 0, 56, 27] }
+  ]
+}

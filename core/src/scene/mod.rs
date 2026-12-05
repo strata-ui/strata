@@ -9,7 +9,7 @@ use crate::resource::Image;
 use crate::schema::enums::{image_rendering, object_fit};
 use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
 use crate::schema::prop;
-use crate::text::GlyphRun;
+use crate::text::{Decoration, GlyphRun};
 
 /// What the scene reads from the node tree; implemented by the context.
 pub trait Source {
@@ -26,6 +26,12 @@ pub trait Source {
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
     /// The ready image an `image` node shows, if any.
     fn image(&self, id: u32) -> Option<Image>;
+    /// Decoration lines (`text_decoration`) of a node with text of its own, laid out at
+    /// `width`, relative to the content box.
+    fn decorations(&self, id: u32, width: f32) -> Vec<Decoration> {
+        let _ = (id, width);
+        Vec::new()
+    }
 
     /// The bytes of a data property (`box_shadow`); empty when unset.
     fn bytes(&self, _id: u32, _prop: u16) -> Vec<u8> {
@@ -769,12 +775,33 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             items.extend(input_items(content, input));
         } else if let Some(content) = src.content(id) {
             let runs = src.glyphs(id, content.width);
+            // underline and overline lie below the glyphs, line-through above them (CSS)
+            let (above, below): (Vec<_>, Vec<_>) = src
+                .decorations(id, content.width)
+                .into_iter()
+                .partition(|d| d.above_text);
+            let line = |d: Decoration| {
+                let [x, y, width, height] = d.rect;
+                let rect = Rect {
+                    x: content.x + x,
+                    y: content.y + y,
+                    width,
+                    height,
+                };
+                let shape = Shape {
+                    rect,
+                    radii: [[0.0; 2]; 4],
+                };
+                Item::Fill(shape, d.color)
+            };
+            items.extend(below.into_iter().map(line));
             if !runs.is_empty() {
                 items.push(Item::Glyphs {
                     origin: [content.x, content.y],
                     runs,
                 });
             }
+            items.extend(above.into_iter().map(line));
         }
         // spec 14.1 step 9: children, clipped to the inner border edge with overflow clip
         // a scroll node always clips its content and shows its thumbs above it

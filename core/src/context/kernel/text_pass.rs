@@ -9,13 +9,16 @@ use crate::parser::formats::{Cursor, string_list};
 use crate::schema::enums::{font_style, input_kind, layout_direction, text_wrap, unit};
 use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, prop};
 use crate::style::{Resolved, Value};
-use crate::text::{GlyphRun, Metrics, Style};
+use crate::text::{Decoration, GlyphRun, Metrics, Style};
 
 /// Largest `line_height` in px; larger values are clamped (rule N6).
 const MAX_LINE_HEIGHT: f32 = 1.0e5;
 
 /// Largest `letter_spacing` in px, either way.
 const MAX_LETTER_SPACING: f32 = 1.0e4;
+
+/// Most OpenType features a node applies (rule N6: bounded work per shaping).
+const MAX_FEATURES: usize = 64;
 
 /// Width of an `input` without a set width (spec 11.3).
 const INPUT_WIDTH: f32 = 200.0;
@@ -44,6 +47,23 @@ fn css_families<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
     if out.is_empty() {
         out.push_str("system-ui");
+    }
+    out
+}
+
+/// A `FontFeatures` value (spec 04.4) as tags and values; values above `u16::MAX` are
+/// clamped. Malformed data, which `SET_DATA` already rejects, yields no features.
+fn font_features(bytes: &[u8]) -> Vec<([u8; 4], u16)> {
+    let mut cursor = Cursor::new(bytes);
+    let Ok(count) = cursor.count(8) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for _ in 0..count.min(u32::try_from(MAX_FEATURES).unwrap_or(u32::MAX)) {
+        let (Ok(tag), Ok(value)) = (cursor.u32(), cursor.u32()) else {
+            break;
+        };
+        out.push((tag.to_le_bytes(), u16::try_from(value).unwrap_or(u16::MAX)));
     }
     out
 }
@@ -103,6 +123,10 @@ impl Kernel {
             weight: finite_or(f32_of(self.words(slot, prop::FONT_WEIGHT)), 400.0)
                 .clamp(1.0, 1000.0),
             italic: self.words(slot, prop::FONT_STYLE)[0] != font_style::NORMAL,
+            stretch: finite_or(f32_of(self.words(slot, prop::FONT_STRETCH)), 1.0).clamp(0.5, 2.0),
+            features: self
+                .data(slot, prop::FONT_FEATURES)
+                .map_or_else(Vec::new, font_features),
             line_height,
             letter_spacing: finite_or(f32_of(self.words(slot, prop::LETTER_SPACING)), 0.0)
                 .clamp(-MAX_LETTER_SPACING, MAX_LETTER_SPACING),
@@ -110,6 +134,9 @@ impl Kernel {
             align: self.words(slot, prop::TEXT_ALIGN)[0],
             wrap: self.words(slot, prop::TEXT_WRAP)[0] != text_wrap::NOWRAP,
             rtl: self.words(slot, prop::LAYOUT_DIRECTION)[0] == layout_direction::RTL,
+            decoration: self.words(slot, prop::TEXT_DECORATION)[0],
+            overflow: self.words(slot, prop::TEXT_OVERFLOW)[0],
+            max_lines: self.words(slot, prop::MAX_LINES)[0],
         }
     }
 
@@ -169,6 +196,21 @@ impl Kernel {
         let style = self.text_style(slot);
         self.text.get().map_or_else(Vec::new, |engine| {
             engine.borrow_mut().glyph_runs(id, &content, &style, width)
+        })
+    }
+
+    /// Decoration lines of a text node laid out at `width` (spec 07 `text_decoration`),
+    /// relative to its content box.
+    pub(super) fn decorations_of(&self, id: u32, width: f32) -> Vec<Decoration> {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return Vec::new();
+        };
+        let Some(content) = self.text_of(slot) else {
+            return Vec::new();
+        };
+        let style = self.text_style(slot);
+        self.text.get().map_or_else(Vec::new, |engine| {
+            engine.borrow_mut().decorations(id, &content, &style, width)
         })
     }
 
@@ -254,7 +296,7 @@ impl Kernel {
 
 #[cfg(test)]
 mod tests {
-    use super::css_families;
+    use super::{MAX_FEATURES, css_families, font_features};
 
     #[test]
     fn family_lists_become_css() {
@@ -263,5 +305,30 @@ mod tests {
             "\"Inter\", system-ui, \"Weird\""
         );
         assert_eq!(css_families(std::iter::empty()), "system-ui");
+    }
+
+    #[test]
+    fn font_features_decode_bounded() {
+        let entry = |tag: &[u8; 4], value: u32| {
+            let mut out = tag.to_vec();
+            out.extend(value.to_le_bytes());
+            out
+        };
+        let mut bytes = 2u32.to_le_bytes().to_vec();
+        bytes.extend(entry(b"tnum", 1));
+        bytes.extend(entry(b"salt", 70_000));
+        assert_eq!(
+            font_features(&bytes),
+            vec![(*b"tnum", 1), (*b"salt", u16::MAX)]
+        );
+        // a count the bytes cannot hold yields nothing
+        assert!(font_features(&9u32.to_le_bytes()).is_empty());
+        assert!(font_features(&[]).is_empty());
+        let count = u32::try_from(MAX_FEATURES + 5).unwrap_or(u32::MAX);
+        let mut many = count.to_le_bytes().to_vec();
+        for _ in 0..count {
+            many.extend(entry(b"liga", 0));
+        }
+        assert_eq!(font_features(&many).len(), MAX_FEATURES);
     }
 }

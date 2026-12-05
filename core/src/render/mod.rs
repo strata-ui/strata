@@ -387,6 +387,7 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                     let mut builder = ctx
                         .glyph_run(&mut resources, &run.font.0)
                         .font_size(run.size)
+                        .normalized_coords(&run.coords)
                         .hint(false);
                     // faces the family lacks are synthesized (Parley decides, spec 12.1)
                     if let Some(angle) = run.skew {

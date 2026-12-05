@@ -1,0 +1,53 @@
+{
+  "id": "layout/text-truncate",
+  "spec": "12-text.md#123-lines-and-alignment",
+  "note": "Noto Sans at 20 px: HH is 29.64 wide, U+2026 15.82, a line 27.24 high. HH HH HH at width 40 breaks into three lines of HH; max_lines 2 keeps two (54.48 high). With ellipsis the second line becomes H followed by the ellipsis (14.82 + 15.82 = 30.64), because HH plus the ellipsis (45.46) does not fit. HHHHH with nowrap at width 40 is cut the same way; HH fits and stays whole.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 200] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "HH HH HH" },
+        { "op": "SET", "node": 2, "prop": "font_size", "value": 20 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 40 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 1, "width": 40, "text": "HH HH HH" },
+        { "op": "SET", "node": 2, "prop": "max_lines", "value": 2 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 2 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 3, "width": 40, "text": "HH HH HH" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 2, "prop": "text_overflow", "value": "ellipsis" },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 4 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 5, "width": 40, "text": "HH HH HH" }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 2, "prop": "max_lines", "value": 0 },
+        { "op": "SET", "node": 2, "prop": "text_wrap", "value": "nowrap" },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 6, "width": 40, "text": "HHHHH" },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 7, "width": 40, "text": "HH" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "v": [29.64, 81.72, 21.38, { "u32": 3 }] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "v": [29.64, 54.48, 21.38, { "u32": 2 }] },
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "rect": [0, 0, 40, 54] },
+    { "type": "QUERY_RESULT", "b": 5, "a": 0, "v": [30.64, 54.48, 21.38, { "u32": 2 }] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "rect": [0, 0, 40, 54] },
+    { "type": "QUERY_RESULT", "b": 6, "a": 0, "v": [30.64, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 7, "a": 0, "v": [29.64, 27.24, 21.38, { "u32": 1 }] }
+  ]
+}
