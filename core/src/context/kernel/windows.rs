@@ -447,6 +447,12 @@ impl Kernel {
                 self.tray_menu_chosen(tray, item);
                 return;
             }
+            PlatformEvent::SystemDrag(window, drag) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    self.system_drag(window, drag);
+                }
+                return;
+            }
             PlatformEvent::DialogResult {
                 request,
                 status,
@@ -523,7 +529,8 @@ impl Kernel {
             | PlatformEvent::DialogResult { .. }
             | PlatformEvent::Monitors(_)
             | PlatformEvent::Tray { .. }
-            | PlatformEvent::TrayMenu { .. } => {
+            | PlatformEvent::TrayMenu { .. }
+            | PlatformEvent::SystemDrag(..) => {
                 return;
             }
         };

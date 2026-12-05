@@ -1,5 +1,6 @@
 //! A check app for a Windows test VM (evidence for the spec 27.3 items, never a replacement for
-//! the check on real hardware): a draggable box and a drop target (spec 13.5), a tray icon with
+//! the check on real hardware): a draggable box and a drop target (spec 13.5), a drop target
+//! for files and links from other apps (spec 13.5 "With the system"), a tray icon with
 //! a menu, the badge (spec 17.5), and window geometry (spec 09.3 `window_geometry`).
 //!
 //! Every event goes to stdout and to `vm_check.log` in the working directory.
@@ -128,6 +129,23 @@ fn scene(w: &mut Writer) {
         .data(3, prop::DROP_TARGET, &formats)
         .set(3, prop::DROP_EFFECT, [drop_effect::MOVE, 0, 0, 0])
         .append(1, 3);
+    // files and links from other apps are copied (a move would let Explorer delete them)
+    let formats = words(&[
+        2,
+        clipboard_format::FILE_LIST,
+        0,
+        0,
+        clipboard_format::URI_LIST,
+        0,
+        0,
+    ]);
+    w.create(4, node_type::BOX)
+        .px(4, prop::WIDTH, 300.0)
+        .px(4, prop::HEIGHT, 60.0)
+        .color(4, prop::BACKGROUND_COLOR, [0.2, 0.7, 0.35, 1.0])
+        .data(4, prop::DROP_TARGET, &formats)
+        .set(4, prop::DROP_EFFECT, [drop_effect::COPY, 0, 0, 0])
+        .append(1, 4);
     // a tray icon (the app's default icon) with a menu
     w.create(10, node_type::TRAY)
         .text(10, prop::TRAY_TOOLTIP, "Strata VM check")
@@ -216,7 +234,7 @@ fn main() -> Result<(), String> {
                 float(0),
                 float(1)
             );
-            if ty == event_type::QUERY_RESULT {
+            if ty == event_type::QUERY_RESULT || ty == event_type::DROP {
                 let (offset, len) = (words4[2] as usize, words4[3] as usize);
                 let data = buf
                     .get(data_start + offset..data_start + offset + len)
@@ -225,7 +243,17 @@ fn main() -> Result<(), String> {
                     let _ = write!(out, "{byte:02x}");
                     out
                 });
-                line = format!("{line} data={hex}");
+                let text: String = data
+                    .iter()
+                    .map(|&b| {
+                        if b.is_ascii_graphic() {
+                            char::from(b)
+                        } else {
+                            '.'
+                        }
+                    })
+                    .collect();
+                line = format!("{line} data={hex} text={text}");
             }
             log.line(&line);
             if ty == event_type::WINDOW_CLOSED {

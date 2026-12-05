@@ -72,6 +72,9 @@ fn allow_any_thread(builder: &mut winit::event_loop::EventLoopBuilder<()>) {
 
 #[derive(Debug)]
 struct Native {
+    /// The OLE drop target (spec 13.5); first, so it is revoked before the window goes.
+    #[cfg(target_os = "windows")]
+    drop_target: Option<super::dnd::Registration>,
     window: Rc<Window>,
     /// Last reported `WindowState`.
     state: u32,
@@ -94,6 +97,8 @@ impl Native {
             .and_then(|ctx| softbuffer::Surface::new(&ctx, Rc::clone(&window)))
             .ok();
         Self {
+            #[cfg(target_os = "windows")]
+            drop_target: None,
             window,
             state,
             surface,
@@ -147,6 +152,9 @@ struct State {
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
     /// The badge (count and text), for windows opened later and buttons made again.
     badge: Option<(u32, String)>,
+    /// Drags from other apps, reported by the windows' drop targets (spec 13.5).
+    #[cfg(target_os = "windows")]
+    drags: super::dnd::Queue,
 }
 
 /// Native windows on winit.
@@ -203,9 +211,10 @@ impl Backend for Desktop {
         // feature bits: 0 multiple windows, 1 position (not Wayland), 26 full screen,
         // 27 always on top, 28 transparent windows
         let position = if wayland { 0 } else { 1 << 1 };
-        // bits 6 tray and 9 app badge: Windows has the code (spec 17.5)
+        // bits 6 tray and 9 app badge (spec 17.5) and 13 drag and drop with other apps
+        // (spec 13.5, taking drops so far): Windows has the code
         let shell = if cfg!(target_os = "windows") {
-            (1 << 6) | (1 << 9)
+            (1 << 6) | (1 << 9) | (1 << 13)
         } else {
             0
         };
@@ -247,6 +256,9 @@ impl Backend for Desktop {
             }
         }
         out.append(&mut self.state.events);
+        // spec 13.5: drags from other apps, reported while the loop dispatched messages
+        #[cfg(target_os = "windows")]
+        out.append(&mut self.state.drags.borrow_mut());
         // spec 17.5: dialogs that ended on their threads
         self.state.services.drain_into(out);
         // spec 18.3: what assistive technology asked for since the last pump
@@ -355,6 +367,9 @@ fn attributes(spec: &WindowSpec) -> WindowAttributes {
             spec.kind,
             window_kind::UTILITY | window_kind::SPLASH
         ));
+        // spec 13.5: the core registers its own OLE drop target, which takes more than
+        // winit's file drops
+        attrs = attrs.with_drag_and_drop(false);
     }
     attrs
 }
@@ -758,6 +773,9 @@ impl State {
             // the badge goes on once the taskbar button exists (spec 17.5)
             if let Some(hwnd) = self.hwnd_of(id) {
                 super::shell::watch_taskbar_button(hwnd);
+                // spec 13.5: drops from other apps
+                #[cfg(target_os = "windows")]
+                self.register_drop_target(id, hwnd);
             }
             return;
         };
@@ -841,6 +859,14 @@ impl State {
                 w.set_cursor(cursor_icon(c));
             }
             WindowRequest::ImeAllowed(on) => w.set_ime_allowed(on),
+            WindowRequest::DropEffect(effect) => {
+                #[cfg(target_os = "windows")]
+                if let Some(target) = &native.drop_target {
+                    target.set_effect(effect);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = effect;
+            }
             WindowRequest::ImePassword(on) => w.set_ime_purpose(if on {
                 winit::window::ImePurpose::Password
             } else {
@@ -948,6 +974,21 @@ impl State {
                 _ => None,
             }
         })
+    }
+
+    /// Makes window `id` take drags from other apps (spec 13.5).
+    #[cfg(target_os = "windows")]
+    fn register_drop_target(&mut self, id: u32, hwnd: isize) {
+        let proxy = self.proxy.clone();
+        let wake: Waker = Arc::new(move || {
+            if let Some(Ok(p)) = proxy.as_ref().map(|p| p.lock()) {
+                let _ = p.send_event(());
+            }
+        });
+        let target = super::dnd::register(hwnd, id, &self.drags, wake);
+        if let Some(native) = self.windows.get_mut(&id) {
+            native.drop_target = target;
+        }
     }
 
     /// Puts the badge on window `id`'s taskbar button (spec 17.5).

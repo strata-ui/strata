@@ -1,7 +1,8 @@
 //! Drag and drop inside the app (spec 13.5, events in spec 08 "Drag and drop"): a
 //! `draggable` node starts a drag past a distance, nodes with a matching `drop_target` take
 //! it, the dragged node follows the pointer as a preview, and `scroll` nodes scroll at their
-//! edges.
+//! edges. Drags from other apps (spec 13.5 "With the system") come as platform reports and
+//! reach the same drop targets.
 
 use std::sync::Arc;
 
@@ -10,6 +11,8 @@ use super::input::PointerInput;
 use crate::context::events::{Event, Payload, PayloadWriter};
 use crate::layout::Layout;
 use crate::parser::formats;
+use crate::platform::SystemDrag;
+use crate::platform::clipboard::ClipItem;
 use crate::schema::enums::{
     clipboard_format, cursor, drag_result, drop_effect, host_pointer_kind, mouse_button,
     pointer_type, state_mask,
@@ -54,6 +57,11 @@ pub(super) struct Drag {
     /// When the edge scrolling last moved, and whether it may move on.
     tick_ms: f64,
     scrolling: bool,
+    /// A drag from another app (spec 13.5 "With the system"): no source node, no preview,
+    /// and the platform shows the cursor.
+    system: bool,
+    /// The effect last reported to the platform for a drag from another app.
+    reported: u32,
 }
 
 /// The drag of this context; one at a time (spec 13.5 speaks of the primary pointer).
@@ -85,6 +93,38 @@ fn format_list(list: &[(u32, String)]) -> Payload {
     w.finish()
 }
 
+/// `items` as a self-contained `ClipboardData` (as `drag_data` is kept, spec 04.4) and its
+/// formats; unknown formats are left out.
+fn clip_payload(items: &[ClipItem]) -> (Arc<[u8]>, Vec<(u32, String)>) {
+    let items: Vec<&ClipItem> = items
+        .iter()
+        .filter(|i| i.format <= clipboard_format::CUSTOM)
+        .collect();
+    let fixed = 4 + 20 * items.len();
+    let mut list = Vec::with_capacity(fixed);
+    let mut tail = Vec::new();
+    let word = |v: usize| u32::try_from(v).unwrap_or(u32::MAX).to_le_bytes();
+    list.extend(word(items.len()));
+    for item in &items {
+        list.extend(item.format.to_le_bytes());
+        for bytes in [item.mime.as_bytes(), &item.data] {
+            // spec 04.4: empty data has offset 0; offsets count from the list's start
+            let offset = if bytes.is_empty() {
+                0
+            } else {
+                fixed + tail.len()
+            };
+            list.extend(word(offset));
+            list.extend(word(bytes.len()));
+            tail.extend_from_slice(bytes);
+            tail.resize(tail.len().next_multiple_of(4), 0);
+        }
+    }
+    list.extend(tail);
+    let formats = items.iter().map(|i| (i.format, i.mime.clone())).collect();
+    (Arc::from(list), formats)
+}
+
 /// The `DragResult` of a drop with `effect` (enum `DropEffect`).
 fn result_of(effect: u32) -> u32 {
     match effect {
@@ -114,7 +154,7 @@ impl Kernel {
             .dnd
             .drag
             .as_ref()
-            .is_some_and(|d| d.started && d.pointer == id);
+            .is_some_and(|d| d.started && !d.system && d.pointer == id);
         if !running {
             let now = self.now_ms();
             let held = self.dnd.drag.as_ref().is_some_and(|d| {
@@ -177,8 +217,17 @@ impl Kernel {
     /// behavior took the press (a slider inside a draggable row moves the slider).
     pub(super) fn dnd_arm(&mut self, input: &PointerInput, id: u32, path: &[u32], blocked: bool) {
         // another pointer's press leaves a running drag alone
-        if self.dnd.drag.as_ref().is_some_and(|d| d.started) {
+        if self
+            .dnd
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.started && !d.system)
+        {
             return;
+        }
+        // a drag from another app holds the pointer; a press means it is over
+        if self.dnd.drag.as_ref().is_some_and(|d| d.system) {
+            self.dnd_end(drag_result::NONE);
         }
         self.dnd.drag = None;
         if input.button != mouse_button::PRIMARY || blocked || self.drag_of(id).is_some() {
@@ -206,8 +255,89 @@ impl Kernel {
                 target: None,
                 tick_ms: now,
                 scrolling: false,
+                system: false,
+                reported: drop_effect::NONE,
             });
         }
+    }
+
+    /// spec 13.5 "With the system": a drag from another app over `window` reaches the drop
+    /// targets like an own drag, without `DRAG_START`, `DRAG_END` and preview; what a drop
+    /// would do goes back to the platform for the other app.
+    pub(super) fn system_drag(&mut self, window: u32, report: SystemDrag) {
+        let ours = self
+            .dnd
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.system && d.window == window);
+        match report {
+            SystemDrag::Enter(at, items) => {
+                // an own drag goes on; nothing here takes the other one
+                if self
+                    .dnd
+                    .drag
+                    .as_ref()
+                    .is_some_and(|d| d.started && !d.system)
+                {
+                    self.report_effect(window, drop_effect::NONE);
+                    return;
+                }
+                // one that left another window without a word
+                if self.dnd.drag.as_ref().is_some_and(|d| d.system) {
+                    self.dnd_end(drag_result::NONE);
+                }
+                let (payload, formats) = clip_payload(&items);
+                let now = self.now_ms();
+                self.dnd.drag = Some(Drag {
+                    pointer: u32::MAX,
+                    pointer_type: pointer_type::MOUSE,
+                    window,
+                    source: 0,
+                    start: at,
+                    start_ms: now,
+                    at,
+                    started: true,
+                    origin: [0.0; 2],
+                    payload,
+                    formats,
+                    target: None,
+                    tick_ms: now,
+                    scrolling: false,
+                    system: true,
+                    // the platform starts a drag with `none`
+                    reported: drop_effect::NONE,
+                });
+                let path = self.path(self.hit_test(window, at));
+                self.dnd_move(at, &path);
+            }
+            SystemDrag::Over(at) if ours => {
+                let path = self.path(self.hit_test(window, at));
+                self.dnd_move(at, &path);
+            }
+            SystemDrag::Leave if ours => self.dnd_end(drag_result::NONE),
+            SystemDrag::Drop(at, items) if ours => {
+                // the other app may give the data only now
+                if !items.is_empty() {
+                    let (payload, formats) = clip_payload(&items);
+                    if let Some(d) = self.dnd.drag.as_mut() {
+                        d.payload = payload;
+                        d.formats = formats;
+                    }
+                }
+                let path = self.path(self.hit_test(window, at));
+                self.dnd_retarget(at, &path);
+                self.dnd_drop(at);
+            }
+            SystemDrag::Over(_) | SystemDrag::Leave | SystemDrag::Drop(..) => {}
+        }
+    }
+
+    /// Tells the platform what a drop of the drag from another app does now.
+    fn report_effect(&mut self, window: u32, effect: u32) {
+        self.ops.push(crate::platform::WindowOp::Request(
+            window,
+            crate::platform::WindowRequest::DropEffect(effect),
+        ));
     }
 
     /// Whether a pressed pointer moved far enough to drag (spec 13.5); a touch that moves
@@ -316,7 +446,11 @@ impl Kernel {
         let found = path
             .iter()
             .find_map(|&n| self.dnd_accepts(n).map(|formats| (n, formats)));
-        let old = self.dnd.drag.as_ref().and_then(|d| d.target);
+        let (old, system) = self
+            .dnd
+            .drag
+            .as_ref()
+            .map_or((None, false), |d| (d.target, d.system));
         let new = found.as_ref().map(|(n, _)| *n);
         if old != new {
             if let Some(o) = old {
@@ -335,11 +469,18 @@ impl Kernel {
             d.at = at;
             d.target = new;
         }
-        // a touch shows no cursor
-        if mouse {
-            let effect = new
-                .and_then(|n| self.nodes.slot(NodeId(n)))
-                .map(|s| self.words(s, prop::DROP_EFFECT)[0]);
+        let effect = new
+            .and_then(|n| self.nodes.slot(NodeId(n)))
+            .map(|s| self.words(s, prop::DROP_EFFECT)[0]);
+        if system {
+            // the other app shows the cursor from the effect it hears
+            let effect = effect.unwrap_or(drop_effect::NONE);
+            if let Some(d) = self.dnd.drag.as_mut().filter(|d| d.reported != effect) {
+                d.reported = effect;
+                self.report_effect(window, effect);
+            }
+        } else if mouse {
+            // a touch shows no cursor
             self.send_cursor(window, effect_cursor(effect));
         }
     }
@@ -448,6 +589,10 @@ impl Kernel {
         if let Some(t) = d.target {
             self.dnd_leave(t);
         }
+        // a drag from another app has no source here, and its app shows the cursor
+        if d.system {
+            return;
+        }
         if self.nodes.slot(NodeId(d.source)).is_some() {
             let mut e = Event::new(event_type::DRAG_END);
             e.node = d.source;
@@ -462,12 +607,12 @@ impl Kernel {
         self.repaint.insert(d.window);
     }
 
-    /// Whether a drag runs in `window`: it shows its own cursor.
+    /// Whether an own drag runs in `window`: it shows its own cursor.
     pub(super) fn dnd_window(&self) -> Option<u32> {
         self.dnd
             .drag
             .as_ref()
-            .filter(|d| d.started)
+            .filter(|d| d.started && !d.system)
             .map(|d| d.window)
     }
 
@@ -505,7 +650,7 @@ impl Kernel {
             .dnd
             .drag
             .as_ref()
-            .filter(|d| d.started && d.window == window)?;
+            .filter(|d| d.started && !d.system && d.window == window)?;
         let now = layout.rect(d.source).map_or(d.origin, |r| [r.x, r.y]);
         Some((
             d.source,

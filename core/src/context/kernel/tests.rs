@@ -1690,3 +1690,220 @@ fn the_dock_menu_is_reported_as_not_offered() {
     let events = run(&mut k, &b);
     assert!(diag_codes(&events).is_empty());
 }
+
+/// A window 200 x 200 with two drop targets in a column: node 2 (`text`, `copy`) at y 0..50 and
+/// node 3 (`file_list`, `link`) at y 50..100.
+fn system_drag_window() -> Kernel {
+    use crate::schema::enums::{clipboard_format, drop_effect, flex_direction};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .create(3, nt::BOX)
+        .append(1, 2)
+        .append(1, 3);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 200f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::FLEX_DIRECTION,
+        0,
+        [flex_direction::COLUMN, 0, 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    for (n, format, effect) in [
+        (2, clipboard_format::TEXT, drop_effect::COPY),
+        (3, clipboard_format::FILE_LIST, drop_effect::LINK),
+    ] {
+        b.set(n, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
+        b.set(n, prop::HEIGHT, 0, [50f32.to_bits(), 0, 0, 0]);
+        let list: Vec<u8> = [1, format, 0, 0]
+            .iter()
+            .flat_map(|w: &u32| w.to_le_bytes())
+            .collect();
+        let [o, l] = b.data(&list);
+        b.rec(opcode::SET_DATA, prop::DROP_TARGET, n, 0, 0, [o, l, 0, 0]);
+        b.set(n, prop::DROP_EFFECT, 0, [effect, 0, 0, 0]);
+    }
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let _ = run(&mut k, &Buf::new(2));
+    k
+}
+
+/// The effects the kernel reported to the platform for drags from other apps.
+fn drop_effects(k: &mut Kernel) -> Vec<u32> {
+    use crate::platform::{WindowOp, WindowRequest};
+    k.take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Request(1, WindowRequest::DropEffect(e)) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+fn system_items() -> Vec<crate::platform::clipboard::ClipItem> {
+    use crate::platform::clipboard::ClipItem;
+    use crate::schema::enums::clipboard_format;
+    vec![
+        ClipItem {
+            format: clipboard_format::FILE_LIST,
+            mime: String::new(),
+            data: formats::encode_string_list(&["C:\\a.txt"]),
+        },
+        ClipItem {
+            format: clipboard_format::TEXT,
+            mime: String::new(),
+            data: b"hello".to_vec(),
+        },
+    ]
+}
+
+#[test]
+fn a_drag_from_another_app_reaches_matching_drop_targets() {
+    use crate::platform::{PlatformEvent, SystemDrag};
+    use crate::schema::enums::{clipboard_format, drop_effect};
+    let mut k = system_drag_window();
+    let drag = |k: &mut Kernel, d: SystemDrag| k.platform_event(PlatformEvent::SystemDrag(1, d));
+    // spec 13.5: over node 2 its text matches; the other app hears `copy`
+    drag(&mut k, SystemDrag::Enter([10.0, 10.0], system_items()));
+    let events = run(&mut k, &Buf::new(3));
+    let seen: Vec<(u16, u32)> = events
+        .iter()
+        .filter(|e| e.ty != event_type::BATCH_APPLIED)
+        .map(|e| (e.ty, e.node))
+        .collect();
+    assert_eq!(
+        seen,
+        [(event_type::DRAG_ENTER, 2), (event_type::DRAG_OVER, 2)]
+    );
+    assert_eq!(drop_effects(&mut k), [drop_effect::COPY]);
+    // resting in the same target reports nothing new to the platform
+    drag(&mut k, SystemDrag::Over([12.0, 12.0]));
+    assert!(drop_effects(&mut k).is_empty());
+    let _ = run(&mut k, &Buf::new(4));
+    // on to node 3: its files match, and it asks for `link`
+    drag(&mut k, SystemDrag::Over([10.0, 60.0]));
+    let events = run(&mut k, &Buf::new(5));
+    let seen: Vec<(u16, u32)> = events
+        .iter()
+        .filter(|e| e.ty != event_type::BATCH_APPLIED)
+        .map(|e| (e.ty, e.node))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (event_type::DRAG_LEAVE, 2),
+            (event_type::DRAG_ENTER, 3),
+            (event_type::DRAG_OVER, 3),
+        ]
+    );
+    assert_eq!(drop_effects(&mut k), [drop_effect::LINK]);
+    // the drop: DROP with the data read at the drop, and no DRAG_END (no source here)
+    drag(&mut k, SystemDrag::Drop([10.0, 60.0], system_items()));
+    let mut out = vec![0u8; 1 << 16];
+    k.apply(&Batch::new(&Buf::new(6).bytes()).unwrap());
+    let written = k.write_events(&mut out).unwrap();
+    let (_, events) = decode(&out[..written.bytes]);
+    let seen: Vec<(u16, u32, u32)> = events
+        .iter()
+        .filter(|e| e.ty != event_type::BATCH_APPLIED)
+        .map(|e| (e.ty, e.node, e.a))
+        .collect();
+    assert_eq!(seen, [(event_type::DROP, 3, drop_effect::LINK)]);
+    let drop = &events[0];
+    let area_at = u32::from_le_bytes(out[12..16].try_into().unwrap()) as usize;
+    let area = &out[area_at..written.bytes];
+    let entry = &area[drop.v[2] as usize..(drop.v[2] + drop.v[3]) as usize];
+    let items = formats::clipboard_data(formats::list_part(entry, 20).unwrap(), area).unwrap();
+    let files = items
+        .iter()
+        .find(|(f, _, _)| *f == clipboard_format::FILE_LIST)
+        .map(|(_, _, d)| {
+            formats::string_list(&mut formats::Cursor::new(d))
+                .unwrap()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+    assert_eq!(files, Some(vec!["C:\\a.txt".to_owned()]));
+    assert!(
+        items
+            .iter()
+            .any(|(f, _, d)| *f == clipboard_format::TEXT && *d == b"hello")
+    );
+    // the drag is over: a late report finds nothing
+    drag(&mut k, SystemDrag::Over([10.0, 10.0]));
+    let events = run(&mut k, &Buf::new(7));
+    assert!(events.iter().all(|e| e.ty == event_type::BATCH_APPLIED));
+}
+
+#[test]
+fn a_drag_from_another_app_that_leaves_or_matches_nothing() {
+    use crate::platform::clipboard::ClipItem;
+    use crate::platform::{PlatformEvent, SystemDrag};
+    use crate::schema::enums::{clipboard_format, drop_effect};
+    let mut k = system_drag_window();
+    let drag = |k: &mut Kernel, d: SystemDrag| k.platform_event(PlatformEvent::SystemDrag(1, d));
+    // only a link: no target takes it, and nothing is reported (the platform starts at none)
+    let link = vec![ClipItem {
+        format: clipboard_format::URI_LIST,
+        mime: String::new(),
+        data: formats::encode_string_list(&["https://example.org"]),
+    }];
+    drag(&mut k, SystemDrag::Enter([10.0, 10.0], link.clone()));
+    drag(&mut k, SystemDrag::Over([10.0, 60.0]));
+    let events = run(&mut k, &Buf::new(3));
+    assert!(events.iter().all(|e| e.ty == event_type::BATCH_APPLIED));
+    assert!(drop_effects(&mut k).is_empty());
+    // a drop there is no DROP
+    drag(&mut k, SystemDrag::Drop([10.0, 60.0], link));
+    let events = run(&mut k, &Buf::new(4));
+    assert!(events.iter().all(|e| e.ty == event_type::BATCH_APPLIED));
+    // files over node 3, then the drag leaves the window: DRAG_LEAVE, the state goes
+    drag(&mut k, SystemDrag::Enter([10.0, 60.0], system_items()));
+    assert_eq!(drop_effects(&mut k), [drop_effect::LINK]);
+    let slot = k.nodes.slot(NodeId(3)).unwrap();
+    assert!(k.states[slot.index()].0 & enums::state_mask::DRAG_OVER != 0);
+    drag(&mut k, SystemDrag::Leave);
+    let events = run(&mut k, &Buf::new(5));
+    let seen: Vec<(u16, u32)> = events
+        .iter()
+        .filter(|e| e.ty != event_type::BATCH_APPLIED)
+        .map(|e| (e.ty, e.node))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (event_type::DRAG_ENTER, 3),
+            (event_type::DRAG_OVER, 3),
+            (event_type::DRAG_LEAVE, 3),
+        ]
+    );
+    assert_eq!(k.states[slot.index()].0 & enums::state_mask::DRAG_OVER, 0);
+    // reports for another window, or after the drag ended, change nothing
+    drag(&mut k, SystemDrag::Over([10.0, 10.0]));
+    k.platform_event(PlatformEvent::SystemDrag(9, SystemDrag::Over([1.0, 1.0])));
+    let events = run(&mut k, &Buf::new(6));
+    assert!(events.iter().all(|e| e.ty == event_type::BATCH_APPLIED));
+}

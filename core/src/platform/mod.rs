@@ -5,6 +5,8 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod agent;
 pub mod clipboard;
+#[cfg(target_os = "windows")]
+mod dnd;
 mod headless;
 pub mod monitors;
 pub mod services;
@@ -152,6 +154,9 @@ pub enum WindowRequest {
     ImeArea([f32; 4]),
     /// The focused input is a password: the IME limits itself to Latin input (spec 12.7).
     ImePassword(bool),
+    /// What a drop of the drag from another app over the window does now (enum `DropEffect`;
+    /// `none` when nothing there takes it), reported back to that app (spec 13.5).
+    DropEffect(u32),
 }
 
 /// What the kernel asks the platform to do, in order.
@@ -244,6 +249,23 @@ pub enum PlatformEvent {
         /// The `menu_item` node.
         item: u32,
     },
+    /// A drag from another app over a window (spec 13.5 "With the system").
+    SystemDrag(u32, SystemDrag),
+}
+
+/// What the platform reports of a drag from another app; positions are in the window's
+/// content area, logical px. The data comes from another app and is untrusted (spec 26.1):
+/// the platform caps it like clipboard reads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemDrag {
+    /// The drag entered the window with its data in every format the platform could read.
+    Enter([f32; 2], Vec<clipboard::ClipItem>),
+    /// The pointer moved, or the platform asks again what a drop would do.
+    Over([f32; 2]),
+    /// The drag left the window or was cancelled.
+    Leave,
+    /// The data was dropped; it is read again, the other app may give it only now.
+    Drop([f32; 2], Vec<clipboard::ClipItem>),
 }
 
 /// What the IME reports.
