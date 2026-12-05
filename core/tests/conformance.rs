@@ -1273,6 +1273,11 @@ fn fuzz_seeds() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .chain([bundled]);
+    // the `style` target takes the files as they are, the manifest `widgets.kdl` too
+    let style = dir("style");
+    let manifest =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../styles/strata-standard/widgets.kdl");
+    std::fs::copy(manifest, style.join("widgets.kdl")).unwrap();
     for path in styles {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let bytes = std::fs::read(&path).unwrap();
@@ -1281,6 +1286,7 @@ fn fuzz_seeds() {
             [&style_kind[..], &bytes[..]].concat(),
         )
         .unwrap();
+        std::fs::write(style.join(name), bytes).unwrap();
     }
     let noto = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/NotoSans-Regular.ttf");
     std::fs::copy(noto, font.join("noto-sans.ttf")).unwrap();
