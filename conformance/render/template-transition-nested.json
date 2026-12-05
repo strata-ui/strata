@@ -1,7 +1,7 @@
 {
   "id": "render/template-transition-nested",
   "spec": "21-templates-widgets.md#211-template-files",
-  "note": "nested-fade.kdl: NestedFade's `transition` on its nested Tint (200 ms, linear) wins over Tint's own (100 ms). 50 ms after `shown` turns false the black 20 x 20 box has opacity 0.75 over the white window (0.5 if Tint's own transition ran).",
+  "note": "nested-fade.kdl: NestedFade's `transition` on its nested Tint (200 ms, linear) wins over Tint's own (100 ms). 50 ms after `shown` turns false the black 20 x 20 box has opacity 0.75 over the window canvas #F7F7F8 (0.5 if Tint's own transition ran).",
   "batches": [
     {
       "batch_id": 1,
@@ -99,9 +99,9 @@
         10,
         10,
         [
-          64,
-          64,
-          64,
+          62,
+          62,
+          62,
           255
         ]
       ],
@@ -109,9 +109,9 @@
         30,
         10,
         [
-          255,
-          255,
-          255,
+          247,
+          247,
+          248,
           255
         ]
       ]

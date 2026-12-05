@@ -1,0 +1,35 @@
+{
+  "id": "render/window-canvas",
+  "note": "An opaque window shows bg/canvas of the active style in its mode where no node draws: the bundled Strata Standard, light #F7F7F8 at first, dark #111113 after app_style_mode turns dark; the box keeps its own color.",
+  "spec": "22-styles-themes.md#222-mode-selection",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [20, 10] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "background_color", "value": [1, 0, 0, 1] },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET_DATA", "node": 4294967295, "prop": "app_style_mode", "value": "dark" }]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "window-canvas.png",
+    "pixels": [
+      [5, 5, [255, 0, 0, 255]],
+      [15, 5, [17, 17, 19, 255]]
+    ]
+  }
+}

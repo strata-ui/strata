@@ -331,6 +331,8 @@ impl Kernel {
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
         self.template_transitions_settled();
+        // spec 22.2: a new style or mode gives the windows another canvas
+        self.canvases_sync();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there
         if self.layout.get_mut().is_none_or(|l| l.is_none()) {
             return;

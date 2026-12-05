@@ -1,10 +1,11 @@
 //! Styles and theme modes in the kernel (spec 22.1, 22.2): the active style and the mode of
-//! each window, for the token references of template instances.
+//! each window, for the token references of template instances and the window canvas.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use super::Kernel;
+use crate::nodes::IdMap;
 use crate::resource::Loaded;
 use crate::resource::style::{self, Style};
 use crate::schema::{NodeId, prop};
@@ -16,6 +17,8 @@ pub(super) struct Theme {
     bundled: Arc<Style>,
     /// A hash of the active style and the modes; a change resolves the tokens again.
     signature: Option<u64>,
+    /// The canvas each window was last drawn with; a change draws it again.
+    canvas: IdMap<u32, [f32; 4]>,
 }
 
 impl Default for Theme {
@@ -23,6 +26,7 @@ impl Default for Theme {
         Self {
             bundled: Arc::new(style::standard()),
             signature: None,
+            canvas: IdMap::default(),
         }
     }
 }
@@ -74,6 +78,34 @@ impl Kernel {
         } else {
             style.resolve_mode(&wanted)
         }
+    }
+
+    /// What an opaque window shows where no node draws: `bg/canvas` of the active style in
+    /// the window's mode (spec 22.1, 22.2), white for a style without that token.
+    pub(super) fn canvas_of(&self, window: u32) -> [f32; 4] {
+        self.active_style()
+            .color("bg/canvas", &self.mode_of(Some(window)))
+            .unwrap_or([1.0; 4])
+    }
+
+    /// Windows whose canvas changed with the style or a mode are drawn again (spec 10.3).
+    pub(super) fn canvases_sync(&mut self) {
+        let now: IdMap<u32, [f32; 4]> = self
+            .windows
+            .keys()
+            .map(|&w| (w, self.canvas_of(w)))
+            .collect();
+        for (w, c) in &now {
+            if self
+                .theme
+                .canvas
+                .get(w)
+                .is_some_and(|old| old.map(f32::to_bits) != c.map(f32::to_bits))
+            {
+                self.repaint.insert(*w);
+            }
+        }
+        self.theme.canvas = now;
     }
 
     /// Whether the style or a mode changed since the instances were last resolved.
