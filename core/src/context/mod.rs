@@ -386,7 +386,8 @@ impl Context {
         if std::thread::current().id() == self.shared.ui_thread {
             return Ok(());
         }
-        log!(Level::Error, "{function} called outside the UI thread");
+        // the WRONG_THREAD diagnostic of the next frame logs at error, once per frame
+        log!(Level::Debug, "{function} called outside the UI thread");
         let mut wrong = self
             .shared
             .wrong_thread

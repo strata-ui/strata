@@ -67,12 +67,13 @@ fn diag(code: D, node: u32, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-/// Writes a diagnostic to the log (spec 24.4) at the level of its severity.
+/// Writes a diagnostic to the log (spec 24.4) at the level of its severity. Info diagnostics
+/// such as lints can come every frame, so they log at debug: info is for lifecycle events.
 fn log_diagnostic(severity: u32, d: &Diagnostic, batch: u32, index: u32) {
     let level = match severity {
         enums::severity::ERROR => crate::log::Level::Error,
         enums::severity::WARNING => crate::log::Level::Warn,
-        _ => crate::log::Level::Info,
+        _ => crate::log::Level::Debug,
     };
     log!(
         level,

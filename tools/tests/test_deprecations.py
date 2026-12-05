@@ -48,10 +48,20 @@ def test_the_schema_tool_checks_and_renders_the_marker() -> None:
     assert '**Deprecated since 1.4: use "SET" instead.**' in schema_tool.render_commands(
         model.schema
     )
-    bad = _deprecate(strata_gen.load_model(), {"commands": "NOP"}, "in 1.4")
-    assert schema_tool.check(bad.schema) == [
+    message = (
         "commands NOP: deprecated must read 'since X.Y' or 'since X.Y: note'"
-    ]
+        " (the note without control characters, backslashes or triple quotes)"
+    )
+    for text in ("in 1.4", "since 1.4: a\bb", "since 1.4: a\\b", 'since 1.4: a"""b'):
+        bad = _deprecate(strata_gen.load_model(), {"commands": "NOP"}, text)
+        assert schema_tool.check(bad.schema) == [message], text
+    flagged = strata_gen.load_model()
+    catalogs = dict(flagged.schema.catalogs)
+    catalogs["commands"] = tuple(
+        dataclasses.replace(e, flags=e.flags | {"deprecated"}) if e.name == "NOP" else e
+        for e in catalogs["commands"]
+    )
+    assert schema_tool.check(dataclasses.replace(flagged.schema, catalogs=catalogs)) == [message]
     plain = _deprecate(strata_gen.load_model(), {"diagnostics": "CYCLE"}, "since 2.0")
     assert "**Deprecated since 2.0.**" in schema_tool.render_diagnostics(plain.schema)
 

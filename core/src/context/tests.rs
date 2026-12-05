@@ -122,6 +122,15 @@ fn frame_only_on_ui_thread_and_shutdown() {
     assert_eq!(s.submit(&b.bytes()).unwrap_err(), Error::ShutDown);
 }
 
+/// Spec 24.1: a batch copy the allocator cannot give reaches the app as
+/// `STRATA_E_OUT_OF_MEMORY` (-8).
+#[test]
+fn a_failed_batch_copy_is_out_of_memory() {
+    let e = Error::from(HeaderError::OutOfMemory);
+    assert_eq!(e, Error::OutOfMemory);
+    assert_eq!(e.code(), -8);
+}
+
 /// Spec 24.3: calls from the wrong thread return `NOT_UI_THREAD` and show up as one
 /// `WRONG_THREAD` diagnostic in the UI thread's next frame.
 #[test]

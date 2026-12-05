@@ -95,6 +95,9 @@ CATALOGS = ("node_types", "commands", "properties", "events", "queries", "diagno
 
 # spec 25.3: `deprecated = "since 1.4: use X instead"`; the note after the colon is optional.
 DEPRECATED = re.compile(r"since (\d+\.\d+(?:\.\d+)?)(?:: (\S.*))?")
+# The note reaches Rust, TypeScript and Python string literals and a Python docstring;
+# these characters would need per-target escaping, so the schema may not use them.
+UNSAFE_NOTE = re.compile(r'[\x00-\x1f\x7f\\]|"""')
 
 
 class SchemaError(Exception):
@@ -253,7 +256,7 @@ def deprecation(entry: Entry) -> tuple[str, str] | None:
     if text is None:
         return None
     match = DEPRECATED.fullmatch(text)
-    if match is None:
+    if match is None or UNSAFE_NOTE.search(match.group(2) or ""):
         return None
     return match.group(1), match.group(2) or ""
 
@@ -373,8 +376,10 @@ def check(schema: Schema) -> list[str]:
     for catalog in CATALOGS:
         errors.extend(
             f"{catalog} {entry.name}: deprecated must read 'since X.Y' or 'since X.Y: note'"
+            " (the note without control characters, backslashes or triple quotes)"
             for entry in schema.entries(catalog)
-            if "deprecated" in entry.fields and deprecation(entry) is None
+            if ("deprecated" in entry.fields and deprecation(entry) is None)
+            or "deprecated" in entry.flags
         )
     return errors
 
