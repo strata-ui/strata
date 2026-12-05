@@ -102,15 +102,17 @@ impl Kernel {
         self.layout_paint(slot);
     }
 
-    /// Clears the selection of `id` when its text changed since it was made (spec 12.5).
+    /// Clears the selection of `id` when its text changed since it was made or it is no
+    /// longer `selectable` (spec 12.5).
     fn select_sync(&mut self, id: u32) {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return;
         };
-        let stale =
-            self.inputs.texts.get(&id).is_some_and(|s| {
-                s.any() && self.text_of(slot).map_or(0, |t| text_hash(&t)) != s.text
-            });
+        let stale = self.inputs.texts.get(&id).is_some_and(|s| {
+            s.any()
+                && (!self.selectable(slot)
+                    || self.text_of(slot).map_or(0, |t| text_hash(&t)) != s.text)
+        });
         if stale {
             self.select_apply(id, Pick::Clear);
         }
