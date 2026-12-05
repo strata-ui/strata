@@ -1,0 +1,42 @@
+{
+  "id": "kernel/invalid-utf8",
+  "spec": "03-buffer-format.md#35-data-area",
+  "batches": [
+    {
+      "batch_id": 1,
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "text"
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "prop": 640,
+          "node": 1,
+          "data_hex": "48c328"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "text",
+          "value": "ok"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_UTF8",
+      "a": 1,
+      "node": 1
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 1,
+      "b": 1
+    }
+  ]
+}

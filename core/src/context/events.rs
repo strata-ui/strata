@@ -71,6 +71,8 @@ pub struct EventQueue {
     events: VecDeque<Event>,
     dropped: bool,
     buffer_number: u32,
+    /// `max_event_coalesce_ms = 1` (spec 02.1, 08.3): every event is delivered as it came.
+    no_coalescing: bool,
 }
 
 /// Result of writing one event buffer.
@@ -83,10 +85,30 @@ pub struct Written {
 }
 
 impl EventQueue {
+    /// Turns coalescing (spec 08.3) on or off; `max_event_coalesce_ms = 1` turns it off.
+    pub fn set_coalescing(&mut self, on: bool) {
+        self.no_coalescing = !on;
+    }
+
     /// Appends an event; on overflow drops the oldest one and remembers to set `DROPPED`.
-    pub fn push(&mut self, event: Event) {
-        // spec 08.3: per node only the last coalescable event of a type is delivered
-        if is_coalescable(event.ty) {
+    pub fn push(&mut self, mut event: Event) {
+        if !self.no_coalescing && event.ty == event_type::WHEEL {
+            // spec 08.3: WHEEL deltas add up while mode (sub) and modifiers (b) stay the same
+            let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
+            let same = |e: &Event| e.ty == event.ty && e.node == event.node;
+            if let Some(i) = self.events.range(recent..).rposition(same)
+                && let Some(prev) = self.events.get(recent + i)
+                && prev.sub == event.sub
+                && prev.b == event.b
+            {
+                for k in 0..2 {
+                    let sum = f32::from_bits(prev.v[k]) + f32::from_bits(event.v[k]);
+                    event.v[k] = sum.to_bits();
+                }
+                self.events.remove(recent + i);
+            }
+        } else if !self.no_coalescing && is_coalescable(event.ty) {
+            // spec 08.3: per node only the last coalescable event of a type is delivered
             let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
             // POINTER_MOVE is coalesced per pointer ID (in `a`)
             let same = |e: &Event| {

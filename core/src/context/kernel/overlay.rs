@@ -2,7 +2,7 @@
 //! defaults per kind, placement input for layout, closing by `dismiss`, focus on opening and
 //! closing, and what they block while modal.
 
-use super::Kernel;
+use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
 use crate::layout::{
     Rect,
@@ -15,6 +15,9 @@ use crate::schema::enums::{
 };
 use crate::schema::{NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event_type, prop};
 use crate::style::{Resolved, Value};
+
+/// Open overlays at the same time at most (spec 05.7).
+const MAX_OPEN: usize = 256;
 
 /// The overlays of a context.
 #[derive(Clone, Debug, Default)]
@@ -188,6 +191,24 @@ impl Kernel {
             cur = self.overlay_parent(r);
         }
         false
+    }
+
+    /// `LIMIT_EXCEEDED` when `open` on `id` would make more overlays open than spec 05.7
+    /// allows; an overlay that is already open may be set again.
+    pub(super) fn overlay_room(&self, id: u32) -> Result<(), Diagnostic> {
+        let open = |o: u32| {
+            self.nodes
+                .slot(NodeId(o))
+                .is_some_and(|s| self.words(s, prop::OPEN)[0] != 0)
+        };
+        if open(id) || self.overlays.all.iter().filter(|&&o| open(o)).count() < MAX_OPEN {
+            return Ok(());
+        }
+        Err(diag(
+            D::LimitExceeded,
+            id,
+            format!("node {id}: more than {MAX_OPEN} open overlays"),
+        ))
     }
 
     fn should_be_open(&self, id: u32) -> bool {

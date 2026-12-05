@@ -138,13 +138,9 @@ impl Kernel {
             )
         })?;
         let text = |bytes: &[u8]| {
-            utf8(bytes).map(str::to_owned).map_err(|_| {
-                diag(
-                    D::MalformedData,
-                    r.node,
-                    format!("resource {}: path is not UTF-8", r.node),
-                )
-            })
+            utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|e| super::data_diag(e, r.node, "resource path"))
         };
         let writable = r.a == resource_kind::IMAGE && bytes.is_empty();
         let source = if r.b & resource_flags::DATA_IS_PATH != 0 {

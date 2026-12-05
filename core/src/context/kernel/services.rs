@@ -61,7 +61,7 @@ fn text_at(c: &mut Cursor<'_>, area: &[u8], budget: &mut usize) -> Result<String
     spend(budget, bytes.len())?;
     utf8(bytes)
         .map(str::to_owned)
-        .map_err(|_| (D::MalformedData, "a text is not UTF-8".into()))
+        .map_err(|_| (D::InvalidUtf8, "a text is not UTF-8".into()))
 }
 
 /// A `StringList` a `DataRef` in a structure points to.
@@ -190,7 +190,7 @@ impl Kernel {
         }
         utf8(bytes)
             .map(str::to_owned)
-            .map_err(|_| diag(D::MalformedData, r.node, format!("{what}: not UTF-8")))
+            .map_err(|_| diag(D::InvalidUtf8, r.node, format!("{what}: not UTF-8")))
     }
 
     /// Whether this platform shows dialogs and taskbar progress (Windows today).
