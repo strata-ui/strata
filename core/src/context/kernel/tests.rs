@@ -1427,3 +1427,146 @@ fn monitors_are_unsupported_without_a_report() {
         .unwrap();
     assert_eq!((q.a, q.b), (enums::query_status::UNSUPPORTED, 3));
 }
+
+/// The shell operations among the platform operations of `k` since the last look.
+fn shell_ops(k: &mut Kernel) -> Vec<crate::platform::services::ServiceOp> {
+    use crate::platform::services::ServiceOp;
+    k.take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Service(
+                s @ (ServiceOp::Tray(..)
+                | ServiceOp::TrayRemove(_)
+                | ServiceOp::Badge(_)
+                | ServiceOp::RecentDocuments(_)),
+            ) => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn trays_reach_the_platform_when_they_change() {
+    use crate::platform::services::ServiceOp;
+    use enums::menu_item_kind;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::TRAY)
+        .set_text(1, prop::TRAY_TOOLTIP, "Strata")
+        .create(2, nt::MENU)
+        .create(3, nt::MENU_ITEM)
+        .set_text(3, prop::ITEM_LABEL, "&Open")
+        .create(4, nt::MENU_ITEM)
+        .set(4, prop::ITEM_KIND, 0, [menu_item_kind::SEPARATOR, 0, 0, 0])
+        .create(5, nt::MENU_ITEM)
+        .set_text(5, prop::ITEM_LABEL, "Quit")
+        .set(5, prop::ITEM_ENABLED, 0, [0, 0, 0, 0])
+        .append(2, 3)
+        .append(2, 4)
+        .append(2, 5)
+        .set(1, prop::TRAY_MENU, 0, [2, 0, 0, 0]);
+    run(&mut k, &b);
+    let ops = shell_ops(&mut k);
+    let [ServiceOp::Tray(1, spec)] = ops.as_slice() else {
+        panic!("one tray operation, got {ops:?}");
+    };
+    assert_eq!(spec.tooltip, "Strata");
+    assert!(spec.visible && spec.icon.is_none());
+    let items: Vec<(u32, &str, bool)> = spec
+        .menu
+        .iter()
+        .map(|e| (e.item, e.label.as_str(), e.enabled))
+        .collect();
+    assert_eq!(
+        items,
+        [(3, "&Open", true), (4, "", true), (5, "Quit", false)]
+    );
+    // nothing changed: nothing goes out
+    run(&mut k, &Buf::new(2));
+    assert!(shell_ops(&mut k).is_empty());
+    // a menu item's label is part of the tray
+    let mut b = Buf::new(3);
+    b.set_text(3, prop::ITEM_LABEL, "Show");
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Tray(1, _)]
+    ));
+    // a click and a menu choice come back as events; a disabled entry stays silent
+    k.platform_event(crate::platform::PlatformEvent::Tray {
+        tray: 1,
+        kind: enums::tray_event_kind::CONTEXT_CLICK,
+        position: [10.0, 20.0],
+    });
+    k.platform_event(crate::platform::PlatformEvent::TrayMenu { tray: 1, item: 3 });
+    k.platform_event(crate::platform::PlatformEvent::TrayMenu { tray: 1, item: 5 });
+    let events = run(&mut k, &Buf::new(4));
+    let seen: Vec<(u16, u32, u32)> = events
+        .iter()
+        .filter(|e| matches!(e.ty, event_type::TRAY_EVENT | event_type::MENU_ACTIVATED))
+        .map(|e| (e.ty, e.node, e.a))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                event_type::TRAY_EVENT,
+                1,
+                enums::tray_event_kind::CONTEXT_CLICK
+            ),
+            (event_type::MENU_ACTIVATED, 3, 0),
+        ]
+    );
+    // a destroyed tray goes away
+    let mut b = Buf::new(5);
+    b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::TrayRemove(1)]
+    ));
+}
+
+#[test]
+fn the_badge_and_recent_documents_reach_the_platform() {
+    use crate::platform::services::ServiceOp;
+    let mut k = kernel();
+    let app = NodeId::APP.0;
+    let mut b = Buf::new(1);
+    b.set(app, prop::APP_BADGE_COUNT, 0, [5, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Badge(Some(label))] if label == "5"
+    ));
+    let mut b = Buf::new(2);
+    b.set(app, prop::APP_BADGE_COUNT, 0, [0, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Badge(None)]
+    ));
+    // only absolute local paths, only the new ones
+    let local = if cfg!(target_os = "windows") {
+        r"C:\docs\a.txt"
+    } else {
+        "/docs/a.txt"
+    };
+    let list = formats::encode_string_list(&[local, "relative.txt"]);
+    let mut b = Buf::new(3);
+    let [o, l] = b.data(&list);
+    b.rec(
+        opcode::SET_DATA,
+        prop::APP_RECENT_DOCUMENTS,
+        app,
+        0,
+        0,
+        [o, l, 0, 0],
+    );
+    run(&mut k, &b);
+    let ops = shell_ops(&mut k);
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(paths)] if paths == &[local]),
+        "{ops:?}"
+    );
+}
