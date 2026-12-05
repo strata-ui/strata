@@ -444,6 +444,10 @@ impl Kernel {
             }
             return;
         }
+        // spec 13.5: Escape cancels a drag before anything else sees it
+        if k.logical == key::ESCAPE && self.dnd_escape() {
+            return;
+        }
         self.key_down(window, k.logical, k.modifiers, codes, k.repeat);
     }
 

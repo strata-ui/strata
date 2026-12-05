@@ -65,7 +65,7 @@ pub(super) struct PointerState {
     pub(super) pressed: Vec<u32>,
     down: Option<Down>,
     last_click: Option<LastClick>,
-    capture: Option<u32>,
+    pub(super) capture: Option<u32>,
 }
 
 impl PointerState {
@@ -525,7 +525,8 @@ impl Kernel {
         }
         // a mouse or a hovering pen shows a cursor; its place is kept to find the cursor again
         // when the content under it changes (spec 13.6)
-        if input.pointer_type != pointer_type::TOUCH {
+        // a running drag shows its own cursor (spec 13.5)
+        if input.pointer_type != pointer_type::TOUCH && !self.dnd_running() {
             if input.kind == host_pointer_kind::LEAVE {
                 self.cursor_at.remove(&input.window);
             } else {
@@ -537,6 +538,10 @@ impl Kernel {
         // a disabled node under the pointer neither starts nor ends them: the scroll node
         // itself decides
         if self.scroll_pointer(&input, id, &path) {
+            return;
+        }
+        // spec 13.5: a running drag takes the pointer
+        if self.dnd_pointer(&input, id, &path, blocked) {
             return;
         }
         // `drag_value` tracks follow the pointer (spec 21.3)

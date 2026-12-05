@@ -1,0 +1,156 @@
+{
+  "id": "render/drag-preview",
+  "spec": "13-input-focus.md#135-drag-and-drop",
+  "note": "The red box 2 at 0..30 is dragged by 60, 40: its preview covers 60..90, 40..70 at 70 % opacity over white; the box stays where it is.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            120,
+            80
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "draggable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "background_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 70,
+          "y": 50
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "drag-preview.png",
+    "pixels": [
+      [
+        5,
+        5,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        75,
+        55,
+        [
+          255,
+          76,
+          76,
+          255
+        ]
+      ],
+      [
+        40,
+        20,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

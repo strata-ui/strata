@@ -1,0 +1,258 @@
+{
+  "id": "interaction/drag-autoscroll",
+  "spec": "13-input-focus.md#135-drag-and-drop",
+  "note": "The scroll node 3 lies at y 20..120. 5 px above its bottom edge it scrolls at 1200 * (1 - 5/40) = 1050 px/s: 105 px in 100 ms. Outside its edge band it stops.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "draggable",
+          "value": true
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "scroll"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 400
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 115
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "scroll_state",
+          "request": 1
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 70
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "scroll_state",
+          "request": 2
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 50,
+          "y": 70,
+          "button": "primary"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 3,
+      "b": 1,
+      "a": 0,
+      "v": [
+        0,
+        105,
+        0,
+        300
+      ]
+    },
+    {
+      "type": "DRAG_END",
+      "node": 2,
+      "a": 0
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 3,
+      "b": 2,
+      "a": 0,
+      "v": [
+        0,
+        105,
+        0,
+        300
+      ]
+    }
+  ]
+}

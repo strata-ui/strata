@@ -58,7 +58,7 @@ fn finite_or(v: f32, fallback: f32) -> f32 {
 
 impl Kernel {
     /// The bytes of a data or string property, borrowed from the store.
-    fn data(&self, slot: Slot, id: u16) -> Option<&[u8]> {
+    pub(super) fn data(&self, slot: Slot, id: u16) -> Option<&[u8]> {
         match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
             Some(Resolved::Set(Value::Data(d))) => Some(d),
             Some(Resolved::Default(DefaultValue::Text(t))) => Some(t.as_bytes()),

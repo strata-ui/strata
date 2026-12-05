@@ -596,6 +596,7 @@ impl Kernel {
             || self.focus.timed()
             || self.scroll.active()
             || self.scroll_input.active()
+            || self.dnd_animating()
     }
 
     /// The displayed value of a running animation on `slot`, the first step of the effective

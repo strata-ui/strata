@@ -253,6 +253,53 @@ impl Writer {
         ]);
     }
 
+    /// spec 04.4 `ClipboardData` from `[{"format", "mime" (custom), "text" or "list"}]`; the
+    /// bytes it refers to go into the data area.
+    fn clipboard_list(&mut self, items: &[Json]) -> Vec<u8> {
+        let mut entries = Vec::new();
+        for item in items {
+            let format = lookup_enum("ClipboardFormat", item["format"].as_str().unwrap()).unwrap();
+            let mime = item.get("mime").and_then(Json::as_str).unwrap_or("");
+            let data = match item.get("list").and_then(Json::as_array) {
+                Some(list) => {
+                    let mut out = u32::try_from(list.len()).unwrap().to_le_bytes().to_vec();
+                    for text in list {
+                        let text = text.as_str().unwrap().as_bytes();
+                        out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+                        out.extend(text);
+                        out.resize(out.len().next_multiple_of(4), 0);
+                    }
+                    out
+                }
+                None => item["text"].as_str().unwrap().as_bytes().to_vec(),
+            };
+            let [mo, ml] = self.data(mime.as_bytes());
+            let [o, l] = self.data(&data);
+            entries.push([format, mo, ml, o, l]);
+        }
+        let mut list = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
+        for entry in entries {
+            for word in entry {
+                list.extend(word.to_le_bytes());
+            }
+        }
+        list
+    }
+
+    /// spec 04.4 `FormatList` from `[{"format", "mime" (custom)}]`.
+    fn format_list(&mut self, items: &[Json]) -> Vec<u8> {
+        let mut list = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+        for item in items {
+            let format = lookup_enum("ClipboardFormat", item["format"].as_str().unwrap()).unwrap();
+            let mime = item.get("mime").and_then(Json::as_str).unwrap_or("");
+            let [mo, ml] = self.data(mime.as_bytes());
+            for word in [format, mo, ml] {
+                list.extend(word.to_le_bytes());
+            }
+        }
+        list
+    }
+
     fn data(&mut self, bytes: &[u8]) -> [u32; 2] {
         let at = u32::try_from(self.data.len()).unwrap();
         self.data.extend_from_slice(bytes);
@@ -304,6 +351,18 @@ impl Writer {
             "SET_DATA" => {
                 let info = prop(op);
                 let bytes = match &op["value"] {
+                    // spec 04.4 ClipboardData and FormatList, as for CLIPBOARD_WRITE
+                    Json::Array(items)
+                        if info.ty
+                            == ValueType::Data(strata::schema::DataFormat::ClipboardData) =>
+                    {
+                        self.clipboard_list(items)
+                    }
+                    Json::Array(items)
+                        if info.ty == ValueType::Data(strata::schema::DataFormat::FormatList) =>
+                    {
+                        self.format_list(items)
+                    }
                     // spec 04.4 KeyChordList: [[key, modifiers], ...]
                     Json::Array(items)
                         if info.ty == ValueType::Data(strata::schema::DataFormat::KeyChordList) =>
@@ -604,34 +663,7 @@ impl Writer {
             "MARK" => self.rec(opcode::MARK, 0, 0, u(op, "marker"), 0, [0; 4]),
             // spec 04.4 ClipboardData: [{"format", "mime" (custom), "text" or "list"}]
             "CLIPBOARD_WRITE" => {
-                let mut entries = Vec::new();
-                for item in op["items"].as_array().unwrap() {
-                    let format =
-                        lookup_enum("ClipboardFormat", item["format"].as_str().unwrap()).unwrap();
-                    let mime = item.get("mime").and_then(Json::as_str).unwrap_or("");
-                    let data = match item.get("list").and_then(Json::as_array) {
-                        Some(list) => {
-                            let mut out = u32::try_from(list.len()).unwrap().to_le_bytes().to_vec();
-                            for text in list {
-                                let text = text.as_str().unwrap().as_bytes();
-                                out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
-                                out.extend(text);
-                                out.resize(out.len().next_multiple_of(4), 0);
-                            }
-                            out
-                        }
-                        None => item["text"].as_str().unwrap().as_bytes().to_vec(),
-                    };
-                    let [mo, ml] = self.data(mime.as_bytes());
-                    let [o, l] = self.data(&data);
-                    entries.push([format, mo, ml, o, l]);
-                }
-                let mut list = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
-                for entry in entries {
-                    for word in entry {
-                        list.extend(word.to_le_bytes());
-                    }
-                }
+                let list = self.clipboard_list(op["items"].as_array().unwrap());
                 let [o, l] = self.data(&list);
                 self.rec(opcode::CLIPBOARD_WRITE, 0, node, 0, 0, [o, l, 0, 0]);
             }
