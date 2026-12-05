@@ -38,6 +38,16 @@ impl a11y::Source for Source<'_> {
         out
     }
 
+    fn parent(&self, id: u32) -> Option<u32> {
+        let k = self.kernel;
+        let slot = k.nodes.slot(NodeId(id))?;
+        // spec 16.5: an overlay is drawn above its window, outside the clips of its parent
+        if k.is_overlay(slot) {
+            return k.overlay_owner(id);
+        }
+        k.nodes.parent(slot).map(|p| k.nodes.id(p).0)
+    }
+
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.kernel;
         k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))

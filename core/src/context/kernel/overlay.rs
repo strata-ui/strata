@@ -186,7 +186,7 @@ impl Kernel {
     }
 
     /// The window an overlay is shown in, open or in its exit animation.
-    fn overlay_shown_in(&self, id: u32) -> Option<u32> {
+    pub(super) fn overlay_shown_in(&self, id: u32) -> Option<u32> {
         let owner = *self.overlays.owners.get(&id)?;
         self.windows.contains_key(&owner).then_some(owner)
     }

@@ -351,8 +351,9 @@ impl Kernel {
             .is_some_and(|m| m.open && m.visible && !m.occluded)
     }
 
-    /// The window a node belongs to, walking up the tree and remembering the answer for every
-    /// node on the way.
+    /// The window a node is drawn in, walking up the tree and remembering the answer for every
+    /// node on the way. An overlay in its exit animation counts for its window: its frames
+    /// must be drawn (spec 16.5).
     pub(super) fn window_of_cached(
         &self,
         id: u32,
@@ -373,7 +374,7 @@ impl Kernel {
                 break;
             }
             if self.nodes.node_type(slot) == Some(NodeType::Overlay) {
-                found = self.overlay_owner(node);
+                found = self.overlay_shown_in(node);
                 break;
             }
             cur = self.nodes.parent(slot);

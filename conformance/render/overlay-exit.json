@@ -1,0 +1,50 @@
+{
+  "id": "render/overlay-exit",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_SET", "flags": 32 },
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [16, 16] },
+        { "op": "SET", "node": 1, "prop": "background_color", "value": [0, 0, 0, 1] },
+        { "op": "CREATE", "node": 10, "type": "overlay" },
+        { "op": "SET", "node": 10, "prop": "owner_window", "value": 1 },
+        { "op": "SET", "node": 10, "prop": "anchor_rect", "value": [0, 0, 16, 0] },
+        { "op": "SET", "node": 10, "prop": "background_color", "value": [1, 0, 0, 1] },
+        { "op": "SET_TRANSITION", "node": 10, "prop": "opacity", "duration": 100, "easing": "linear" },
+        { "op": "CREATE", "node": 11, "type": "box" },
+        { "op": "APPEND", "node": 10, "child": 11 },
+        { "op": "SET", "node": 11, "prop": "width", "value": 8 },
+        { "op": "SET", "node": 11, "prop": "height", "value": 8 },
+        { "op": "SET", "node": 10, "prop": "open", "value": true },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 10, "prop": "open", "value": false },
+        { "op": "SET", "node": 10, "prop": "opacity", "value": 0 }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "DEBUG_ADVANCE_TIME", "ms": 50 }]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "overlay-exit.png",
+    "pixels": [
+      [4, 8, [128, 0, 0, 255]],
+      [12, 8, [0, 0, 0, 255]],
+      [4, 2, [0, 0, 0, 255]]
+    ]
+  },
+  "note": "Closed with the opacity change in the same batch, the popover fades out: halfway through the 100 ms transition the frame of its window shows it half blended over the window (red 128 over black)."
+}

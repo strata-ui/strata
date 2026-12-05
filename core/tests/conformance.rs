@@ -1121,7 +1121,7 @@ fn run(part: &str) {
             }
             // the semantics tree at this point (a11y part)
             for (i, want) in list(batch, "semantics").iter().enumerate() {
-                check_semantics(&ctx, id, i, want, &mut out);
+                check_semantics(&ctx, id, i, want, &mut out, &mut events);
             }
         }
         if let Some(want) = case.get("expect").and_then(Json::as_array) {
@@ -1145,8 +1145,17 @@ fn list<'a>(j: &'a Json, key: &str) -> &'a [Json] {
 
 /// spec 27.1 a11y part: `{"node": n, "tree": {...}}` in a batch's `semantics` list queries
 /// `a11y_snapshot` of node `n` after that batch and compares the JSON with `tree`. Objects in `tree` name only the keys they
-/// check; arrays (children, states, actions) must match in length and order.
-fn check_semantics(ctx: &Context, id: &str, i: usize, want: &Json, out: &mut [u8]) {
+/// check; arrays (children, states, actions) must match in length and order. The query is a
+/// batch of its own, so it counts as the app's next batch (it answers a delivered `DISMISS`,
+/// spec 16.5), and every other event its frames bring goes to `events` for `expect`.
+fn check_semantics(
+    ctx: &Context,
+    id: &str,
+    i: usize,
+    want: &Json,
+    out: &mut [u8],
+    events: &mut Vec<Event>,
+) {
     let request = 0x00A1_1000 + u32::try_from(i).unwrap();
     let batch = serde_json::json!({
         "batch_id": request,
@@ -1163,6 +1172,8 @@ fn check_semantics(ctx: &Context, id: &str, i: usize, want: &Json, out: &mut [u8
         for e in decode(&out[..r.written]) {
             if e.ty == event_type::QUERY_RESULT && e.b == request {
                 answer = Some(e);
+            } else {
+                events.push(e);
             }
         }
     }

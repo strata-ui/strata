@@ -1,0 +1,88 @@
+{
+  "id": "interaction/overlays-exit-dismiss",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_SET", "flags": 32 },
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "CREATE", "node": 10, "type": "overlay" },
+        { "op": "SET", "node": 10, "prop": "overlay_kind", "value": "dialog" },
+        { "op": "SET", "node": 10, "prop": "owner_window", "value": 1 },
+        { "op": "SET_TRANSITION", "node": 10, "prop": "opacity", "duration": 100, "easing": "linear" },
+        { "op": "CREATE", "node": 11, "type": "box" },
+        { "op": "APPEND", "node": 10, "child": 11 },
+        { "op": "SET", "node": 11, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 11, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 10, "prop": "open", "value": true }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "HOST_KEY", "node": 1, "key": "Escape", "pressed": true }]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 50 },
+        { "op": "SET", "node": 10, "prop": "opacity", "value": 0 }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 70 },
+        { "op": "QUERY", "node": 11, "kind": "node_rect", "request": 1 }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 40 },
+        { "op": "QUERY", "node": 11, "kind": "node_rect", "request": 2 }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET", "node": 10, "prop": "opacity", "value": 1 },
+        { "op": "SET", "node": 10, "prop": "open", "value": true },
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 200 },
+        { "op": "QUERY", "node": 11, "kind": "node_rect", "request": 3 }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "HOST_KEY", "node": 1, "key": "Escape", "pressed": true }]
+    },
+    {
+      "batch_id": 8,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "QUERY", "node": 1, "kind": "node_rect", "request": 4 }]
+    },
+    {
+      "batch_id": 9,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "QUERY", "node": 11, "kind": "node_rect", "request": 5 }]
+    }
+  ],
+  "expect": [
+    { "type": "DISMISS", "node": 10, "a": 1 },
+    { "type": "QUERY_RESULT", "node": 11, "b": 1, "a": 0 },
+    { "type": "QUERY_RESULT", "node": 11, "b": 2, "a": 1 },
+    { "type": "QUERY_RESULT", "node": 11, "b": 3, "a": 0 },
+    { "type": "DISMISS", "node": 10, "a": 1 },
+    { "type": "QUERY_RESULT", "node": 1, "b": 4, "a": 0 },
+    { "type": "QUERY_RESULT", "node": 11, "b": 5, "a": 1 }
+  ],
+  "note": "An opacity transition on a dialog dismissed by Escape: the app answers DISMISS 50 ms later with the change, so the transition runs from 50 to 150 ms and the dialog stays laid out past the 100 ms answer deadline until it ends. An answer that starts no transition lets it leave on the next frame, before the deadline."
+}

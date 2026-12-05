@@ -26,6 +26,8 @@ pub trait Source {
     fn node_type(&self, id: u32) -> Option<NodeType>;
     /// Children in tree order.
     fn children(&self, id: u32) -> Vec<u32>;
+    /// The node a node hangs from for clipping: its parent, for an overlay its window.
+    fn parent(&self, id: u32) -> Option<u32>;
     /// Effective value of a fixed-size property.
     fn fixed(&self, id: u32, prop: u16) -> [u32; 4];
     /// Effective value of a string property.
@@ -184,7 +186,7 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         scale: 1.0,
     };
     // (node, the included ancestor it hangs from, depth, the visible area around it)
-    let mut stack = vec![(root, None::<usize>, 0usize, None::<Rect>)];
+    let mut stack = vec![(root, None::<usize>, 0usize, visible_above(src, root))];
     while let Some((id, parent, depth, visible)) = stack.pop() {
         if depth > MAX_DEPTH || src.node_type(id).is_none() {
             continue;
@@ -213,9 +215,9 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         } else {
             parent
         };
-        // the root's own box bounds what is visible (a window, or the queried subtree); a
-        // scroll node and `overflow clip` cut their descendants
-        let cuts = id == root || clips(src, id);
+        // a window bounds what is visible; a scroll node and `overflow clip` cut their
+        // descendants
+        let cuts = src.node_type(id) == Some(NodeType::Window) || clips(src, id);
         let inner = if cuts {
             Some(visible.map_or(rect, |v| intersect(v, rect)))
         } else {
@@ -234,6 +236,31 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         }
     }
     tree
+}
+
+/// The visible area around `root` that its ancestors leave: the clipping ones up to and
+/// including its window, so a subtree reports `offscreen` as the window's tree does.
+fn visible_above(src: &dyn Source, root: u32) -> Option<Rect> {
+    let mut visible = None;
+    let mut cur = src.parent(root);
+    let mut depth = 0;
+    while let Some(id) = cur {
+        if depth > MAX_DEPTH {
+            break;
+        }
+        let window = src.node_type(id) == Some(NodeType::Window);
+        if (window || clips(src, id))
+            && let Some(r) = src.rect(id)
+        {
+            visible = Some(visible.map_or(r, |v| intersect(v, r)));
+        }
+        if window {
+            break;
+        }
+        cur = src.parent(id);
+        depth += 1;
+    }
+    visible
 }
 
 /// Whether a node cuts its descendants (spec 14.1 step 9: `overflow clip`; a scroll node
