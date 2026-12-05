@@ -1227,12 +1227,28 @@ fn input_items(content: Rect, input: InputDraw) -> Vec<Item> {
             items.push(Item::Fill(square(r), input.selection_color));
         }
     }
+    // underline and overline lie below the glyphs, line-through above them (CSS)
+    let (above, below): (Vec<_>, Vec<_>) = input
+        .view
+        .decorations
+        .into_iter()
+        .partition(|d| d.above_text);
+    items.extend(
+        below
+            .into_iter()
+            .map(|d| Item::Fill(square(d.rect), d.color)),
+    );
     if !input.view.runs.is_empty() {
         items.push(Item::Glyphs {
             origin,
             runs: input.view.runs,
         });
     }
+    items.extend(
+        above
+            .into_iter()
+            .map(|d| Item::Fill(square(d.rect), d.color)),
+    );
     // IME preedit text is underlined (spec 12.7)
     for r in &input.view.compose {
         items.push(Item::Fill(

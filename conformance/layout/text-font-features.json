@@ -1,7 +1,7 @@
 {
   "id": "layout/text-font-features",
   "spec": "04-value-encoding.md#fontfeatures",
-  "note": "Noto Sans digits are tabular by default (11.44 px at 20 px); the OpenType feature pnum switches to proportional figures, where 1 is 8.82 px wide. font_features is inherited, so it is set on the window. font_stretch 0.75 matches the nearest width: only the normal-width face is bundled, so HH keeps its 29.64 px.",
+  "note": "Noto Sans digits are tabular by default (11.44 px at 20 px); the OpenType feature pnum switches to proportional figures, where 1 is 8.82 px wide. font_features is inherited, so it is set on the window. font_stretch 0.75 matches the nearest width: only the normal-width face is bundled, so HH keeps its 29.64 px. This checks only that fallback; that the width reaches font matching is checked by the unit test stretch_reaches_font_matching.",
   "batches": [
     {
       "batch_id": 1,

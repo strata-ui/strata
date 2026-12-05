@@ -205,6 +205,49 @@ fn nowrap_ellipsis_cuts_the_line_to_the_width() {
 }
 
 #[test]
+fn wrapping_ellipsis_without_max_lines_cuts_nothing() {
+    // spec 12.3: ellipsis needs max_lines or nowrap; a long last word stays whole
+    let mut t = TextEngine::new(false);
+    let mut s = style();
+    s.overflow = text_overflow::ELLIPSIS;
+    let m = t.measure(1, "HH HHHHH", &s, Some(40.0));
+    assert_eq!(m.lines, 2);
+    assert!((m.width - 74.1).abs() < 0.01, "{m:?}");
+    let ids = glyph_ids(&t.glyph_runs(1, "HH HHHHH", &s, 40.0));
+    assert!(!ids.contains(&ELLIPSIS_GLYPH), "{ids:?}");
+}
+
+#[test]
+fn decorations_skip_hanging_whitespace() {
+    let mut t = TextEngine::new(false);
+    let mut s = style();
+    s.decoration = crate::schema::enums::text_decoration::UNDERLINE;
+    for (align, rtl) in [
+        (text_align::START, false),
+        (text_align::END, false),
+        (text_align::START, true),
+    ] {
+        s.align = align;
+        s.rtl = rtl;
+        let lines = t.decorations(1, "HH HH", &s, 40.0);
+        let runs = t.glyph_runs(1, "HH HH", &s, 40.0);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let first = lines[0].rect;
+        assert!((first[2] - 29.64).abs() < 0.01, "{align} {rtl}: {first:?}");
+        // the line covers the glyphs of its line and stays in the box
+        let glyphs_x = runs[0].glyphs[0].x;
+        assert!(
+            (first[0] - glyphs_x).abs() < 0.01,
+            "{align} {rtl}: {first:?}"
+        );
+        assert!(
+            first[0] >= -0.01 && first[0] + first[2] <= 40.01,
+            "{first:?}"
+        );
+    }
+}
+
+#[test]
 fn font_features_change_the_shaping() {
     let mut t = TextEngine::new(false);
     let plain = t.measure(1, "1111", &style(), None).width;
@@ -250,10 +293,22 @@ fn decorations_follow_the_font_metrics() {
 
 #[test]
 fn stretch_reaches_font_matching() {
-    // only a normal-width face is bundled: a narrower stretch still finds it
     let mut t = TextEngine::new(false);
     let mut condensed = style();
     condensed.stretch = 0.75;
+    // the runs carry the width font matching was asked for
+    let mut layout = t.shape("HH", &condensed, &[]);
+    layout.break_all_lines(None);
+    let widths: Vec<_> = layout
+        .lines()
+        .flat_map(|l| l.runs().map(|r| r.font_attrs().width).collect::<Vec<_>>())
+        .collect();
+    assert!(!widths.is_empty());
+    assert!(
+        widths.iter().all(|w| *w == FontWidth::from_ratio(0.75)),
+        "{widths:?}"
+    );
+    // only a normal-width face is bundled: the nearest width is used
     let normal = t.measure(1, "HH", &style(), None);
     assert_eq!(t.measure(2, "HH", &condensed, None), normal);
 }
