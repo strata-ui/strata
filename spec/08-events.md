@@ -32,14 +32,14 @@ Coordinates: `v.f32[0..1]` are local to the border box of the target node (conve
 A key press passes through these stages. The first stage that consumes it ends processing:
 
 1. IME composition (if active).
-2. Focused `input`: text input, caret, selection and standard shortcuts (copy, paste, cut, select all, undo, redo, word navigation). Likewise a focused template instance (or a part of it) whose behaviors take keys: `drag_value` and `increment` take the arrows, Page Up and Page Down, Home and End ([21.3](21-templates-widgets.md#213-behavior-building-blocks)).
+2. Focused `input`: text input, caret, selection and standard shortcuts (copy, paste, cut, select all, undo, redo, word navigation). Likewise a focused template instance (or a part of it) whose behaviors take keys: `drag_value` and `increment` take the arrows, Page Up and Page Down, Home and End ([21.3](21-templates-widgets.md#213-behavior-building-blocks)). Likewise a focused selectable `text` ([12.5](12-text.md#125-selectable-static-text)): Shift+arrow keys extend its selection, primary+C copies it when it has one.
 3. Native menus (macOS menu bar).
 4. `shortcut` and `item_shortcut`: first nodes on the focus path (from the focus to the root), then all other visible, enabled nodes of the window in tree order.
 5. Focus navigation: Tab, Shift+Tab, arrow keys in focus groups.
 6. Triggering: Enter and Space on `activatable` nodes; Escape closes overlays with `dismiss escape`.
 7. `default_button` (Enter) and `cancel_button` (Escape) of the window.
 8. `KEY_DOWN` to the focused node or the nearest ancestor with the bit `keys`.
-9. Keyboard scrolling, when stage 8 found no node: arrow keys, Page Up, Page Down, Space (Shift+Space backwards), Home and End move the nearest `scroll` node on the focus path, or else the one under the pointer, if it can move that way. In an embedded surface with forwarded input, a key no stage consumed goes back to the host as `KEY_UNHANDLED` ([19.2](19-embedding.md)).
+9. Keyboard scrolling, when stage 8 found no node: arrow keys, Page Up, Page Down, Space (Shift+Space backwards), Home and End move the nearest `scroll` node on the focus path, or else the one under the pointer, if it can move that way. Before that, primary+C copies the selection of a selectable `text` in the window ([12.5](12-text.md#125-selectable-static-text)). In an embedded surface with forwarded input, a key no stage consumed goes back to the host as `KEY_UNHANDLED` ([19.2](19-embedding.md)).
 
 `KEY_UP` is only delivered when the matching `KEY_DOWN` was delivered.
 

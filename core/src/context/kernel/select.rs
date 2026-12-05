@@ -1,7 +1,10 @@
 //! Selectable static text (spec 12.5): a `text` with `selectable` is selected by dragging,
 //! double click (word), triple click (paragraph) and Shift+arrow keys while focused, and
 //! copied with primary+C. The motions are those of an input (spec 12.7) on the text node's
-//! own layout; a press anywhere else in the window clears the selection.
+//! own layout; a press anywhere else in the window clears the selection, and so does new
+//! text.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::Kernel;
 use super::edit::{SYSTEM_SELECTION, click_count};
@@ -17,6 +20,8 @@ pub(super) struct Selected {
     selection: TextSelection,
     /// Anchor and focus in code points, as last changed.
     range: (u32, u32),
+    /// Hash of the text the selection was made in: other text clears it.
+    text: u64,
     /// Start and end reported last; nothing reported counts as `(0, 0)`.
     reported: (u32, u32),
     /// A primary press selects while the pointer moves.
@@ -26,10 +31,23 @@ pub(super) struct Selected {
 }
 
 impl Selected {
+    /// Start and end in code points; a collapsed selection counts as none, `(0, 0)`.
     fn span(&self) -> (u32, u32) {
         let (a, f) = self.range;
-        (a.min(f), a.max(f))
+        if a == f { (0, 0) } else { (a.min(f), a.max(f)) }
     }
+
+    /// Whether something is selected.
+    fn any(&self) -> bool {
+        self.range.0 != self.range.1
+    }
+}
+
+/// Hash of a text node's text, to notice new text.
+fn text_hash(text: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 impl Kernel {
@@ -39,15 +57,27 @@ impl Kernel {
             && self.words(slot, prop::SELECTABLE)[0] != 0
     }
 
-    /// Applies `pick` to the selection of text node `id`.
+    /// Applies `pick` to the selection of text node `id`. Clearing needs no layout, so a
+    /// text that is not placed loses its selection too.
     fn select_apply(&mut self, id: u32, pick: Pick) {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return;
         };
+        if pick == Pick::Clear {
+            if let Some(state) = self.inputs.texts.get_mut(&id) {
+                state.selection = TextSelection::default();
+                state.range = (0, 0);
+            }
+            self.layout_paint(slot);
+            return;
+        }
+        let hash = self.text_of(slot).map_or(0, |t| text_hash(&t));
+        // a selection made in other text does not carry over
         let current = self
             .inputs
             .texts
             .get(&id)
+            .filter(|s| s.text == hash)
             .map(|s| s.selection)
             .unwrap_or_default();
         let next = {
@@ -68,7 +98,22 @@ impl Kernel {
         };
         let state = self.inputs.texts.entry(id).or_default();
         (state.selection, state.range) = next;
+        state.text = hash;
         self.layout_paint(slot);
+    }
+
+    /// Clears the selection of `id` when its text changed since it was made (spec 12.5).
+    fn select_sync(&mut self, id: u32) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        let stale =
+            self.inputs.texts.get(&id).is_some_and(|s| {
+                s.any() && self.text_of(slot).map_or(0, |t| text_hash(&t)) != s.text
+            });
+        if stale {
+            self.select_apply(id, Pick::Clear);
+        }
     }
 
     /// A primary press in `window` on node `hit` at `position` (window coordinates): every
@@ -90,7 +135,7 @@ impl Kernel {
             .inputs
             .texts
             .iter()
-            .filter(|(id, s)| Some(**id) != target && s.range.0 != s.range.1)
+            .filter(|(id, s)| Some(**id) != target && s.any())
             .map(|(id, _)| *id)
             .collect();
         others.sort_unstable();
@@ -156,25 +201,20 @@ impl Kernel {
         }
     }
 
-    /// Stage 2 of spec 08.5 for selectable text: Shift+arrow keys extend the selection of the
-    /// focused text; primary+C copies the selection of the focused text or else the one of
-    /// `window`. True when consumed.
-    pub(super) fn select_key(
-        &mut self,
-        window: u32,
-        focused: Option<u32>,
-        logical: u32,
-        mods: u32,
-    ) -> bool {
+    /// Whether `logical` and `mods` are primary+C, copy.
+    fn copy_chord(&self, logical: u32, mods: u32) -> bool {
         let apple = matches!(self.info.platform, platform::MACOS | platform::IOS);
         let primary = if apple {
             modifiers::META
         } else {
             modifiers::CTRL
         };
-        if mods & primary != 0 && mods & modifiers::SHIFT == 0 && logical == u32::from('c') {
-            return self.select_copy(window, focused);
-        }
+        mods & primary != 0 && mods & modifiers::SHIFT == 0 && logical == u32::from('c')
+    }
+
+    /// Stage 2 of spec 08.5 for a focused selectable text: Shift+arrow keys extend its
+    /// selection and primary+C copies it. True when consumed.
+    pub(super) fn select_key(&mut self, focused: Option<u32>, logical: u32, mods: u32) -> bool {
         let Some(node) = focused.filter(|&f| {
             self.nodes
                 .slot(NodeId(f))
@@ -182,6 +222,9 @@ impl Kernel {
         }) else {
             return false;
         };
+        if self.copy_chord(logical, mods) {
+            return self.select_copy(node);
+        }
         if mods & modifiers::SHIFT == 0 {
             return false;
         }
@@ -192,31 +235,41 @@ impl Kernel {
         true
     }
 
-    /// Copies the selected text of the focused text, or else of the selected text in
-    /// `window`, as plain text; false when nothing is selected.
-    fn select_copy(&mut self, window: u32, focused: Option<u32>) -> bool {
+    /// After stage 8 of spec 08.5 found no node: primary+C copies the selected text of
+    /// `window`. True when consumed.
+    pub(super) fn select_copy_key(&mut self, window: u32, logical: u32, mods: u32) -> bool {
+        if !self.copy_chord(logical, mods) {
+            return false;
+        }
         let mut candidates: Vec<u32> = self
             .inputs
             .texts
             .iter()
-            .filter(|(_, s)| s.range.0 != s.range.1)
+            .filter(|(_, s)| s.any())
             .map(|(id, _)| *id)
             .collect();
-        candidates.sort_unstable();
-        let chosen = focused.filter(|f| candidates.contains(f)).or_else(|| {
-            candidates.into_iter().find(|&id| {
-                self.nodes
-                    .slot(NodeId(id))
-                    .is_some_and(|s| self.window_of_slot(s) == Some(window))
-            })
+        candidates.retain(|&id| {
+            self.nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.window_of_slot(s) == Some(window))
         });
-        let Some(id) = chosen else {
-            return false;
-        };
+        candidates.sort_unstable();
+        candidates.into_iter().any(|id| self.select_copy(id))
+    }
+
+    /// Copies the selected text of `id` as plain text; false when nothing is selected or the
+    /// text is not placed.
+    fn select_copy(&mut self, id: u32) -> bool {
+        self.select_sync(id);
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return false;
         };
-        if !self.selectable(slot) {
+        let placed = self
+            .layout
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|l| l.content(id).is_some());
+        if !self.selectable(slot) || !placed {
             return false;
         }
         let (start, end) = self.inputs.texts.get(&id).map_or((0, 0), Selected::span);
@@ -245,6 +298,7 @@ impl Kernel {
         let mut ids: Vec<u32> = self.inputs.texts.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
+            self.select_sync(id);
             let Some(state) = self.inputs.texts.get_mut(&id) else {
                 continue;
             };
@@ -266,7 +320,7 @@ impl Kernel {
     /// relative to the content box and their color; `None` without a selection.
     pub(super) fn select_view(&self, id: u32, width: f32) -> Option<(Vec<[f32; 4]>, [f32; 4])> {
         let state = self.inputs.texts.get(&id)?;
-        if state.range.0 == state.range.1 {
+        if !state.any() {
             return None;
         }
         let slot = self.nodes.slot(NodeId(id))?;
@@ -274,6 +328,10 @@ impl Kernel {
             return None;
         }
         let text = self.text_of(slot)?;
+        // new text clears the selection with the frame's events
+        if text_hash(&text) != state.text {
+            return None;
+        }
         let style = self.text_style(slot);
         let rects = self.text.get()?.borrow_mut().text_selection_rects(
             id,

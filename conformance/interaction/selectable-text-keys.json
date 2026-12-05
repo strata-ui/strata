@@ -1,0 +1,311 @@
+{
+  "id": "interaction/selectable-text-keys",
+  "spec": "08-events.md#85-keyboard-processing-order",
+  "note": "Text 2 is selectable; box 3 gets the shortcut primary+C and box 4 asks for keys once 'hello' is copied. With nothing focused, primary+C copies the selected 'hello' (after stage 8 found no node). With box 3 focused the shortcut wins over the selection (stage 4); once the shortcut is gone and box 4 is focused, KEY_DOWN does (stage 8). Without keys, new text clears the selection (spec 12.5): SELECTION_CHANGED reports 0,0 and primary+C copies nothing, so the clipboard keeps 'hello'. A single click places no selection and reports nothing.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            300,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "text",
+          "value": "hello world"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "selectable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 300
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "focusable",
+          "value": "programmatic"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "focusable",
+          "value": "programmatic"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "events",
+          "value": "keys"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 1,
+          "format": "text"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "shortcut",
+          "value": [
+            [
+              "c",
+              "primary"
+            ]
+          ]
+        },
+        {
+          "op": "FOCUS",
+          "node": 3
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "RESET",
+          "node": 3,
+          "prop": "shortcut"
+        },
+        {
+          "op": "FOCUS",
+          "node": 4
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESET",
+          "node": 4,
+          "prop": "events"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "text",
+          "value": "abcdef"
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "c",
+          "pressed": true,
+          "modifiers": "ctrl"
+        },
+        {
+          "op": "QUERY",
+          "kind": "clipboard_read",
+          "request": 2,
+          "format": "text"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "text": "hello"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 5
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 3,
+      "a": 2
+    },
+    {
+      "type": "KEY_DOWN",
+      "node": 4,
+      "a": 99,
+      "b": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "text": "hello"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 0,
+      "b": 0
+    }
+  ]
+}

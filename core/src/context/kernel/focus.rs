@@ -466,8 +466,8 @@ impl Kernel {
         {
             return;
         }
-        // selectable text: Shift+arrow keys and copying (spec 12.5)
-        if self.select_key(window, focused, logical, mods) {
+        // a focused selectable text: Shift+arrow keys and copying (spec 12.5)
+        if self.select_key(focused, logical, mods) {
             return;
         }
         // a focused template instance's behaviors take their keys like an input does
@@ -551,8 +551,12 @@ impl Kernel {
             self.focus.down.insert(pairing(logical, codes[0]), node);
             self.key_event(event_type::KEY_DOWN, node, logical, mods, codes, repeat);
         } else {
-            // nobody asked for the key: scroll keys move the nearest scroll area (spec 11);
-            // a forwarded surface hands the rest back to its host (spec 19.2)
+            // nobody asked for the key: primary+C copies selected text (spec 12.5), scroll
+            // keys move the nearest scroll area (spec 11); a forwarded surface hands the
+            // rest back to its host (spec 19.2)
+            if self.select_copy_key(window, logical, mods) {
+                return;
+            }
             let scrolled = (plain || mods == modifiers::SHIFT)
                 && self.scroll_key(window, focused, logical, mods);
             if !scrolled && self.forwarded(window) {

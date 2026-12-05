@@ -32,7 +32,10 @@ pub enum Pick {
 /// Code point index of byte `byte` in `text`; a byte inside a character counts as that
 /// character's start.
 fn cp_at(text: &str, byte: usize) -> u32 {
-    let count = text.char_indices().take_while(|(i, _)| *i < byte).count();
+    let count = text
+        .char_indices()
+        .take_while(|(i, c)| *i + c.len_utf8() <= byte)
+        .count();
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
@@ -186,7 +189,7 @@ mod tests {
         let (_, range) = t.text_select(1, "hé", &s, 500.0, all, Pick::Extend(Motion::Left));
         assert_eq!(range, (0, 1));
         assert!(!t.text_selection_rects(1, "hé", &s, 500.0, all).is_empty());
-        assert_eq!(cp_at("hé", 2), 2);
+        assert_eq!(cp_at("hé", 2), 1);
         assert_eq!(cp_at("hé", 3), 2);
     }
 }

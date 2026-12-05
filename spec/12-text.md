@@ -42,7 +42,7 @@
 
 ## 12.5 Selectable static text
 
-With `selectable`, a `text` supports selection by dragging, double click (word), triple click (paragraph), Shift+arrow keys (when focused) and copying with primary+C. Selection changes produce `SELECTION_CHANGED`.
+With `selectable`, a `text` supports selection by dragging, double click (word), triple click (paragraph), Shift+arrow keys (when focused) and copying with primary+C. Selection changes produce `SELECTION_CHANGED`. A press elsewhere in the window and new text clear the selection; a collapsed selection counts as none and is reported as 0, 0. Where the keys sit in the processing order: [08.5](08-events.md#85-keyboard-processing-order).
 
 ## 12.6 Rendering
 
