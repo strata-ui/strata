@@ -1,5 +1,6 @@
-//! Shell integration (spec 17.5): tray icons, the badge on the app's taskbar button and
-//! recently used documents. Windows has platform code; elsewhere these do nothing yet.
+//! Shell integration (spec 17.5): tray icons, the badge on the app's taskbar button,
+//! recently used documents and the jump list's tasks. Windows has platform code; elsewhere
+//! these do nothing yet.
 
 use std::sync::Arc;
 
@@ -66,9 +67,90 @@ pub fn badge_label(count: u32, text: &str) -> Option<String> {
     }
 }
 
+/// The command-line argument a jump list task starts the app with, followed by the
+/// `menu_item` node it stands for. The spec defines no format yet (open spec question in
+/// `docs/implementation-status.md`).
+pub const TASK_ARGUMENT: &str = "--strata-task=";
+
+/// Most tasks of the jump list.
+#[cfg(any(target_os = "windows", test))]
+const MAX_TASKS: usize = 32;
+
+/// One task of the jump list.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Task {
+    /// A line between groups of tasks.
+    Separator,
+    /// Starts the app with [`TASK_ARGUMENT`] and `item`.
+    Command {
+        /// The `menu_item` node.
+        item: u32,
+        /// Its label without access key marks.
+        title: String,
+    },
+}
+
+/// The jump list's tasks for `entries` (spec 17.5): enabled commands with a label, in
+/// order, at most [`MAX_TASKS`]; a separator stands between two of them only. Headers,
+/// submenus and disabled entries have no task: a jump list has neither nesting nor a
+/// disabled state.
+#[cfg(any(target_os = "windows", test))]
+fn jump_tasks(entries: &[MenuEntry]) -> Vec<Task> {
+    use crate::schema::enums::menu_item_kind;
+    let mut tasks = Vec::new();
+    let mut commands = 0;
+    let mut gap = false;
+    for entry in entries {
+        match entry.kind {
+            menu_item_kind::SEPARATOR => gap = commands > 0,
+            menu_item_kind::HEADER | menu_item_kind::SUBMENU => {}
+            _ if !entry.enabled => {}
+            _ => {
+                let title = without_access_keys(&entry.label);
+                if title.is_empty() {
+                    continue;
+                }
+                if commands == MAX_TASKS {
+                    break;
+                }
+                if std::mem::take(&mut gap) {
+                    tasks.push(Task::Separator);
+                }
+                tasks.push(Task::Command {
+                    item: entry.item,
+                    title,
+                });
+                commands += 1;
+            }
+        }
+    }
+    tasks
+}
+
+/// `label` without the `&` that marks an access key (`&&` is a literal `&`), at most 260
+/// characters.
+#[cfg(any(target_os = "windows", test))]
+fn without_access_keys(label: &str) -> String {
+    let mut out = String::new();
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        let c = if c == '&' {
+            match chars.next() {
+                Some(next) => next,
+                None => break,
+            }
+        } else {
+            c
+        };
+        out.push(c);
+    }
+    out.chars().take(260).collect()
+}
+
 #[cfg(target_os = "windows")]
 pub(super) use windows_impl::{
-    badge, clear, recent, remove_tray, set_tray, take_new_buttons, watch_taskbar_button,
+    badge, clear, jump_list, recent, remove_tray, set_tray, take_new_buttons, watch_taskbar_button,
 };
 
 /// Wakes the frame loop; usable from the thread that shows a tray menu.
@@ -96,6 +178,10 @@ pub(super) fn clear() {}
 #[cfg(not(target_os = "windows"))]
 pub(super) fn recent(_paths: &[String]) {}
 
+/// Sets the jump list's tasks (no platform code here).
+#[cfg(not(target_os = "windows"))]
+pub(super) fn jump_list(_entries: &[MenuEntry]) {}
+
 /// Watches a window for its taskbar button (no platform code here).
 #[cfg(not(target_os = "windows"))]
 pub(super) fn watch_taskbar_button(_hwnd: isize) {}
@@ -114,9 +200,12 @@ pub(super) fn take_new_buttons() -> Vec<isize> {
 mod windows_impl {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
 
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        E_FAIL, HWND, LPARAM, LRESULT, POINT, PROPERTYKEY, RECT, VARIANT_TRUE, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS,
         CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush,
@@ -125,13 +214,27 @@ mod windows_impl {
         OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     };
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    use windows::Win32::System::Com::StructuredStorage::{
+        PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantClear,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Variant::{VARENUM, VT_BOOL, VT_LPWSTR};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
         DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIM_ADD,
         NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NIS_HIDDEN,
         NOTIFYICON_VERSION_4, NOTIFYICONDATAW, RemoveWindowSubclass, SHARD_PATHW,
         SHAddToRecentDocs, SetWindowSubclass, Shell_NotifyIconW,
+    };
+    use windows::Win32::UI::Shell::{
+        DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
+        KDC_RECENT, SHStrDupW, ShellLink,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -141,9 +244,9 @@ mod windows_impl {
         TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
         WM_LBUTTONDBLCLK, WM_NCDESTROY, WM_NULL, WNDCLASSW, WS_POPUP,
     };
-    use windows::core::{HSTRING, PCWSTR, w};
+    use windows::core::{HSTRING, Interface, PCWSTR, w};
 
-    use super::{Icon, MenuEntry, TraySpec, Wake};
+    use super::{Icon, MenuEntry, TASK_ARGUMENT, Task, TraySpec, Wake};
     use crate::platform::PlatformEvent;
     use crate::platform::services::Results;
     use crate::schema::enums::{menu_item_kind, tray_event_kind};
@@ -886,6 +989,151 @@ mod windows_impl {
         unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 
+    /// `System.Title`: a jump list task's title.
+    static PKEY_TITLE: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xf29f85e0_4ff9_1068_ab91_08002b27b3d9),
+        pid: 2,
+    };
+    /// `System.AppUserModel.IsDestListSeparator`: the task is a separator.
+    static PKEY_SEPARATOR: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+        pid: 6,
+    };
+
+    /// Held while a jump list is written, so two updates never interleave.
+    static JUMP_LIST: Mutex<()> = Mutex::new(());
+    /// The number of the latest update; an older one that comes late is dropped.
+    static JUMP_LIST_LATEST: AtomicU64 = AtomicU64::new(0);
+
+    /// Makes `entries` the tasks of the app's jump list (spec 17.5); none removes the app's
+    /// own list. The shell writes the list to disk, so this runs on a thread of its own;
+    /// the latest update wins.
+    pub(in crate::platform) fn jump_list(entries: &[MenuEntry]) {
+        let tasks = super::jump_tasks(entries);
+        let number = JUMP_LIST_LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = std::thread::Builder::new()
+            .name("strata-jump-list".into())
+            .spawn(move || {
+                let _held = JUMP_LIST.lock().unwrap_or_else(PoisonError::into_inner);
+                if JUMP_LIST_LATEST.load(Ordering::SeqCst) != number {
+                    return;
+                }
+                // SAFETY: a fresh thread gets its own apartment, undone below.
+                if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+                    return;
+                }
+                // every COM object of the list is released when this returns
+                let _ = commit_jump_list(&tasks);
+                // SAFETY: balances the CoInitializeEx above on the same thread.
+                unsafe { CoUninitialize() };
+            });
+    }
+
+    /// Writes the app's jump list: `tasks` and the recent documents.
+    fn commit_jump_list(tasks: &[Task]) -> windows::core::Result<()> {
+        // SAFETY: DestinationList is a registered in-process class.
+        let list: ICustomDestinationList =
+            unsafe { CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER) }?;
+        if tasks.is_empty() {
+            // SAFETY: no app ID: the list of this process's own ID.
+            return unsafe { list.DeleteList(PCWSTR::null()) };
+        }
+        let exe = std::env::current_exe().map_err(|_| windows::core::Error::from(E_FAIL))?;
+        let exe = HSTRING::from(exe.as_os_str());
+        let mut slots = 0u32;
+        // SAFETY: `slots` is a local the call writes. The removed items are not needed: the
+        // user cannot remove tasks.
+        let _removed: IObjectArray = unsafe { list.BeginList(&raw mut slots) }?;
+        let added = add_tasks(&list, tasks, &exe);
+        if added.is_err() {
+            // SAFETY: ends the list begun above and keeps the one shown.
+            let _ = unsafe { list.AbortList() };
+            return added;
+        }
+        // the recent documents stay in the list; refused when the app handles no file type
+        // SAFETY: a known category of the list begun above.
+        let _ = unsafe { list.AppendKnownCategory(KDC_RECENT) };
+        // SAFETY: commits the list begun above.
+        unsafe { list.CommitList() }
+    }
+
+    /// Adds `tasks` as the user tasks of `list`, begun by the caller.
+    fn add_tasks(
+        list: &ICustomDestinationList,
+        tasks: &[Task],
+        exe: &HSTRING,
+    ) -> windows::core::Result<()> {
+        // SAFETY: EnumerableObjectCollection is a registered in-process class.
+        let collection: IObjectCollection =
+            unsafe { CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER) }?;
+        for task in tasks {
+            let link = task_link(task, exe)?;
+            // SAFETY: `link` is a live shell link; the collection keeps its own reference.
+            unsafe { collection.AddObject(&link) }?;
+        }
+        let array: IObjectArray = collection.cast()?;
+        // SAFETY: the tasks of the list the caller began.
+        unsafe { list.AddUserTasks(&array) }
+    }
+
+    /// A property value of type `vt`.
+    fn prop_value(vt: VARENUM, value: PROPVARIANT_0_0_0) -> PROPVARIANT {
+        PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: value,
+                }),
+            },
+        }
+    }
+
+    /// The shell link of one task: the running executable with [`TASK_ARGUMENT`].
+    fn task_link(task: &Task, exe: &HSTRING) -> windows::core::Result<IShellLinkW> {
+        // SAFETY: ShellLink is a registered in-process class.
+        let link: IShellLinkW =
+            unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
+        let store: IPropertyStore = link.cast()?;
+        match task {
+            Task::Separator => {
+                let value = prop_value(
+                    VT_BOOL,
+                    PROPVARIANT_0_0_0 {
+                        boolVal: VARIANT_TRUE,
+                    },
+                );
+                // SAFETY: both point to locals; the store copies the value.
+                unsafe { store.SetValue(&raw const PKEY_SEPARATOR, &raw const value) }?;
+            }
+            Task::Command { item, title } => {
+                // SAFETY: `exe` is a NUL-terminated wide path; the link copies it.
+                unsafe { link.SetPath(exe) }?;
+                let arguments = HSTRING::from(format!("{TASK_ARGUMENT}{item}"));
+                // SAFETY: as above.
+                unsafe { link.SetArguments(&arguments) }?;
+                // SAFETY: as above; the executable's first icon.
+                unsafe { link.SetIconLocation(exe, 0) }?;
+                // a property value's string belongs in COM memory: one in a Rust `Vec`
+                // corrupted the process heap in the test VM
+                let title = HSTRING::from(title.as_str());
+                // SAFETY: `title` is NUL-terminated; the copy is freed by PropVariantClear.
+                let copy = unsafe { SHStrDupW(&title) }?;
+                let mut value = prop_value(VT_LPWSTR, PROPVARIANT_0_0_0 { pwszVal: copy });
+                // SAFETY: both point to locals; the store copies the value.
+                let set = unsafe { store.SetValue(&raw const PKEY_TITLE, &raw const value) };
+                // SAFETY: frees the copy made above, once.
+                let _ = unsafe { PropVariantClear(&raw mut value) };
+                set?;
+            }
+        }
+        // SAFETY: writes the values set above into the link.
+        unsafe { store.Commit() }?;
+        Ok(link)
+    }
+
     /// Adds local documents to the system's recent list, which feeds the jump list.
     pub(in crate::platform) fn recent(paths: &[String]) {
         for path in paths {
@@ -898,7 +1146,53 @@ mod windows_impl {
 
 #[cfg(test)]
 mod tests {
-    use super::badge_label;
+    use super::{MenuEntry, Task, badge_label, jump_tasks, without_access_keys};
+    use crate::schema::enums::menu_item_kind;
+
+    fn entry(item: u32, label: &str, kind: u32, enabled: bool) -> MenuEntry {
+        MenuEntry {
+            item,
+            label: label.to_owned(),
+            kind,
+            checked: false,
+            enabled,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn jump_list_tasks_are_enabled_commands_with_separators_between() {
+        let normal = menu_item_kind::NORMAL;
+        let separator = menu_item_kind::SEPARATOR;
+        let entries = [
+            entry(1, "", separator, true),
+            entry(2, "&New window", normal, true),
+            entry(3, "", separator, true),
+            entry(4, "", separator, true),
+            entry(5, "Header", menu_item_kind::HEADER, true),
+            entry(6, "More", menu_item_kind::SUBMENU, true),
+            entry(7, "Disabled", normal, false),
+            entry(8, "Save && quit", menu_item_kind::CHECKBOX, true),
+            entry(9, "&", normal, true),
+            entry(10, "", separator, true),
+        ];
+        let command = |item: u32, title: &str| Task::Command {
+            item,
+            title: title.to_owned(),
+        };
+        assert_eq!(
+            jump_tasks(&entries),
+            [
+                command(2, "New window"),
+                Task::Separator,
+                command(8, "Save & quit"),
+            ]
+        );
+        // bounded
+        let many: Vec<MenuEntry> = (0..100).map(|i| entry(i, "Task", normal, true)).collect();
+        assert_eq!(jump_tasks(&many).len(), super::MAX_TASKS);
+        assert_eq!(without_access_keys("a&&b&c&"), "a&bc");
+    }
 
     #[test]
     fn badges_show_text_or_a_capped_count() {

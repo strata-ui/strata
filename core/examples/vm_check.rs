@@ -1,8 +1,11 @@
 //! A check app for a Windows test VM (evidence for the spec 27.3 items, never a replacement for
 //! the check on real hardware): a draggable box and a drop target (spec 13.5), a tray icon with
-//! a menu, the badge (spec 17.5), and window geometry (spec 09.3 `window_geometry`).
+//! a menu, the badge, jump list tasks (spec 17.5), and window geometry (spec 09.3
+//! `window_geometry`).
 //!
 //! Every event goes to stdout and to `vm_check.log` in the working directory.
+//! Started by a jump list task (`--strata-task=<item>`), it appends its arguments to
+//! `vm_check_task.log` next to the executable and ends.
 //! `vm_check` runs until the tray menu's "Quit" is chosen, the window is closed or 300 s pass.
 //! `vm_check --geometry` maximizes, asks for the geometry, restores, asks again and closes.
 #![expect(clippy::print_stdout, reason = "an example reports what it sees")]
@@ -12,7 +15,8 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use strata::schema::enums::{
-    clipboard_format, drop_effect, flex_direction, node_type, query_kind, unit, window_action,
+    clipboard_format, drop_effect, flex_direction, menu_item_kind, node_type, query_kind, unit,
+    window_action,
 };
 use strata::schema::{APP_NODE_ID, COMMAND_MAGIC, FORMAT_VERSION, event_type, opcode, prop};
 use strata::{Config, Context};
@@ -139,6 +143,18 @@ fn scene(w: &mut Writer) {
         .text(13, prop::ITEM_LABEL, "&Quit")
         .append(11, 13)
         .set(10, prop::TRAY_MENU, [11, 0, 0, 0]);
+    // jump list tasks: two commands in two groups
+    w.create(14, node_type::MENU)
+        .create(15, node_type::MENU_ITEM)
+        .text(15, prop::ITEM_LABEL, "&New window")
+        .append(14, 15)
+        .create(16, node_type::MENU_ITEM)
+        .set(16, prop::ITEM_KIND, [menu_item_kind::SEPARATOR, 0, 0, 0])
+        .append(14, 16)
+        .create(17, node_type::MENU_ITEM)
+        .text(17, prop::ITEM_LABEL, "Open && check")
+        .append(14, 17)
+        .set(APP_NODE_ID, prop::APP_DOCK_MENU, [14, 0, 0, 0]);
     // the badge on the taskbar button
     w.set(APP_NODE_ID, prop::APP_BADGE_COUNT, [5, 0, 0, 0]);
     w.action(1, window_action::SHOW)
@@ -165,6 +181,19 @@ fn word(buf: &[u8], at: usize) -> u32 {
 }
 
 fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a.starts_with("--strata-task=")) {
+        let path = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("vm_check_task.log");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        writeln!(file, "started with {args:?}").map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let geometry = std::env::args().any(|a| a == "--geometry");
     let mut log = Log {
         file: std::fs::File::create("vm_check.log").map_err(|e| e.to_string())?,

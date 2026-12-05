@@ -1438,7 +1438,8 @@ fn shell_ops(k: &mut Kernel) -> Vec<crate::platform::services::ServiceOp> {
                 s @ (ServiceOp::Tray(..)
                 | ServiceOp::TrayRemove(_)
                 | ServiceOp::Badge(..)
-                | ServiceOp::RecentDocuments(_)),
+                | ServiceOp::RecentDocuments(_)
+                | ServiceOp::JumpList(_)),
             ) => Some(s),
             _ => None,
         })
@@ -1666,11 +1667,64 @@ fn tray_menus_carry_only_commands_back() {
 }
 
 #[test]
-fn the_dock_menu_is_reported_as_not_offered() {
+fn the_dock_menu_becomes_jump_list_tasks_on_windows() {
     use crate::platform::PlatformInfo;
+    use crate::platform::services::ServiceOp;
+    let app = NodeId::APP.0;
     let mut k = Kernel::new(
         PlatformInfo {
             platform: enums::platform::WINDOWS,
+            features: 0,
+            monitors: false,
+        },
+        enums::renderer::SOFTWARE,
+    );
+    let mut b = Buf::new(1);
+    b.create(5, nt::MENU)
+        .create(6, nt::MENU_ITEM)
+        .set_text(6, prop::ITEM_LABEL, "New window")
+        .create(7, nt::MENU_ITEM)
+        .set_text(7, prop::ITEM_LABEL, "New document")
+        .append(5, 6)
+        .append(5, 7)
+        .set(app, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    let events = run(&mut k, &b);
+    assert!(diag_codes(&events).is_empty());
+    let ops = shell_ops(&mut k);
+    let [ServiceOp::JumpList(entries)] = ops.as_slice() else {
+        panic!("one jump list operation, got {ops:?}");
+    };
+    let items: Vec<(u32, &str)> = entries.iter().map(|e| (e.item, e.label.as_str())).collect();
+    assert_eq!(items, [(6, "New window"), (7, "New document")]);
+    // nothing changed: nothing goes out
+    let mut b = Buf::new(2);
+    b.set(app, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(shell_ops(&mut k).is_empty());
+    // an entry of the dock menu changes, without a tray: the tasks follow
+    let mut b = Buf::new(3);
+    b.rec(opcode::DESTROY, 0, 7, 0, 0, [0; 4]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::JumpList(e)] if e.len() == 1 && e[0].item == 6
+    ));
+    // 0 takes the tasks away
+    let mut b = Buf::new(4);
+    b.set(app, prop::APP_DOCK_MENU, 0, [0, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::JumpList(e)] if e.is_empty()
+    ));
+}
+
+#[test]
+fn the_dock_menu_is_reported_as_not_offered_off_windows() {
+    use crate::platform::PlatformInfo;
+    let mut k = Kernel::new(
+        PlatformInfo {
+            platform: enums::platform::MACOS,
             features: 0,
             monitors: false,
         },
@@ -1684,6 +1738,7 @@ fn the_dock_menu_is_reported_as_not_offered() {
         diag_codes(&events),
         [DiagnosticCode::UnsupportedOnPlatform as u32]
     );
+    assert!(shell_ops(&mut k).is_empty());
     // once
     let mut b = Buf::new(2);
     b.set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);

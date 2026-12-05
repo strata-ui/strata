@@ -1,6 +1,7 @@
 //! Shell integration in the kernel (spec 17.5, 07 groups Tray and App): `tray` nodes, the
-//! badge and the recent documents of the app node become platform operations when they
-//! change; tray clicks and menu choices come back as events.
+//! badge, the recent documents and the jump list tasks (`app_dock_menu`) of the app node
+//! become platform operations when they change; tray clicks and menu choices come back as
+//! events.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +32,8 @@ pub(super) struct Shell {
     /// `app_badge_count` and `app_badge_text` as sent last (nothing before the first).
     badge: (u32, String),
     recent: Vec<String>,
+    /// The entries of `app_dock_menu` as sent last (empty before the first).
+    dock: Vec<MenuEntry>,
     /// A command or a load may have changed what the shell shows.
     dirty: bool,
     /// What was reported once already.
@@ -44,7 +47,7 @@ struct Reported {
     platform: bool,
     /// The tray limit.
     limit: bool,
-    /// `app_dock_menu`.
+    /// Off Windows: `app_dock_menu`.
     dock: bool,
 }
 
@@ -131,7 +134,12 @@ impl Kernel {
         if node == NodeId::APP.0 {
             return true;
         }
-        if self.shell.known.is_empty() {
+        // the dock menu's entries are menu nodes too
+        let dock = self
+            .nodes
+            .slot(NodeId::APP)
+            .is_some_and(|app| self.words(app, prop::APP_DOCK_MENU)[0] != 0);
+        if self.shell.known.is_empty() && !dock {
             return false;
         }
         match opcode {
@@ -222,16 +230,26 @@ impl Kernel {
                 ops.push(ServiceOp::RecentDocuments(moved));
             }
             self.shell.recent = recent;
-            // jump list tasks are not offered anywhere yet (spec 17.5)
-            if self.words(app, prop::APP_DOCK_MENU)[0] != 0
-                && !self.shell.reported.dock
-                && self.info.platform != platform::HEADLESS
-            {
+            let menu = self.words(app, prop::APP_DOCK_MENU)[0];
+            if matches!(self.info.platform, platform::WINDOWS | platform::HEADLESS) {
+                // Windows: the jump list's tasks; 0 takes them away again
+                let mut budget = MAX_MENU_ENTRIES;
+                let dock = if menu == 0 {
+                    Vec::new()
+                } else {
+                    self.native_menu(menu, 0, &mut budget)
+                };
+                if dock != self.shell.dock {
+                    ops.push(ServiceOp::JumpList(dock.clone()));
+                    self.shell.dock = dock;
+                }
+            } else if menu != 0 && !self.shell.reported.dock {
+                // the dock menu (macOS) and desktop actions (Linux) have no platform code yet
                 self.shell.reported.dock = true;
                 self.push_load_diag(&super::diag(
                     super::D::UnsupportedOnPlatform,
                     NodeId::APP.0,
-                    "app_dock_menu: jump list and dock menu tasks are not offered yet (spec 17.5)",
+                    "app_dock_menu: dock menu tasks are not offered on this platform yet (spec 17.5)",
                 ));
             }
         }
