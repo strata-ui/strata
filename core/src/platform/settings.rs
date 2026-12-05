@@ -25,7 +25,9 @@ pub struct SystemSettings {
     pub caret_blink_ms: u32,
     /// Longest time between the clicks of a double click, in ms.
     pub double_click_ms: u32,
-    /// Farthest the clicks of a double click may lie apart, in logical px.
+    /// Farthest a later click of a double click may lie from the first, in logical px
+    /// (Windows: half the larger side of the `SM_CXDOUBLECLK` by `SM_CYDOUBLECLK` rectangle,
+    /// which is centred on the first click).
     pub double_click_distance: f32,
     /// Scrollbars overlay the content and hide when idle.
     pub overlay_scrollbars: bool,
@@ -130,7 +132,7 @@ mod windows_impl {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, GetCaretBlinkTime, GetSystemMetrics, RegisterClassW,
-        SM_CXDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
+        SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW, WINDOW_EX_STYLE,
         WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
         WNDCLASSW, WS_POPUP,
@@ -258,11 +260,15 @@ mod windows_impl {
         }
         // SAFETY: a valid metric index; no pointers.
         let width = unsafe { GetSystemMetrics(SM_CXDOUBLECLK) };
+        // SAFETY: a valid metric index; no pointers.
+        let height = unsafe { GetSystemMetrics(SM_CYDOUBLECLK) };
         // SAFETY: no arguments.
         let dpi = unsafe { GetDpiForSystem() };
-        if width > 0 && dpi > 0 {
+        let side = width.max(height);
+        if side > 0 && dpi > 0 {
+            // the rectangle is centred on the first click: half a side away still counts
             #[expect(clippy::cast_precision_loss, reason = "metrics and DPI are small")]
-            let logical = width as f32 * 96.0 / dpi as f32;
+            let logical = side as f32 / 2.0 * 96.0 / dpi as f32;
             s.double_click_distance = logical;
         }
         s.overlay_scrollbars =
