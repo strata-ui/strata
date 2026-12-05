@@ -191,8 +191,9 @@ pub enum Kind {
     Root,
     /// An internal node of a type.
     Node(NodeType),
-    /// A slot placeholder (behaves like a `box`).
-    Slot(usize),
+    /// A slot placeholder with its slot index and node type: a `box`, or a `scroll` with
+    /// `type="scroll"` (a virtual list's rows, spec 21.4 `VirtualList`).
+    Slot(usize, NodeType),
     /// A nested instance of another template of the same file.
     Use(String),
     /// An overlay of the template (spec 21.1, 16): its `OverlayKind` and anchor part.
@@ -583,13 +584,14 @@ fn element(
     let node_type = match &kind {
         Kind::Node(nt) => *nt,
         Kind::Overlay { .. } => NodeType::Overlay,
-        Kind::Root | Kind::Slot(_) | Kind::Use(_) => NodeType::TemplateInstance,
+        Kind::Slot(_, NodeType::Scroll) => NodeType::Scroll,
+        Kind::Root | Kind::Slot(..) | Kind::Use(_) => NodeType::TemplateInstance,
     };
     // a node takes only the settings of its element (`part`, `name`, `use`, overlay's)
     let allowed: &[&str] = match &kind {
         Kind::Root => &[],
         Kind::Node(_) => &["part"],
-        Kind::Slot(_) => &["part", "name"],
+        Kind::Slot(..) => &["part", "name", "type"],
         Kind::Use(_) => &["part", "use"],
         Kind::Overlay { .. } => &["part", "kind", "anchor"],
     };
@@ -654,7 +656,12 @@ fn child(
                 .iter()
                 .position(|s| s == name)
                 .ok_or_else(|| err(c.at, format!("unknown slot `{name}`")))?;
-            Kind::Slot(index)
+            let nt = match c.prop("type").map(|v| v.as_str()) {
+                None | Some(Some("box")) => NodeType::Box,
+                Some(Some("scroll")) => NodeType::Scroll,
+                Some(_) => return Err(err(c.at, "a slot's `type` is `box` or `scroll`")),
+            };
+            Kind::Slot(index, nt)
         }
         "template" => {
             let name = c
@@ -1138,6 +1145,14 @@ template "Checkbox" {
             (
                 "strata-template version=1\ntemplate \"A\" { param \"x\" type=\"u32\" id=5\n root {} }",
                 "0x8000",
+            ),
+            (
+                "strata-template version=1\ntemplate \"A\" { slot \"s\"\n root { node \"slot\" name=\"s\" type=\"text\" } }",
+                "`box` or `scroll`",
+            ),
+            (
+                "strata-template version=1\ntemplate \"A\" { slot \"s\"\n root { node \"slot\" name=\"s\" { set virtual_count=3 } } }",
+                "does not apply",
             ),
         ];
         for (text, want) in cases {

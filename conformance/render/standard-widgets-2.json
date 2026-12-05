@@ -1,0 +1,298 @@
+{
+  "id": "render/standard-widgets-2",
+  "spec": "21-templates-widgets.md#214-standard-widgets",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 60,
+          "kind": "image",
+          "data_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000124944415478da63f8cfc0f01f0c813418000049c809f703d964f10000000049454e44ae426082"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/icon-button.kdl"
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            208,
+            48
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "row"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "gap_column",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_left",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_top",
+          "value": 8
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 10,
+          "id": 33953,
+          "text": "Action"
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 10,
+          "id": 33954,
+          "text": "ghost"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 11,
+          "id": 33953,
+          "text": "Action"
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 11,
+          "id": 33954,
+          "text": "secondary"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 12,
+          "id": 33953,
+          "text": "Action"
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 12,
+          "id": 33954,
+          "text": "primary"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 13,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 13,
+          "id": 33953,
+          "text": "Action"
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 13,
+          "id": 33954,
+          "text": "danger"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 14,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 14,
+          "id": 33953,
+          "text": "Action"
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 14,
+          "id": 33954,
+          "text": "ghost"
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 14,
+          "id": 33955,
+          "value": true
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 33952,
+          "value": 60
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "standard-widgets-2.png",
+    "pixels": [
+      [
+        10,
+        24,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        17,
+        17,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        64,
+        8,
+        [
+          205,
+          205,
+          211,
+          255
+        ]
+      ],
+      [
+        64,
+        24,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        104,
+        24,
+        [
+          80,
+          72,
+          229,
+          255
+        ]
+      ],
+      [
+        144,
+        24,
+        [
+          220,
+          38,
+          38,
+          255
+        ]
+      ],
+      [
+        184,
+        24,
+        [
+          238,
+          240,
+          255,
+          255
+        ]
+      ],
+      [
+        184,
+        8,
+        [
+          80,
+          72,
+          229,
+          255
+        ]
+      ]
+    ]
+  }
+}

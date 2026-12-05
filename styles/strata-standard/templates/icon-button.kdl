@@ -1,0 +1,33 @@
+strata-template version=1
+
+// IconButton (spec 21.4): icon, label (the accessible name, not shown), variant (primary,
+// secondary, ghost, danger), toggled (shown pressed and reported as checked; the app sets it)
+template "IconButton" {
+    role "button"
+    param "icon" type="resource" default=0 id=0x84A0
+    param "label" type="string" default="" id=0x84A1
+    param "variant" type="string" default="ghost" id=0x84A2
+    param "toggled" type="bool" default=#false id=0x84A3
+    param "disabled" type="bool" default=#false id=0xC012
+    behavior "focusable"
+    behavior "press"
+
+    root {
+        set align_items="center" justify_content="center" width="32px" height="32px"
+        set corner_radius="token(radius/md)" border_color="token(border/strong)" cursor="pointer"
+        set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+        set checked="true" when="toggled"
+        bind disabled="disabled" label="label"
+        bind background_color="toggled ? token(accent/subtle) : (variant == 'primary' ? (pressed ? token(accent/pressed) : (hover ? token(accent/hover) : token(accent/default))) : (variant == 'danger' ? token(danger/solid) : (pressed ? token(bg/pressed) : (hover ? token(bg/hover) : (variant == 'ghost' ? alpha(token(bg/surface), 0) : token(bg/surface))))))"
+        bind border_width="variant == 'secondary' || toggled ? 1 : 0"
+        bind border_color="toggled ? token(accent/default) : token(border/strong)"
+        bind opacity="disabled ? 0.5 : 1"
+        transition "background_color" duration=100 easing="standard"
+
+        node "image" part="icon" {
+            set width="16px" height="16px"
+            bind image="icon"
+            bind display="icon != 0 ? 'flex' : 'none'"
+        }
+    }
+}
