@@ -1479,6 +1479,108 @@ fn window_geometry_names_the_display_the_platform_reports() {
 }
 
 #[test]
+fn window_geometry_keeps_the_display_of_the_normal_geometry() {
+    use crate::platform::PlatformEvent;
+    use enums::window_state;
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    // normal on the first display, then maximized and moved onto the second
+    let blob = geometry_after(
+        &mut k,
+        &[
+            PlatformEvent::Moved(1, [100.0, 100.0]),
+            PlatformEvent::DisplayChanged(1, 1),
+            PlatformEvent::StateChanged(1, window_state::MAXIMIZED),
+            PlatformEvent::DisplayChanged(1, 2),
+        ],
+    );
+    assert_eq!(blob_display(&blob), 1);
+    // normal again on the second display: no display change, but a normal move
+    k.platform_event(PlatformEvent::StateChanged(1, window_state::NORMAL));
+    k.platform_event(PlatformEvent::Moved(1, [1060.0, 50.0]));
+    let mut e = Event::new(event_type::QUERY_RESULT);
+    k.window_geometry_query(1, &mut e);
+    assert_eq!(blob_display(&e.data.unwrap().bytes), 2);
+}
+
+#[test]
+fn restored_geometry_names_its_display_until_the_platform_reports() {
+    use crate::platform::PlatformEvent;
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    // a blob for the first display, taken while the window was there
+    let on_first = geometry_after(
+        &mut k,
+        &[
+            PlatformEvent::Moved(1, [100.0, 100.0]),
+            PlatformEvent::DisplayChanged(1, 1),
+        ],
+    );
+    assert_eq!(blob_display(&on_first), 1);
+    // reported on the second display, then closed
+    k.platform_event(PlatformEvent::Moved(1, [1060.0, 50.0]));
+    k.platform_event(PlatformEvent::DisplayChanged(1, 2));
+    k.close_window(1);
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    let [offset, len] = b.data(&on_first);
+    b.rec(
+        opcode::WINDOW_RESTORE_GEOMETRY,
+        0,
+        1,
+        0,
+        0,
+        [offset, len, 0, 0],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    let mut query = Event::new(event_type::QUERY_RESULT);
+    k.window_geometry_query(1, &mut query);
+    assert_eq!(blob_display(&query.data.unwrap().bytes), 1);
+}
+
+#[test]
+fn a_move_to_the_restored_position_keeps_the_restored_display() {
+    use crate::platform::PlatformEvent;
+    let mut first = kernel();
+    first.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    let on_first = geometry_after(
+        &mut first,
+        &[
+            PlatformEvent::Moved(1, [100.0, 100.0]),
+            PlatformEvent::DisplayChanged(1, 1),
+        ],
+    );
+    // open on the second display, restored onto the first: the platform moves the
+    // window before it reports the display change
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    let on_second = geometry_after(
+        &mut k,
+        &[
+            PlatformEvent::Moved(1, [1060.0, 50.0]),
+            PlatformEvent::DisplayChanged(1, 2),
+        ],
+    );
+    assert_eq!(blob_display(&on_second), 2);
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    let [offset, len] = b.data(&on_first);
+    b.rec(
+        opcode::WINDOW_RESTORE_GEOMETRY,
+        0,
+        1,
+        0,
+        0,
+        [offset, len, 0, 0],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(PlatformEvent::Moved(1, [100.0, 100.0]));
+    let mut query = Event::new(event_type::QUERY_RESULT);
+    k.window_geometry_query(1, &mut query);
+    assert_eq!(blob_display(&query.data.unwrap().bytes), 1);
+}
+
+#[test]
 fn restored_positions_carry_the_target_display_scale() {
     use crate::platform::{PlatformEvent, WindowOp};
     let restore = |k: &mut Kernel, blob: &[u8]| {

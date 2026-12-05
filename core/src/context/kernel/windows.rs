@@ -30,9 +30,11 @@ pub(super) struct WindowModel {
     /// normal state (spec 09.3 `window_geometry`).
     pub(super) position: Option<[f32; 2]>,
     pub(super) size: Option<[f32; 2]>,
-    /// The display the platform reported the window on last; `None` before a report or
-    /// when the platform does not know it.
+    /// The display of the normal geometry above: the one the platform reported the window
+    /// on while it was normal; `None` before a report or when the platform does not know it.
     pub(super) display: Option<u32>,
+    /// The display the platform reported the window on last, in any state.
+    pub(super) on_display: Option<u32>,
     /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync, with the [`field`] bits
     /// of it that no later property change replaced.
     pub(super) restore: Option<(super::displays::Geometry, u32)>,
@@ -443,7 +445,14 @@ impl Kernel {
             }
             PlatformEvent::DisplayChanged(window, display) => {
                 if let Some(m) = self.windows.get_mut(&window).filter(|m| m.open) {
-                    m.display = (display != 0).then_some(display);
+                    m.on_display = (display != 0).then_some(display);
+                    // a maximized or full-screen window moved elsewhere keeps the display
+                    // of its normal geometry (spec 09.3 `window_geometry`)
+                    if m.state
+                        .is_none_or(|s| s == crate::schema::enums::window_state::NORMAL)
+                    {
+                        m.display = m.on_display;
+                    }
                 }
                 return;
             }
@@ -551,7 +560,12 @@ impl Kernel {
         {
             match ev {
                 PlatformEvent::Resized(_, size, _) => m.size = Some(size),
-                PlatformEvent::Moved(_, pos) => m.position = Some(pos),
+                PlatformEvent::Moved(_, pos) => {
+                    m.position = Some(pos);
+                    // a window made normal again on the display it was maximized on
+                    // reports no display change
+                    m.display = m.on_display;
+                }
                 _ => {}
             }
         }

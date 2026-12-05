@@ -290,8 +290,13 @@ fn finite2(v: [f32; 2]) -> Option<[f64; 2]> {
 /// macOS has one logical desktop in points and winit turns physical px back into points
 /// with the window's current scale, so there the logical position is already right.
 fn position(spec: &WindowSpec) -> Option<Position> {
-    let [x, y] = finite2(spec.position)?;
-    Some(match spec.position_scale {
+    position_at(spec.position, spec.position_scale)
+}
+
+/// [`position`] of `position` with the target display's `scale`, `None` for a window's own.
+fn position_at(position: [f32; 2], scale: Option<f32>) -> Option<Position> {
+    let [x, y] = finite2(position)?;
+    Some(match scale {
         Some(scale) if !cfg!(target_os = "macos") && scale.is_finite() && scale > 0.0 => {
             let scale = f64::from(scale);
             PhysicalPosition::new((x * scale).round(), (y * scale).round()).into()
@@ -1244,5 +1249,29 @@ impl ApplicationHandler for State {
                 self.badge_window(id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_positions_are_physical_px_of_the_target_display() {
+        let logical = Some(LogicalPosition::new(1060.0, 50.0).into());
+        let expected = if cfg!(target_os = "macos") {
+            logical
+        } else {
+            Some(PhysicalPosition::new(2120.0, 100.0).into())
+        };
+        assert_eq!(position_at([1060.0, 50.0], Some(2.0)), expected);
+        assert_eq!(position_at([1060.0, 50.0], None), logical);
+        // no usable scale: the window's own logical px
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(position_at([1060.0, 50.0], Some(scale)), logical);
+        }
+        // no usable position: the platform places the window
+        assert_eq!(position_at([f32::NAN, 50.0], Some(2.0)), None);
+        assert_eq!(position_at([1060.0, f32::INFINITY], None), None);
     }
 }

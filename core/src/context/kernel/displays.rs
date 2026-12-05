@@ -258,6 +258,8 @@ impl Kernel {
                 "WINDOW_RESTORE_GEOMETRY: not a geometry blob of window_geometry",
             )
         })?;
+        // the display the restored position belongs to; `None` lets the position decide
+        let mut target = None;
         if let Some(list) = &self.monitors {
             let bits = |b: [f32; 4]| b.map(f32::to_bits);
             // the position is in logical px of the target display's scale; the platform
@@ -266,17 +268,20 @@ impl Kernel {
                 // its display is still there and unchanged: as saved
                 Some(m) if bits(m.bounds) == bits(g.display_bounds) => {
                     g.target_scale = Some(m.scale);
+                    target = Some(m.id);
                 }
                 // the display changed (resolution, arrangement): kept inside it
                 Some(m) => {
                     g = fit_into(g, m.work_area);
                     g.target_scale = Some(m.scale);
+                    target = Some(m.id);
                 }
                 // spec 06: gone, so fully onto the primary display
                 None => {
                     if let Some(primary) = list.iter().find(|m| m.primary) {
                         g = fit_into(g, primary.work_area);
                         g.target_scale = Some(primary.scale);
+                        target = Some(primary.id);
                     }
                 }
             }
@@ -291,6 +296,10 @@ impl Kernel {
             model.size = Some(g.size);
             if g.position.iter().all(|p| p.is_finite()) {
                 model.position = Some(g.position);
+                // the restored position names its display until the platform reports;
+                // also for the next normal move, which brings no display change of its own
+                model.display = target;
+                model.on_display = target;
             }
         }
         Ok(())
