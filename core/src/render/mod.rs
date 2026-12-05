@@ -480,6 +480,7 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
         settings,
         scale,
         nesting: 0,
+        budget: OFFSCREEN_BUDGET_FRAMES * u64::from(width) * u64::from(height),
     };
     draw_items(&mut ctx, &mut resources, &scene.items, base, &mut pass);
     ctx.flush();
@@ -497,7 +498,8 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
 /// What drawing a list of items needs besides the render context.
 struct Pass<'a> {
     cache: &'a mut ImageCache,
-    /// Frame size in device pixels.
+    /// Size of the target drawn into in device pixels: the frame, or the pixmap of an
+    /// offscreen.
     width: u16,
     height: u16,
     settings: RenderSettings,
@@ -505,11 +507,82 @@ struct Pass<'a> {
     scale: f64,
     /// Blurred layers the items lie in.
     nesting: usize,
+    /// Offscreen pixels the rest of the frame may still take (see [`OFFSCREEN_BUDGET_FRAMES`]).
+    budget: u64,
 }
 
-/// Blurred layers inside blurred layers drawn apart at most; deeper ones are drawn unblurred
-/// (rule N6: each takes a frame-sized pixmap).
+impl Pass<'_> {
+    /// The whole target.
+    fn whole(&self) -> Region {
+        Region {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// The pixels of the target that `bounds` (device space) touches; `None` when none.
+    fn region(&self, bounds: kurbo::Rect) -> Option<Region> {
+        // not finite edges reach the target's edges
+        let x0 = bounds.x0.floor().max(0.0);
+        let y0 = bounds.y0.floor().max(0.0);
+        let x1 = bounds.x1.ceil().min(f64::from(self.width));
+        let y1 = bounds.y1.ceil().min(f64::from(self.height));
+        if !(x0 < x1 && y0 < y1) {
+            return None;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "whole numbers held to 0..=the target's size"
+        )]
+        let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(|v| v as u16);
+        Some(Region {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
+    }
+
+    /// Takes `pixels` from the budget; `false`, taking nothing, when too few are left.
+    fn spend(&mut self, pixels: u64) -> bool {
+        match self.budget.checked_sub(pixels) {
+            Some(left) => {
+                self.budget = left;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// A rectangle of device pixels inside the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Region {
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+}
+
+impl Region {
+    fn pixels(self) -> u64 {
+        u64::from(self.width) * u64::from(self.height)
+    }
+}
+
+/// Blurred layers inside blurred layers drawn apart at most; deeper ones are drawn unblurred.
+/// This bounds the recursion; [`OFFSCREEN_BUDGET_FRAMES`] bounds the memory (rule N6).
 const MAX_BLUR_NESTING: usize = 2;
+
+/// Offscreen pixels one frame may take, in frames: each blurred layer (frame-sized), each
+/// shadow of a smoothed shape (its bounds and the blur's reach) and each mask (frame-sized)
+/// stays in memory until the frame is rendered (rule N6: memory bounded per frame). Past the
+/// budget, blurred layers are drawn unblurred, smoothed shadows with circular corners and
+/// masked layers without their mask.
+const OFFSCREEN_BUDGET_FRAMES: u64 = 4;
 
 /// Draws `items` on top of the transform `base`. Layers the items leave open are closed at the
 /// end (rule N6: the scene never leaves one open, but the renderer stays total).
@@ -591,13 +664,18 @@ fn draw_items(
                 push_effect(ctx, pass, effect, outer);
                 depth += 1;
                 // spec 14.2: the layer's content is drawn apart, blurred and then composited
-                if effect.blur > 0.0 && pass.nesting < MAX_BLUR_NESTING {
+                let whole = pass.whole();
+                if effect.blur > 0.0
+                    && pass.nesting < MAX_BLUR_NESTING
+                    && whole.pixels() > 0
+                    && pass.spend(whole.pixels())
+                {
                     let end = layer_end(items, i);
                     pass.nesting += 1;
-                    let mut pixmap = offscreen(pass, &items[i..end], outer);
+                    let mut pixmap = offscreen(pass, &items[i..end], outer, whole);
                     pass.nesting -= 1;
                     blur(&mut pixmap, f64::from(effect.blur) * linear_scale(outer));
-                    draw_pixmap(ctx, pixmap, outer);
+                    draw_pixmap(ctx, pixmap, whole, outer);
                     // the matching Pop ends the layer
                     i = end;
                 }
@@ -655,34 +733,23 @@ fn draw_items(
                 smoothing,
                 std_dev,
                 color,
-            } if *smoothing > 0.0 => {
-                let outer = transforms.last().copied().unwrap_or(base);
-                smooth_shadow(
-                    ctx,
-                    pass,
-                    outer,
-                    (*rect, *radius, *smoothing),
-                    *std_dev,
-                    *color,
-                );
-            }
-            Item::Shadow {
-                rect,
-                radius,
-                std_dev,
-                color,
-                ..
             } => {
-                let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
-                let r = kurbo::Rect::new(
-                    x0,
-                    y0,
-                    x0 + f64::from(rect.width),
-                    y0 + f64::from(rect.height),
-                );
-                ctx.set_fill_rule(Fill::NonZero);
-                ctx.set_paint(paint(*color));
-                ctx.fill_blurred_rounded_rect(&r, *radius, *std_dev);
+                // square corners cannot be smoothed: the exact blurred rectangle is drawn
+                let smoothed = *smoothing > 0.0
+                    && *radius > 0.0
+                    && smooth_shadow(
+                        ctx,
+                        pass,
+                        transforms.last().copied().unwrap_or(base),
+                        (*rect, *radius, *smoothing),
+                        *std_dev,
+                        *color,
+                    );
+                if !smoothed {
+                    ctx.set_fill_rule(Fill::NonZero);
+                    ctx.set_paint(paint(*color));
+                    ctx.fill_blurred_rounded_rect(&kurbo_rect(*rect), *radius, *std_dev);
+                }
             }
             Item::Path(p) => {
                 let outer = transforms.last().copied().unwrap_or(base);
@@ -721,22 +788,30 @@ fn layer_end(items: &[Item], from: usize) -> usize {
     items.len()
 }
 
-/// Draws `items` into a transparent pixmap of the frame's size, under the transform `outer`.
-fn offscreen(pass: &mut Pass<'_>, items: &[Item], outer: Affine) -> Pixmap {
-    let mut ctx = RenderContext::new_with(pass.width, pass.height, pass.settings);
+/// Draws `items` under the transform `outer` into a transparent pixmap that holds the pixels
+/// `region` of the target.
+fn offscreen(pass: &mut Pass<'_>, items: &[Item], outer: Affine, region: Region) -> Pixmap {
+    let shifted = Affine::translate((-f64::from(region.x), -f64::from(region.y))) * outer;
+    let mut ctx = RenderContext::new_with(region.width, region.height, pass.settings);
     let mut resources = Resources::new();
-    ctx.set_transform(outer);
-    draw_items(&mut ctx, &mut resources, items, outer, pass);
+    ctx.set_transform(shifted);
+    let target = (pass.width, pass.height);
+    (pass.width, pass.height) = (region.width, region.height);
+    draw_items(&mut ctx, &mut resources, items, shifted, pass);
+    (pass.width, pass.height) = target;
     ctx.flush();
-    let mut pixmap = Pixmap::new(pass.width, pass.height);
+    let mut pixmap = Pixmap::new(region.width, region.height);
     ctx.render(&mut pixmap, &mut resources);
     pixmap
 }
 
-/// Draws a pixmap of the frame's size over the frame, pixel for pixel.
-fn draw_pixmap(ctx: &mut RenderContext, pixmap: Pixmap, outer: Affine) {
+/// Draws a pixmap from [`offscreen`] over the pixels `region` of the target, pixel for pixel.
+fn draw_pixmap(ctx: &mut RenderContext, pixmap: Pixmap, region: Region, outer: Affine) {
     let (w, h) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
-    ctx.set_transform(Affine::IDENTITY);
+    ctx.set_transform(Affine::translate((
+        f64::from(region.x),
+        f64::from(region.y),
+    )));
     ctx.reset_paint_transform();
     ctx.set_paint(vello_cpu::Image {
         image: ImageSource::Pixmap(Arc::new(pixmap)),
@@ -765,16 +840,33 @@ fn push_effect(ctx: &mut RenderContext, pass: &mut Pass<'_>, effect: &Effect, ou
     let clip = effect.clip.as_ref().and_then(|(data, [x, y])| {
         parse_path(data).map(|p| Affine::translate((f64::from(*x), f64::from(*y))) * p)
     });
-    // the mask image stretched over the border box, in device pixels
-    let mask = effect.mask.as_ref().map(|(image, rect)| {
-        let draw = Item::Image {
-            image: image.clone(),
-            dest: *rect,
-            clip: *rect,
-            smooth: true,
-            tint: None,
-        };
-        Mask::new_alpha(&offscreen(pass, &[draw], outer))
+    // the mask image stretched over the border box, in device pixels; the renderer takes only
+    // masks of the target's size, so only the box is drawn and copied into one
+    let whole = pass.whole();
+    let mask = effect.mask.as_ref().and_then(|(image, rect)| {
+        if whole.pixels() == 0 || !pass.spend(whole.pixels()) {
+            // past the budget: drawn without the mask
+            return None;
+        }
+        let mut alpha = vec![0u8; usize::from(whole.width) * usize::from(whole.height)];
+        if let Some(region) = pass.region(outer.transform_rect_bbox(kurbo_rect(*rect))) {
+            let draw = Item::Image {
+                image: image.clone(),
+                dest: *rect,
+                clip: *rect,
+                smooth: true,
+                tint: None,
+            };
+            let pixmap = offscreen(pass, &[draw], outer, region);
+            let rows = pixmap.data().chunks_exact(usize::from(region.width));
+            for (y, row) in (usize::from(region.y)..).zip(rows) {
+                let at = y * usize::from(whole.width) + usize::from(region.x);
+                for (a, p) in alpha[at..at + row.len()].iter_mut().zip(row) {
+                    *a = p.a;
+                }
+            }
+        }
+        Some(Mask::from_parts(alpha, whole.width, whole.height))
     });
     ctx.set_fill_rule(Fill::NonZero);
     ctx.push_layer(
@@ -811,8 +903,9 @@ fn blend(mode: u32) -> Option<BlendMode> {
 }
 
 /// An outer shadow of a smoothed shape (`rect`, `radius`, `smoothing`): the renderer's
-/// blurred rounded rectangle knows only circular corners, so the shape is filled apart and
-/// blurred with [`blur`].
+/// blurred rounded rectangle knows only circular corners, so the shape is filled apart, in
+/// its bounds and the blur's reach, and blurred with [`blur`]. `false`, drawing nothing,
+/// when the offscreen budget is used up: the caller then draws circular corners.
 fn smooth_shadow(
     ctx: &mut RenderContext,
     pass: &mut Pass<'_>,
@@ -820,18 +913,47 @@ fn smooth_shadow(
     (rect, radius, smoothing): (Rect, f32, f32),
     std_dev: f32,
     color: Color,
-) {
+) -> bool {
     if rect.width <= 0.0 || rect.height <= 0.0 {
-        return;
+        return true;
+    }
+    let sigma = f64::from(std_dev) * linear_scale(outer);
+    let bounds = outer
+        .transform_rect_bbox(kurbo_rect(rect))
+        .inflate(blur_reach(sigma), blur_reach(sigma));
+    let Some(region) = pass.region(bounds) else {
+        // nothing of it reaches the target
+        return true;
+    };
+    if !pass.spend(region.pixels()) {
+        return false;
     }
     let shape = Shape {
         rect,
         radii: fit_radii(rect, [radius; 4]).map(|r| [r, r]),
         smoothing,
     };
-    let mut pixmap = offscreen(pass, &[Item::Fill(shape, color)], outer);
-    blur(&mut pixmap, f64::from(std_dev) * linear_scale(outer));
-    draw_pixmap(ctx, pixmap, outer);
+    let mut pixmap = offscreen(pass, &[Item::Fill(shape, color)], outer, region);
+    blur(&mut pixmap, sigma);
+    draw_pixmap(ctx, pixmap, region, outer);
+    true
+}
+
+/// A layout rectangle as the renderer's.
+fn kurbo_rect(r: Rect) -> kurbo::Rect {
+    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+    kurbo::Rect::new(x0, y0, x0 + f64::from(r.width), y0 + f64::from(r.height))
+}
+
+/// How far [`blur`] with `sigma` spreads a pixel, in device pixels: its three boxes are at
+/// most `d + 1` long each, so pixels farther than that from the content stay transparent
+/// and the content blurs as in a pixmap of any larger size.
+fn blur_reach(sigma: f64) -> f64 {
+    if sigma.is_finite() && sigma > 0.0 {
+        3.0 * ((sigma * BOX_PER_SIGMA + 0.5).floor() + 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Box length per standard deviation for three box blurs that approximate a Gaussian

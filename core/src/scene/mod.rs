@@ -829,10 +829,12 @@ fn shadows(shape: Shape, widths: [f32; 4], list: &[u8]) -> (Vec<Item>, Vec<Item>
             width: (r.width + 2.0 * spread).max(0.0),
             height: (r.height + 2.0 * spread).max(0.0),
         };
+        let radius = spread_radius(radius, spread);
         outer.push(Item::Shadow {
             rect,
-            radius: spread_radius(radius, spread),
-            smoothing: shape.smoothing,
+            radius,
+            // square corners cannot be smoothed
+            smoothing: if radius > 0.0 { shape.smoothing } else { 0.0 },
             std_dev,
             color: ink,
         });

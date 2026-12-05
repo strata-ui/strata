@@ -408,3 +408,157 @@ fn smoothed_corners_cut_more_than_circular_ones() {
         .max();
     assert!(most <= Some(1), "{most:?}");
 }
+
+fn shadow(rect: Rect, radius: f32, smoothing: f32) -> Item {
+    Item::Shadow {
+        rect,
+        radius,
+        smoothing,
+        std_dev: 2.0,
+        color: [0.0, 0.0, 0.0, 1.0],
+    }
+}
+
+fn pass(cache: &mut ImageCache, width: u16, height: u16) -> Pass<'_> {
+    Pass {
+        cache,
+        width,
+        height,
+        settings: RenderSettings {
+            level: Level::fallback(),
+            num_threads: 0,
+        },
+        scale: 1.0,
+        nesting: 0,
+        budget: u64::MAX,
+    }
+}
+
+/// A smoothed shadow is blurred in its bounds and the blur's reach only: every pixel comes
+/// out as if the whole target had been blurred, also where the bounds meet the target's edge.
+#[test]
+fn a_shadow_blurred_in_its_bounds_matches_one_blurred_in_the_whole_target() {
+    let mut cache = ImageCache::default();
+    let mut pass = pass(&mut cache, 80, 60);
+    let shape = Shape {
+        radii: [[6.0; 2]; 4],
+        smoothing: 0.6,
+        ..rect(-4.0, 20.0, 30.0, 20.0)
+    };
+    let items = [Item::Fill(shape, [0.0, 0.0, 0.0, 1.0])];
+    let sigma = 2.0;
+    let whole = pass.whole();
+    let mut all = offscreen(&mut pass, &items, Affine::IDENTITY, whole);
+    blur(&mut all, sigma);
+    let bounds = kurbo_rect(shape.rect).inflate(blur_reach(sigma), blur_reach(sigma));
+    let region = pass.region(bounds).unwrap_or(whole);
+    assert!(region.pixels() < whole.pixels(), "{region:?}");
+    assert_eq!((region.x, region.y), (0, 5));
+    let mut part = offscreen(&mut pass, &items, Affine::IDENTITY, region);
+    blur(&mut part, sigma);
+    for y in 0..60u16 {
+        for x in 0..80u16 {
+            let inside = (region.x..region.x + region.width).contains(&x)
+                && (region.y..region.y + region.height).contains(&y);
+            let expected = all.sample(x, y);
+            let got = if inside {
+                part.sample(x - region.x, y - region.y)
+            } else {
+                vello_cpu::color::PremulRgba8::from_u32(0)
+            };
+            assert_eq!(got, expected, "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn regions_are_rounded_out_and_cut_to_the_target() {
+    let mut cache = ImageCache::default();
+    let pass = pass(&mut cache, 50, 40);
+    let r = |x0, y0, x1, y1| pass.region(kurbo::Rect::new(x0, y0, x1, y1));
+    let region = |x, y, width, height| Region {
+        x,
+        y,
+        width,
+        height,
+    };
+    assert_eq!(r(2.5, 3.2, 10.1, 9.0), Some(region(2, 3, 9, 6)));
+    assert_eq!(r(-20.0, -5.0, 80.0, 90.0), Some(region(0, 0, 50, 40)));
+    assert_eq!(r(60.0, 0.0, 70.0, 10.0), None);
+    assert_eq!(r(5.0, 5.0, 5.0, 9.0), None);
+    assert_eq!(r(f64::NAN, 0.0, 10.0, f64::NAN), Some(region(0, 0, 10, 40)));
+}
+
+/// Square corners cannot be smoothed: such a shadow is the exact blurred rectangle.
+#[test]
+fn a_smoothed_shadow_without_radius_is_the_blurred_rectangle() {
+    let r = rect(10.0, 10.0, 20.0, 15.0).rect;
+    let a = draw(
+        &Scene {
+            items: vec![shadow(r, 0.0, 0.6)],
+        },
+        40,
+        40,
+        1.0,
+        [1.0; 4],
+    );
+    let b = draw(
+        &Scene {
+            items: vec![shadow(r, 0.0, 0.0)],
+        },
+        40,
+        40,
+        1.0,
+        [1.0; 4],
+    );
+    assert_eq!(a, b);
+}
+
+/// Rule N6: offscreen pixels are bounded per frame. Past the budget smoothed shadows get
+/// circular corners and blurred layers are drawn unblurred.
+#[test]
+fn past_the_offscreen_budget_effects_fall_back() {
+    // each shadow's bounds and reach cover the whole 20 x 20 frame: four fit the budget
+    let r = rect(2.0, 2.0, 16.0, 16.0).rect;
+    let shadows = |last: f32| Scene {
+        items: (0..5)
+            .map(|i| shadow(r, 6.0, if i == 4 { last } else { 0.6 }))
+            .collect(),
+    };
+    assert_eq!(
+        draw(&shadows(0.6), 20, 20, 1.0, [1.0; 4]),
+        draw(&shadows(0.0), 20, 20, 1.0, [1.0; 4])
+    );
+    // within the budget the corners are smoothed
+    let one = |smoothing| Scene {
+        items: vec![shadow(r, 6.0, smoothing)],
+    };
+    assert_ne!(
+        draw(&one(0.6), 20, 20, 1.0, [1.0; 4]),
+        draw(&one(0.0), 20, 20, 1.0, [1.0; 4])
+    );
+
+    let layer = |blurred: bool| {
+        let mut items = vec![if blurred {
+            effect(1.5, blend_mode::NORMAL, None)
+        } else {
+            Item::Push {
+                opacity: 1.0,
+                clip: None,
+            }
+        }];
+        items.push(Item::Fill(
+            rect(4.0, 4.0, 12.0, 12.0),
+            [0.0, 0.0, 0.0, 0.25],
+        ));
+        items.push(Item::Pop);
+        items
+    };
+    let layers = |last: bool| Scene {
+        items: (0..5).flat_map(|i| layer(i < 4 || last)).collect(),
+    };
+    assert_eq!(
+        draw(&layers(true), 20, 20, 1.0, [1.0; 4]),
+        draw(&layers(false), 20, 20, 1.0, [1.0; 4])
+    );
+}

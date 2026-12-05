@@ -544,4 +544,10 @@ fn corner_smoothing_reaches_the_shape_its_inner_shape_and_shadows() {
     assert!(
         matches!(build(&t, 1).items[1], Item::Fill(shape, _) if shape.smoothing.to_bits() == 0)
     );
+    // square corners cannot be smoothed: the shadow is a plain blurred rectangle
+    t.set(2, prop::CORNER_SMOOTHING, [0.6, 0.0, 0.0, 0.0])
+        .set(2, prop::CORNER_RADIUS, [0.0; 4]);
+    assert!(
+        matches!(build(&t, 1).items[0], Item::Shadow { smoothing, .. } if smoothing.to_bits() == 0)
+    );
 }
