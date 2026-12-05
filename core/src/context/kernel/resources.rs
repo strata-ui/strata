@@ -201,7 +201,10 @@ impl Kernel {
             self.text_font_removed(r.node);
         }
         // nodes that still use it behave as with resource 0
-        let was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
+        let was_image = matches!(
+            entry.state,
+            State::Ready(Loaded::Image(..) | Loaded::Path(_))
+        );
         self.resource_changed(r.node, was_image);
         Ok(())
     }
@@ -312,9 +315,10 @@ impl Kernel {
                 self.layout_touch(slot, Some(prop::IMAGE));
             }
         }
-        // image fills of `background` (spec 04.4) are not tracked per node: an image that
-        // became ready, changed or went away draws every window again
-        if was_image || self.resource_image(id).is_some() {
+        // image fills of `background` (spec 04.4), masks and clip paths are not tracked per
+        // node: an image or path that became ready, changed or went away draws every window
+        // again
+        if was_image || self.resource_image(id).is_some() || self.resource_path(id).is_some() {
             self.repaint.extend(self.windows.keys().copied());
         }
     }
@@ -372,7 +376,10 @@ impl Kernel {
                 let template = matches!(loaded, Loaded::Template(_));
                 let mut was_image = false;
                 if let Some(entry) = self.resources.entries.get_mut(&done.id) {
-                    was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
+                    was_image = matches!(
+                        entry.state,
+                        State::Ready(Loaded::Image(..) | Loaded::Path(_))
+                    );
                     entry.state = State::Ready(loaded);
                 }
                 self.events.push(e);
@@ -481,7 +488,10 @@ impl Kernel {
         }
         let mut was_image = false;
         if let Some(entry) = self.resources.entries.get_mut(&id) {
-            was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
+            was_image = matches!(
+                entry.state,
+                State::Ready(Loaded::Image(..) | Loaded::Path(_))
+            );
             entry.state = State::Failed;
         }
         // a ready image that failed now draws as resource 0 (spec 05.6)
@@ -531,6 +541,14 @@ impl Kernel {
     pub(super) fn resource_image(&self, id: u32) -> Option<&Image> {
         match &self.resources.entries.get(&id)?.state {
             State::Ready(Loaded::Image(img, _)) => Some(img),
+            _ => None,
+        }
+    }
+
+    /// The SVG path data of a ready `path` resource (`clip_path`).
+    pub(super) fn resource_path(&self, id: u32) -> Option<&Arc<str>> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Path(p)) => Some(p),
             _ => None,
         }
     }

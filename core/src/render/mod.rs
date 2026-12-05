@@ -8,17 +8,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{self, Affine};
-use vello_cpu::peniko::{ColorStop, ColorStops, Fill, Gradient};
+use vello_cpu::peniko::{BlendMode, ColorStop, ColorStops, Compose, Fill, Gradient, Mix};
 
 use vello_cpu::peniko::{Extend, ImageAlphaType, ImageQuality, ImageSampler};
 use vello_cpu::{
-    ImageSource, Level, PixelMetadata, Pixmap, RenderContext, RenderSettings, Resources, Tint,
-    TintMode,
+    ImageSource, Level, Mask, PixelMetadata, Pixmap, RenderContext, RenderSettings, Resources,
+    Tint, TintMode,
 };
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::scene::{Color, Item, Paint, PathDraw, Scene, Shape, Stop, inner};
+use crate::scene::{Color, Effect, Item, Paint, PathDraw, Scene, Shape, Stop, fit_radii, inner};
 
 /// Rendered pixels: sRGB, RGBA8, rows top to bottom. Kept premultiplied as the renderer
 /// produces them; presenting over an opaque background needs nothing else, and straight alpha
@@ -56,6 +56,9 @@ const KAPPA: f64 = 0.552_284_749_830_793_4;
 /// radius to half the shorter side, which would undo the CSS overlap rule of the scene; plain
 /// arithmetic also keeps the result the same on every platform (no `sin`, `cos`).
 fn path(shape: Shape) -> kurbo::BezPath {
+    if shape.smoothing > 0.0 {
+        return smooth_path(shape);
+    }
     let r = shape.rect;
     let (x0, y0) = (f64::from(r.x), f64::from(r.y));
     let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
@@ -105,6 +108,142 @@ fn path(shape: Shape) -> kurbo::BezPath {
     );
     p.close_path();
     p
+}
+
+/// One smoothed corner of radius 1 (spec 14.1 `corner_smoothing`), as Figma smooths corners:
+/// a circular arc of `90 (1 - s)` degrees between two cubic curves that run out along the edges,
+/// so the corner reaches `1 + s` along each edge. Returns that reach and the three curves'
+/// control points from `(0, 0)` on the first edge to `(1 + s, 1 + s)` on the second, with `u`
+/// along the first edge towards the corner and `v` along the second edge away from it. Plain
+/// arithmetic and the scene's fixed sine, so every platform gets the same bits.
+fn smooth_corner(smoothing: f64) -> (f64, [(f64, f64); 9]) {
+    use crate::scene::sin_cos_deg;
+    let tan = |deg: f64| {
+        let (sin, cos) = sin_cos_deg(deg);
+        sin / cos
+    };
+    let reach = 1.0 + smoothing;
+    let arc = 90.0 * (1.0 - smoothing);
+    let arc_len = sin_cos_deg(arc / 2.0).0 * std::f64::consts::SQRT_2;
+    // the curves meet the arc at this angle to the edge
+    let beta = 45.0 * smoothing;
+    let (sin_b, cos_b) = sin_cos_deg(beta);
+    // the last part of each curve: along the edge and across it
+    let bend_along = tan(beta / 2.0) * cos_b;
+    let bend_across = bend_along * sin_b / cos_b;
+    // the first part splits the rest 2 : 1 between the curve's first two handles
+    let third = (reach - arc_len - bend_along - bend_across) / 3.0;
+    let first = 2.0 * third;
+    // a circular arc as one cubic: handles of 4/3 tan(angle / 4)
+    let handle = 4.0 / 3.0 * tan(arc / 4.0);
+    let start = (first + third + bend_along, bend_across);
+    let end = (start.0 + arc_len, start.1 + arc_len);
+    (
+        reach,
+        [
+            (first, 0.0),
+            (first + third, 0.0),
+            start,
+            (start.0 + handle * cos_b, start.1 + handle * sin_b),
+            (end.0 - handle * sin_b, end.1 - handle * cos_b),
+            end,
+            (end.0 + bend_across, end.1 + bend_along),
+            (end.0 + bend_across, end.1 + third + bend_along),
+            (end.0 + bend_across, end.1 + first + third + bend_along),
+        ],
+    )
+}
+
+/// The outline of a shape with smoothed corners (spec 14.1): each corner is
+/// [`smooth_corner`] scaled by its radii, elliptical corners per axis. A corner's smoothing is
+/// reduced until it fits its share of both edges (shared with the neighbors by radius).
+fn smooth_path(shape: Shape) -> kurbo::BezPath {
+    let rect = shape.rect;
+    let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
+    let (w, h) = (f64::from(rect.width), f64::from(rect.height));
+    let (x1, y1) = (x0 + w, y0 + h);
+    let [tl, tr, br, bl] = shape.radii.map(|c| c.map(f64::from));
+    let smoothing = f64::from(shape.smoothing.clamp(0.0, 1.0));
+    let share = |side: f64, r: f64, other: f64| {
+        if r + other > 0.0 {
+            side * r / (r + other)
+        } else {
+            0.0
+        }
+    };
+    // clockwise from the top left: the corner, the direction of the edge running into it and
+    // of the edge leaving it, the radius along each and the room each edge leaves it
+    let corners = [
+        (
+            (x0, y0),
+            (0.0, -1.0),
+            (1.0, 0.0),
+            [tl[1], tl[0]],
+            [share(h, tl[1], bl[1]), share(w, tl[0], tr[0])],
+        ),
+        (
+            (x1, y0),
+            (1.0, 0.0),
+            (0.0, 1.0),
+            [tr[0], tr[1]],
+            [share(w, tr[0], tl[0]), share(h, tr[1], br[1])],
+        ),
+        (
+            (x1, y1),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            [br[1], br[0]],
+            [share(h, br[1], tr[1]), share(w, br[0], bl[0])],
+        ),
+        (
+            (x0, y1),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            [bl[0], bl[1]],
+            [share(w, bl[0], br[0]), share(h, bl[1], tl[1])],
+        ),
+    ];
+    let mut out = kurbo::BezPath::new();
+    for (i, (c, e1, e2, [r1, r2], [room1, room2])) in corners.into_iter().enumerate() {
+        let to = |out: &mut kurbo::BezPath, at: (f64, f64)| {
+            if i == 0 {
+                out.move_to(at);
+            } else {
+                out.line_to(at);
+            }
+        };
+        if r1 <= 0.0 || r2 <= 0.0 {
+            to(&mut out, c);
+            continue;
+        }
+        let s = smoothing
+            .min(room1 / r1 - 1.0)
+            .min(room2 / r2 - 1.0)
+            .max(0.0);
+        let (reach, pts) = smooth_corner(s);
+        let map = |(u, v): (f64, f64)| {
+            let (along, across) = ((u - reach) * r1, v * r2);
+            (
+                c.0 + along * e1.0 + across * e2.0,
+                c.1 + along * e1.1 + across * e2.1,
+            )
+        };
+        to(&mut out, map((0.0, 0.0)));
+        for k in 0..3 {
+            out.curve_to(map(pts[3 * k]), map(pts[3 * k + 1]), map(pts[3 * k + 2]));
+        }
+    }
+    out.close_path();
+    out
+}
+
+/// Whether `p` lies inside SVG path `data` (nonzero rule), in the path's coordinates, for the
+/// hit test of `clip_path` (spec 13.1). Data that does not parse clips nothing, as it draws.
+#[must_use]
+pub fn path_contains(data: &str, p: [f32; 2]) -> bool {
+    use kurbo::Shape as _;
+    parse_path(data)
+        .is_none_or(|path| path.contains(kurbo::Point::new(f64::from(p[0]), f64::from(p[1]))))
 }
 
 /// Images converted for the renderer, kept between frames while they are drawn.
@@ -330,15 +469,64 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
     } else {
         1.0
     };
-    ctx.set_transform(Affine::scale(scale));
-    let mut resources = Resources::new();
-    // a Pop without its Push would unbalance vello's layer stack; the scene never produces
-    // one, but the renderer stays total anyway (rule N6)
-    let mut depth = 0usize;
-    // transforms in effect, innermost last; logical px to device pixels at the bottom
+    // logical px to device pixels at the bottom of the transforms
     let base = Affine::scale(scale);
+    ctx.set_transform(base);
+    let mut resources = Resources::new();
+    let mut pass = Pass {
+        cache,
+        width,
+        height,
+        settings,
+        scale,
+        nesting: 0,
+    };
+    draw_items(&mut ctx, &mut resources, &scene.items, base, &mut pass);
+    ctx.flush();
+    let mut pixmap = Pixmap::new(width, height);
+    ctx.render(&mut pixmap, &mut resources);
+    let premul = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+    cache.context = Some((exact, ctx));
+    Frame {
+        width,
+        height,
+        premul,
+    }
+}
+
+/// What drawing a list of items needs besides the render context.
+struct Pass<'a> {
+    cache: &'a mut ImageCache,
+    /// Frame size in device pixels.
+    width: u16,
+    height: u16,
+    settings: RenderSettings,
+    /// Device pixels per logical px.
+    scale: f64,
+    /// Blurred layers the items lie in.
+    nesting: usize,
+}
+
+/// Blurred layers inside blurred layers drawn apart at most; deeper ones are drawn unblurred
+/// (rule N6: each takes a frame-sized pixmap).
+const MAX_BLUR_NESTING: usize = 2;
+
+/// Draws `items` on top of the transform `base`. Layers the items leave open are closed at the
+/// end (rule N6: the scene never leaves one open, but the renderer stays total).
+fn draw_items(
+    ctx: &mut RenderContext,
+    resources: &mut Resources,
+    items: &[Item],
+    base: Affine,
+    pass: &mut Pass<'_>,
+) {
+    // a Pop without its Push would unbalance vello's layer stack
+    let mut depth = 0usize;
+    // transforms in effect, innermost last
     let mut transforms: Vec<Affine> = Vec::new();
-    for item in &scene.items {
+    let mut i = 0;
+    while let Some(item) = items.get(i) {
+        i += 1;
         match item {
             Item::Fill(shape, color) => {
                 ctx.set_fill_rule(Fill::NonZero);
@@ -364,12 +552,12 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 widths,
                 color,
                 dotted,
-            } => styled_border(&mut ctx, *shape, *widths, *color, *dotted),
+            } => styled_border(ctx, *shape, *widths, *color, *dotted),
             Item::Paint {
                 shape,
                 paint: fill,
                 opacity,
-            } => draw_paint(&mut ctx, cache, *shape, fill, *opacity),
+            } => draw_paint(ctx, pass.cache, *shape, fill, *opacity),
             Item::InsetShadow {
                 clip,
                 rect,
@@ -398,6 +586,22 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 ctx.push_layer(clip.as_ref(), None, Some(*opacity), None, None);
                 depth += 1;
             }
+            Item::Effect(effect) => {
+                let outer = transforms.last().copied().unwrap_or(base);
+                push_effect(ctx, pass, effect, outer);
+                depth += 1;
+                // spec 14.2: the layer's content is drawn apart, blurred and then composited
+                if effect.blur > 0.0 && pass.nesting < MAX_BLUR_NESTING {
+                    let end = layer_end(items, i);
+                    pass.nesting += 1;
+                    let mut pixmap = offscreen(pass, &items[i..end], outer);
+                    pass.nesting -= 1;
+                    blur(&mut pixmap, f64::from(effect.blur) * linear_scale(outer));
+                    draw_pixmap(ctx, pixmap, outer);
+                    // the matching Pop ends the layer
+                    i = end;
+                }
+            }
             Item::Image {
                 image,
                 dest,
@@ -405,7 +609,7 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 smooth,
                 tint,
             } => {
-                draw_image(&mut ctx, cache, image, *dest, *clip, *smooth, *tint);
+                draw_image(ctx, pass.cache, image, *dest, *clip, *smooth, *tint);
             }
             Item::Glyphs { origin, runs } => {
                 ctx.set_fill_rule(Fill::NonZero);
@@ -416,10 +620,10 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                     let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
                         id: g.id,
                         x: origin[0] + g.x,
-                        y: baseline(origin[1] + g.y, scale),
+                        y: baseline(origin[1] + g.y, pass.scale),
                     });
                     let mut builder = ctx
-                        .glyph_run(&mut resources, &run.font.0)
+                        .glyph_run(resources, &run.font.0)
                         .font_size(run.size)
                         .hint(false);
                     // faces the family lacks are synthesized (Parley decides, spec 12.1)
@@ -448,8 +652,26 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
             Item::Shadow {
                 rect,
                 radius,
+                smoothing,
                 std_dev,
                 color,
+            } if *smoothing > 0.0 => {
+                let outer = transforms.last().copied().unwrap_or(base);
+                smooth_shadow(
+                    ctx,
+                    pass,
+                    outer,
+                    (*rect, *radius, *smoothing),
+                    *std_dev,
+                    *color,
+                );
+            }
+            Item::Shadow {
+                rect,
+                radius,
+                std_dev,
+                color,
+                ..
             } => {
                 let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
                 let r = kurbo::Rect::new(
@@ -464,7 +686,7 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
             }
             Item::Path(p) => {
                 let outer = transforms.last().copied().unwrap_or(base);
-                draw_path(&mut ctx, p, outer);
+                draw_path(ctx, p, outer);
                 ctx.set_transform(outer);
             }
             Item::PushTransform(m) => {
@@ -482,15 +704,226 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
     for _ in 0..depth {
         ctx.pop_layer();
     }
+}
+
+/// The index of the [`Item::Pop`] that ends the layer whose items start at `from`, or the end
+/// of `items`.
+fn layer_end(items: &[Item], from: usize) -> usize {
+    let mut open = 0usize;
+    for (i, item) in items.iter().enumerate().skip(from) {
+        match item {
+            Item::Push { .. } | Item::Effect(_) => open += 1,
+            Item::Pop if open == 0 => return i,
+            Item::Pop => open -= 1,
+            _ => {}
+        }
+    }
+    items.len()
+}
+
+/// Draws `items` into a transparent pixmap of the frame's size, under the transform `outer`.
+fn offscreen(pass: &mut Pass<'_>, items: &[Item], outer: Affine) -> Pixmap {
+    let mut ctx = RenderContext::new_with(pass.width, pass.height, pass.settings);
+    let mut resources = Resources::new();
+    ctx.set_transform(outer);
+    draw_items(&mut ctx, &mut resources, items, outer, pass);
     ctx.flush();
-    let mut pixmap = Pixmap::new(width, height);
+    let mut pixmap = Pixmap::new(pass.width, pass.height);
     ctx.render(&mut pixmap, &mut resources);
-    let premul = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
-    cache.context = Some((exact, ctx));
-    Frame {
-        width,
-        height,
-        premul,
+    pixmap
+}
+
+/// Draws a pixmap of the frame's size over the frame, pixel for pixel.
+fn draw_pixmap(ctx: &mut RenderContext, pixmap: Pixmap, outer: Affine) {
+    let (w, h) = (f64::from(pixmap.width()), f64::from(pixmap.height()));
+    ctx.set_transform(Affine::IDENTITY);
+    ctx.reset_paint_transform();
+    ctx.set_paint(vello_cpu::Image {
+        image: ImageSource::Pixmap(Arc::new(pixmap)),
+        sampler: ImageSampler {
+            x_extend: Extend::Pad,
+            y_extend: Extend::Pad,
+            quality: ImageQuality::Low,
+            alpha: 1.0,
+        },
+    });
+    ctx.set_fill_rule(Fill::NonZero);
+    ctx.fill_rect(&kurbo::Rect::new(0.0, 0.0, w, h));
+    ctx.set_transform(outer);
+}
+
+/// How much a transform scales lengths on average: the root of its area scale.
+fn linear_scale(m: Affine) -> f64 {
+    let k = m.as_coeffs();
+    (k[0] * k[3] - k[1] * k[2]).abs().sqrt()
+}
+
+/// Starts the layer of an [`Item::Effect`] (spec 14.2): cut to the clip path and the mask,
+/// blended with the opacity and the blend mode.
+fn push_effect(ctx: &mut RenderContext, pass: &mut Pass<'_>, effect: &Effect, outer: Affine) {
+    // clip path data that does not parse clips nothing (as resource 0)
+    let clip = effect.clip.as_ref().and_then(|(data, [x, y])| {
+        parse_path(data).map(|p| Affine::translate((f64::from(*x), f64::from(*y))) * p)
+    });
+    // the mask image stretched over the border box, in device pixels
+    let mask = effect.mask.as_ref().map(|(image, rect)| {
+        let draw = Item::Image {
+            image: image.clone(),
+            dest: *rect,
+            clip: *rect,
+            smooth: true,
+            tint: None,
+        };
+        Mask::new_alpha(&offscreen(pass, &[draw], outer))
+    });
+    ctx.set_fill_rule(Fill::NonZero);
+    ctx.push_layer(
+        clip.as_ref(),
+        blend(effect.blend),
+        Some(effect.opacity),
+        mask,
+        None,
+    );
+}
+
+/// The renderer's blend mode for enum `BlendMode`; `None` for `normal`.
+fn blend(mode: u32) -> Option<BlendMode> {
+    use crate::schema::enums::blend_mode as b;
+    let mix = match mode {
+        b::MULTIPLY => Mix::Multiply,
+        b::SCREEN => Mix::Screen,
+        b::OVERLAY => Mix::Overlay,
+        b::DARKEN => Mix::Darken,
+        b::LIGHTEN => Mix::Lighten,
+        b::COLOR_DODGE => Mix::ColorDodge,
+        b::COLOR_BURN => Mix::ColorBurn,
+        b::HARD_LIGHT => Mix::HardLight,
+        b::SOFT_LIGHT => Mix::SoftLight,
+        b::DIFFERENCE => Mix::Difference,
+        b::EXCLUSION => Mix::Exclusion,
+        b::HUE => Mix::Hue,
+        b::SATURATION => Mix::Saturation,
+        b::COLOR => Mix::Color,
+        b::LUMINOSITY => Mix::Luminosity,
+        _ => return None,
+    };
+    Some(BlendMode::new(mix, Compose::SrcOver))
+}
+
+/// An outer shadow of a smoothed shape (`rect`, `radius`, `smoothing`): the renderer's
+/// blurred rounded rectangle knows only circular corners, so the shape is filled apart and
+/// blurred with [`blur`].
+fn smooth_shadow(
+    ctx: &mut RenderContext,
+    pass: &mut Pass<'_>,
+    outer: Affine,
+    (rect, radius, smoothing): (Rect, f32, f32),
+    std_dev: f32,
+    color: Color,
+) {
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return;
+    }
+    let shape = Shape {
+        rect,
+        radii: fit_radii(rect, [radius; 4]).map(|r| [r, r]),
+        smoothing,
+    };
+    let mut pixmap = offscreen(pass, &[Item::Fill(shape, color)], outer);
+    blur(&mut pixmap, f64::from(std_dev) * linear_scale(outer));
+    draw_pixmap(ctx, pixmap, outer);
+}
+
+/// Box length per standard deviation for three box blurs that approximate a Gaussian
+/// (`3 sqrt(2 pi) / 4`, the approximation of SVG's `feGaussianBlur`).
+const BOX_PER_SIGMA: f64 = 1.879_971_205_973_250_3;
+
+/// Blurs premultiplied pixels with a Gaussian of `sigma` device pixels, approximated by three
+/// box blurs per axis as SVG's `feGaussianBlur` does. Integer arithmetic only, so the result
+/// is the same on every platform (spec 14.8); pixels outside the pixmap count as transparent.
+fn blur(pixmap: &mut Pixmap, sigma: f64) {
+    let (w, h) = (usize::from(pixmap.width()), usize::from(pixmap.height()));
+    if !(sigma.is_finite() && sigma > 0.0) || w == 0 || h == 0 {
+        return;
+    }
+    // at most twice the longer edge: longer boxes change nothing more
+    let limit = 2.0 * f64::from(u32::try_from(w.max(h)).unwrap_or(u32::MAX)) + 1.0;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "held to 0..=limit, a small positive number"
+    )]
+    let d = (sigma * BOX_PER_SIGMA + 0.5).floor().clamp(0.0, limit) as usize;
+    if d < 2 {
+        return;
+    }
+    // (box length, pixels of it before the output pixel), three times
+    let passes = if d % 2 == 1 {
+        [(d, d / 2); 3]
+    } else {
+        [(d, d / 2), (d, d / 2 - 1), (d + 1, d / 2)]
+    };
+    let data = pixmap.data_as_u8_slice_mut();
+    let mut line = vec![0u8; w.max(h) * 4];
+    let mut spare = vec![0u8; w.max(h) * 4];
+    // rows, then columns
+    for y in 0..h {
+        let row = &mut data[y * w * 4..(y + 1) * w * 4];
+        line[..w * 4].copy_from_slice(row);
+        for (size, before) in passes {
+            box_pass(&line[..w * 4], &mut spare[..w * 4], size, before);
+            std::mem::swap(&mut line, &mut spare);
+        }
+        row.copy_from_slice(&line[..w * 4]);
+    }
+    for x in 0..w {
+        for y in 0..h {
+            let at = (y * w + x) * 4;
+            line[y * 4..y * 4 + 4].copy_from_slice(&data[at..at + 4]);
+        }
+        for (size, before) in passes {
+            box_pass(&line[..h * 4], &mut spare[..h * 4], size, before);
+            std::mem::swap(&mut line, &mut spare);
+        }
+        for y in 0..h {
+            let at = (y * w + x) * 4;
+            data[at..at + 4].copy_from_slice(&line[y * 4..y * 4 + 4]);
+        }
+    }
+}
+
+/// One box blur along a line of RGBA pixels: each output pixel is the rounded mean of `size`
+/// input pixels starting `before` pixels ahead of it. Means of premultiplied pixels stay
+/// premultiplied.
+fn box_pass(src: &[u8], dst: &mut [u8], size: usize, before: usize) {
+    let n = src.len() / 4;
+    let size32 = u32::try_from(size).unwrap_or(u32::MAX);
+    let mut sum = [0u32; 4];
+    let add = |sum: &mut [u32; 4], at: usize, sign: bool| {
+        for c in 0..4 {
+            let v = u32::from(src[at * 4 + c]);
+            if sign {
+                sum[c] += v;
+            } else {
+                sum[c] -= v;
+            }
+        }
+    };
+    // the window of output pixel 0: input pixels -before..size - before
+    for j in 0..(size - before).min(n) {
+        add(&mut sum, j, true);
+    }
+    for x in 0..n {
+        for c in 0..4 {
+            let mean = (sum[c] + size32 / 2) / size32;
+            dst[x * 4 + c] = u8::try_from(mean).unwrap_or(u8::MAX);
+        }
+        if x >= before {
+            add(&mut sum, x - before, false);
+        }
+        if x + size - before < n {
+            add(&mut sum, x + size - before, true);
+        }
     }
 }
 
@@ -778,6 +1211,7 @@ fn styled_border(
                             height: widths[side],
                         },
                         radii: [[widths[side] / 2.0; 2]; 4],
+                        smoothing: 0.0,
                     };
                     dots.extend(path(dot));
                 }

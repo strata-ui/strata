@@ -9,6 +9,7 @@ struct Tree {
     props: HashMap<(u32, u16), [u32; 4]>,
     rects: HashMap<u32, Rect>,
     data: HashMap<(u32, u16), Vec<u8>>,
+    paths: HashMap<u32, Arc<str>>,
 }
 
 impl Tree {
@@ -79,6 +80,10 @@ impl Source for Tree {
     fn bytes(&self, id: u32, p: u16) -> Vec<u8> {
         self.data.get(&(id, p)).cloned().unwrap_or_default()
     }
+
+    fn resource_path(&self, id: u32) -> Option<Arc<str>> {
+        self.paths.get(&id).cloned()
+    }
 }
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -105,6 +110,7 @@ fn background_border_and_paint_order() {
             Item::Fill(..) => "fill-red",
             Item::Border(..) => "border",
             Item::Push { .. } => "push",
+            Item::Effect(_) => "effect",
             Item::Pop => "pop",
             Item::Glyphs { .. } => "glyphs",
             Item::Image { .. } => "image",
@@ -139,6 +145,7 @@ fn opacity_and_clip_make_balanced_layers() {
             height: 40.0,
         },
         radii: [[0.0; 2]; 4],
+        smoothing: 0.0,
     };
     assert_eq!(
         s.items,
@@ -159,7 +166,8 @@ fn opacity_and_clip_make_balanced_layers() {
                         width: 80.0,
                         height: 80.0
                     },
-                    radii: [[0.0; 2]; 4]
+                    radii: [[0.0; 2]; 4],
+                    smoothing: 0.0
                 },
                 RED
             ),
@@ -208,6 +216,7 @@ fn inner_corners_shrink_per_axis() {
             height: 50.0,
         },
         radii: [[10.0; 2]; 4],
+        smoothing: 0.0,
     };
     let i = inner(shape, [2.0, 0.0, 0.0, 8.0]);
     let bits = |v: [f32; 2]| v.map(f32::to_bits);
@@ -294,6 +303,7 @@ fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
             height: 10.0,
         },
         radii: [[0.0; 2], [3.0; 2], [0.0; 2], [0.0; 2]],
+        smoothing: 0.0,
     };
     let Some(Item::Border(ring, widths, _)) = outline(shape, 2.0, 1.0, [1.0; 4]) else {
         panic!("no outline");
@@ -441,4 +451,97 @@ fn inner_shadows_lie_between_paints_and_border() {
         Item::StyledBorder { dotted: true, .. }
     ));
     assert_eq!(s.items.len(), 4);
+}
+
+#[test]
+fn effects_make_one_layer_that_carries_the_opacity() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2])
+        .node(2, [10.0, 20.0, 50.0, 50.0], &[3])
+        .node(3, [10.0, 20.0, 10.0, 10.0], &[]);
+    t.set(2, prop::OPACITY, [0.5, 0.0, 0.0, 0.0])
+        .set(2, prop::BLUR, [3.0, 0.0, 0.0, 0.0])
+        .set_u(2, prop::BLEND_MODE, blend_mode::MULTIPLY)
+        .set_u(2, prop::CLIP_PATH, 7)
+        .set(3, prop::BACKGROUND_COLOR, RED);
+    t.paths.insert(7, Arc::from("M0 0L10 0L0 10Z"));
+    let s = build(&t, 1);
+    assert_eq!(s.items.len(), 3, "{:?}", s.items);
+    assert_eq!(
+        s.items[0],
+        Item::Effect(Box::new(Effect {
+            opacity: 0.5,
+            blur: 3.0,
+            blend: blend_mode::MULTIPLY,
+            clip: Some((Arc::from("M0 0L10 0L0 10Z"), [10.0, 20.0])),
+            mask: None,
+        }))
+    );
+    assert!(matches!(s.items[1], Item::Fill(..)));
+    assert_eq!(s.items[2], Item::Pop);
+}
+
+#[test]
+fn effects_that_change_nothing_make_no_layer() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2])
+        .node(2, [0.0, 0.0, 50.0, 50.0], &[]);
+    // a clip path and a mask that are not ready count as resource 0 (spec 05.6); a negative
+    // or NaN blur is none
+    t.set(2, prop::BACKGROUND_COLOR, RED)
+        .set_u(2, prop::CLIP_PATH, 7)
+        .set_u(2, prop::MASK, 8)
+        .set(2, prop::BLUR, [f32::NAN, 0.0, 0.0, 0.0]);
+    assert_eq!(build(&t, 1).items.len(), 1);
+    t.set(2, prop::BLUR, [-2.0, 0.0, 0.0, 0.0]);
+    assert_eq!(build(&t, 1).items.len(), 1);
+}
+
+#[test]
+fn corner_smoothing_reaches_the_shape_its_inner_shape_and_shadows() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2])
+        .node(2, [0.0, 0.0, 50.0, 50.0], &[]);
+    t.set(2, prop::BACKGROUND_COLOR, RED)
+        .set(2, prop::CORNER_RADIUS, [8.0; 4])
+        .set(2, prop::CORNER_SMOOTHING, [0.6, 0.0, 0.0, 0.0])
+        .set_u(2, prop::OVERFLOW, overflow::CLIP)
+        .set_data(
+            2,
+            prop::BOX_SHADOW,
+            &[
+                1,
+                0,
+                0,
+                4.0f32.to_bits(),
+                0,
+                0,
+                0,
+                0,
+                1.0f32.to_bits(),
+                0,
+                0,
+            ],
+        );
+    let s = build(&t, 1);
+    assert!(
+        matches!(s.items[0], Item::Shadow { smoothing, .. } if smoothing.to_bits() == 0.6f32.to_bits()),
+        "{:?}",
+        s.items
+    );
+    assert!(
+        matches!(s.items[1], Item::Fill(shape, _) if shape.smoothing.to_bits() == 0.6f32.to_bits())
+    );
+    assert!(
+        matches!(s.items[2], Item::Push { clip: Some(shape), .. } if shape.smoothing.to_bits() == 0.6f32.to_bits())
+    );
+    // held to 0..1
+    t.set(2, prop::CORNER_SMOOTHING, [3.0, 0.0, 0.0, 0.0]);
+    assert!(
+        matches!(build(&t, 1).items[1], Item::Fill(shape, _) if shape.smoothing.to_bits() == 1.0f32.to_bits())
+    );
+    t.set(2, prop::CORNER_SMOOTHING, [f32::NAN, 0.0, 0.0, 0.0]);
+    assert!(
+        matches!(build(&t, 1).items[1], Item::Fill(shape, _) if shape.smoothing.to_bits() == 0)
+    );
 }

@@ -1,0 +1,355 @@
+{
+  "id": "render/corner-smoothing",
+  "spec": "14-rendering.md#141-paint-order-of-a-node",
+  "note": "corner_smoothing 0.6 runs each corner out along the edges to 1.6 times the radius, so (140, 10) is no longer fully covered where (30, 10) of the circular corner is; the border, the shadow, the inner shape and the clip follow it",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            230,
+            110
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 80
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "corner_radius",
+          "value": [
+            20,
+            20,
+            20,
+            20
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_width",
+          "value": [
+            4,
+            4,
+            4,
+            4
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 2,
+          "prop": 263,
+          "data_hex": "01000000000000000000c04000000041000000000000000000000000000000000000003f0000000000000000"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 120
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 80
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "corner_radius",
+          "value": [
+            20,
+            20,
+            20,
+            20
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "corner_smoothing",
+          "value": 0.6
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "border_width",
+          "value": [
+            4,
+            4,
+            4,
+            4
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "border_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "overflow",
+          "value": "clip"
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 3,
+          "prop": 263,
+          "data_hex": "01000000000000000000c04000000041000000000000000000000000000000000000003f0000000000000000"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 80
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            1,
+            0.5
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "corner-smoothing.png",
+    "pixels": [
+      [
+        60,
+        50,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        10,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        120,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        60,
+        10,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        170,
+        10,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        30,
+        10,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        170,
+        50,
+        [
+          0,
+          0,
+          128,
+          255
+        ]
+      ]
+    ]
+  }
+}

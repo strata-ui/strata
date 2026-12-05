@@ -1,4 +1,5 @@
 use super::*;
+use crate::schema::enums::blend_mode;
 
 /// Renders on the exact path with a fresh image cache.
 fn draw(scene: &Scene, width: u16, height: u16, scale: f32, clear: Color) -> Frame {
@@ -21,6 +22,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Shape {
             height,
         },
         radii: [[0.0; 2]; 4],
+        smoothing: 0.0,
     }
 }
 
@@ -104,6 +106,7 @@ fn exact_rendering_is_reproducible() {
                     height: 5.2,
                 },
                 radii: [[3.0; 2], [1.0; 2], [2.0, 1.0], [0.5; 2]],
+                smoothing: 0.0,
             },
             [0.2, 0.4, 0.6, 0.8],
         )],
@@ -127,6 +130,7 @@ fn large_radii_are_not_clamped_to_half_the_short_side() {
                     height: 30.0,
                 },
                 radii: [[20.0; 2], [20.0; 2], [0.0; 2], [0.0; 2]],
+                smoothing: 0.0,
             },
             [0.0, 0.0, 0.0, 1.0],
         )],
@@ -179,4 +183,228 @@ fn path_data_is_parsed_with_bounded_work() {
     assert!(parse_path("M0 0L4 4 not a path").is_none());
     let many = "L1 1".repeat(200_000);
     assert!(parse_path(&format!("M0 0{many}")).is_none());
+}
+
+fn effect(blur: f32, blend: u32, clip: Option<&str>) -> Item {
+    Item::Effect(Box::new(Effect {
+        opacity: 1.0,
+        blur,
+        blend,
+        clip: clip.map(|c| (Arc::from(c), [0.0, 0.0])),
+        mask: None,
+    }))
+}
+
+/// The blurred layer is drawn apart and copied back pixel for pixel: a blur too small for a
+/// box of two pixels draws like a plain layer.
+#[test]
+fn a_blur_below_one_box_draws_like_a_plain_layer() {
+    let fill = Item::Fill(rect(2.5, 2.0, 5.0, 3.5), [0.2, 0.4, 0.6, 0.8]);
+    let plain = Scene {
+        items: vec![
+            Item::Push {
+                opacity: 1.0,
+                clip: None,
+            },
+            fill.clone(),
+            Item::Pop,
+        ],
+    };
+    let blurred = Scene {
+        items: vec![effect(0.2, blend_mode::NORMAL, None), fill, Item::Pop],
+    };
+    for scale in [1.0, 2.0] {
+        let a = draw(&plain, 12, 10, scale, [1.0, 1.0, 1.0, 1.0]);
+        let b = draw(&blurred, 12, 10, scale, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(a, b, "scale {scale}");
+    }
+}
+
+#[test]
+fn a_blur_spreads_a_box_evenly() {
+    let scene = Scene {
+        items: vec![
+            effect(2.0, blend_mode::NORMAL, None),
+            Item::Fill(rect(10.0, 10.0, 20.0, 20.0), [0.0, 0.0, 0.0, 1.0]),
+            Item::Pop,
+        ],
+    };
+    let f = draw(&scene, 40, 40, 1.0, [0.0; 4]);
+    // the middle stays solid, far away stays empty
+    assert_eq!(px(&f, 20, 20)[3], 255);
+    assert_eq!(px(&f, 0, 0)[3], 0);
+    // the edges fade alike on every side (rows and columns round in a different order)
+    let left: Vec<u8> = (2..18).map(|x| px(&f, x, 20)[3]).collect();
+    let right: Vec<u8> = (22..38).rev().map(|x| px(&f, x, 20)[3]).collect();
+    let top: Vec<u8> = (2..18).map(|y| px(&f, 20, y)[3]).collect();
+    assert!(left.windows(2).all(|w| w[0] <= w[1]), "{left:?}");
+    assert!(left[8] > 0 && left[8] < 255, "{left:?}");
+    for (l, other) in left.iter().zip(right.iter().zip(&top)) {
+        assert!(
+            l.abs_diff(*other.0) <= 1 && l.abs_diff(*other.1) <= 1,
+            "{left:?} {right:?} {top:?}"
+        );
+    }
+}
+
+#[test]
+fn box_passes_round_the_mean_and_treat_the_outside_as_empty() {
+    let src = [0u8, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0];
+    let mut dst = [0u8; 12];
+    box_pass(&src, &mut dst, 3, 1);
+    assert_eq!(dst, [85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85, 85]);
+    box_pass(&src, &mut dst, 2, 1);
+    assert_eq!(dst, [0, 0, 0, 0, 128, 128, 128, 128, 128, 128, 128, 128]);
+    box_pass(&src, &mut dst, 2, 0);
+    assert_eq!(dst, [128, 128, 128, 128, 128, 128, 128, 128, 0, 0, 0, 0]);
+}
+
+#[test]
+fn blend_modes_mix_with_what_lies_below() {
+    let below = Item::Fill(rect(0.0, 0.0, 4.0, 4.0), [1.0, 1.0, 0.0, 1.0]);
+    let top = Item::Fill(rect(0.0, 0.0, 4.0, 4.0), [1.0, 0.0, 1.0, 1.0]);
+    let with = |mode: u32| Scene {
+        items: vec![
+            below.clone(),
+            effect(0.0, mode, None),
+            top.clone(),
+            Item::Pop,
+        ],
+    };
+    let f = draw(&with(blend_mode::MULTIPLY), 4, 4, 1.0, [0.0; 4]);
+    assert_eq!(px(&f, 2, 2), [255, 0, 0, 255]);
+    let f = draw(&with(blend_mode::SCREEN), 4, 4, 1.0, [0.0; 4]);
+    assert_eq!(px(&f, 2, 2), [255, 255, 255, 255]);
+    let f = draw(&with(blend_mode::DIFFERENCE), 4, 4, 1.0, [0.0; 4]);
+    assert_eq!(px(&f, 2, 2), [0, 255, 255, 255]);
+    assert_eq!(blend(blend_mode::NORMAL), None);
+    assert_eq!(blend(99), None);
+}
+
+#[test]
+fn a_clip_path_cuts_the_layer_in_border_box_coordinates() {
+    let scene = Scene {
+        items: vec![
+            Item::Effect(Box::new(Effect {
+                opacity: 1.0,
+                blur: 0.0,
+                blend: blend_mode::NORMAL,
+                clip: Some((Arc::from("M0 0L10 0L0 10Z"), [5.0, 5.0])),
+                mask: None,
+            })),
+            Item::Fill(rect(5.0, 5.0, 10.0, 10.0), [1.0, 0.0, 0.0, 1.0]),
+            Item::Pop,
+        ],
+    };
+    let f = draw(&scene, 20, 20, 1.0, [0.0; 4]);
+    assert_eq!(px(&f, 6, 6), [255, 0, 0, 255]);
+    assert_eq!(px(&f, 13, 13)[3], 0);
+    assert_eq!(px(&f, 2, 2)[3], 0);
+    assert!(path_contains("M0 0L10 0L0 10Z", [2.0, 2.0]));
+    assert!(!path_contains("M0 0L10 0L0 10Z", [8.0, 8.0]));
+    // data that does not parse clips nothing
+    assert!(path_contains("not a path", [80.0, 80.0]));
+}
+
+#[test]
+fn smoothed_corners_run_out_along_the_edges_and_meet_the_circle() {
+    // no smoothing is a quarter circle
+    let (reach, pts) = smooth_corner(0.0);
+    assert!((reach - 1.0).abs() < 1e-12);
+    assert!((pts[3].0 - KAPPA).abs() < 1e-3, "{pts:?}");
+    for smoothing in [0.3, 0.6, 1.0] {
+        let (reach, pts) = smooth_corner(smoothing);
+        assert!((reach - 1.0 - smoothing).abs() < 1e-12);
+        assert!((pts[8].0 - reach).abs() < 1e-12 && (pts[8].1 - reach).abs() < 1e-12);
+        // the arc lies on the corner's circle: center one radius in from both edges
+        for p in [pts[2], pts[5]] {
+            let (dx, dy) = (p.0 - (reach - 1.0), p.1 - 1.0);
+            assert!((dx * dx + dy * dy - 1.0).abs() < 1e-9, "{smoothing}: {p:?}");
+        }
+        // symmetric about the diagonal
+        let mirror = |p: (f64, f64)| (reach - p.1, reach - p.0);
+        for k in 0..4 {
+            let (a, b) = (mirror(pts[k]), pts[7 - k]);
+            assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{k}");
+        }
+    }
+}
+
+#[test]
+fn smoothed_corners_cut_more_than_circular_ones() {
+    let shape = |smoothing: f32| Shape {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 60.0,
+            height: 40.0,
+        },
+        radii: [[16.0; 2]; 4],
+        smoothing,
+    };
+    let round = draw(
+        &Scene {
+            items: vec![Item::Fill(shape(0.0), [0.0, 0.0, 0.0, 1.0])],
+        },
+        60,
+        40,
+        1.0,
+        [0.0; 4],
+    );
+    let smooth = draw(
+        &Scene {
+            items: vec![Item::Fill(shape(0.6), [0.0, 0.0, 0.0, 1.0])],
+        },
+        60,
+        40,
+        1.0,
+        [0.0; 4],
+    );
+    let coverage = |f: &Frame| -> u32 {
+        (0..40)
+            .flat_map(|y| (0..60).map(move |x| (x, y)))
+            .map(|(x, y)| u32::from(px(f, x, y)[3]))
+            .sum()
+    };
+    assert!(coverage(&smooth) < coverage(&round));
+    // the middle and the far ends of the edges are the same
+    assert_eq!(px(&smooth, 30, 20), [0, 0, 0, 255]);
+    assert_eq!(px(&smooth, 30, 0), [0, 0, 0, 255]);
+    assert_eq!(px(&smooth, 0, 0)[3], 0);
+    // radii that fill the whole side leave no room: the corner stays circular
+    let pill = Shape {
+        radii: [[20.0; 2]; 4],
+        ..shape(0.6)
+    };
+    let a = draw(
+        &Scene {
+            items: vec![Item::Fill(pill, [0.0, 0.0, 0.0, 1.0])],
+        },
+        60,
+        40,
+        1.0,
+        [0.0; 4],
+    );
+    let b = draw(
+        &Scene {
+            items: vec![Item::Fill(
+                Shape {
+                    smoothing: 0.0,
+                    ..pill
+                },
+                [0.0, 0.0, 0.0, 1.0],
+            )],
+        },
+        60,
+        40,
+        1.0,
+        [0.0; 4],
+    );
+    let most = a
+        .premultiplied()
+        .iter()
+        .zip(b.premultiplied())
+        .map(|(x, y)| x.abs_diff(*y))
+        .max();
+    assert!(most <= Some(1), "{most:?}");
 }

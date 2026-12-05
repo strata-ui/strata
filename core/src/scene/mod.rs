@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::schema::enums::{border_style, image_rendering, object_fit};
+use crate::schema::enums::{blend_mode, border_style, image_rendering, object_fit};
 use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
 use crate::schema::prop;
 use crate::text::GlyphRun;
@@ -29,6 +29,11 @@ pub trait Source {
 
     /// The image of resource `id` once it is ready, for image fills of `background`.
     fn resource_image(&self, _id: u32) -> Option<Image> {
+        None
+    }
+
+    /// The SVG path data of `path` resource `id` once it is ready, for `clip_path`.
+    fn resource_path(&self, _id: u32) -> Option<Arc<str>> {
         None
     }
 
@@ -190,6 +195,7 @@ fn scrollbars(
                 Shape {
                     rect: t.thumb,
                     radii: [[BAR / 2.0; 2]; 4],
+                    smoothing: 0.0,
                 },
                 BAR_COLOR,
             )
@@ -251,7 +257,7 @@ pub fn apply(m: Affine, p: [f32; 2]) -> [f32; 2] {
 /// Sine and cosine of an angle in degrees, the same bits on every platform: the angle is
 /// reduced to a quadrant exactly, the rest goes through fixed polynomials (no `libm`), so the
 /// bit-exact renderer stays bit-exact with rotations (spec 14.8).
-fn sin_cos_deg(deg: f64) -> (f64, f64) {
+pub(crate) fn sin_cos_deg(deg: f64) -> (f64, f64) {
     let d = deg % 360.0;
     let d = if d < 0.0 { d + 360.0 } else { d };
     let quadrant = (d / 90.0).round();
@@ -352,6 +358,8 @@ pub struct Shape {
     pub rect: Rect,
     /// Corner radii `[x, y]`, already limited to what fits (CSS corner overlap rule).
     pub radii: [[f32; 2]; 4],
+    /// `corner_smoothing` 0..1: 0 = elliptical arcs, more = superellipse corners (spec 14.1).
+    pub smoothing: f32,
 }
 
 /// One drawing operation.
@@ -404,6 +412,10 @@ pub enum Item {
         /// Clip shape, if any.
         clip: Option<Shape>,
     },
+    /// Start a layer with effects (spec 14.2): everything until the matching [`Item::Pop`]
+    /// is drawn into it, blurred, cut to the clip path and the mask, and blended onto what lies
+    /// below with the opacity and the blend mode.
+    Effect(Box<Effect>),
     /// End the innermost layer.
     Pop,
     /// Apply a transform to everything until the matching [`Item::PopTransform`], on top of
@@ -431,6 +443,8 @@ pub enum Item {
         rect: Rect,
         /// Its corner radius.
         radius: f32,
+        /// The node's `corner_smoothing`.
+        smoothing: f32,
         /// Standard deviation of the blur (`blur / 2`, spec 04.4).
         std_dev: f32,
         /// The color.
@@ -446,6 +460,22 @@ pub enum Item {
         /// The runs.
         runs: Vec<GlyphRun>,
     },
+}
+
+/// The effects of a node's layer (spec 14.2, 07 group Appearance).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    /// `opacity` 0..1.
+    pub opacity: f32,
+    /// `blur`: standard deviation of the Gaussian in logical px (as CSS `blur()`), 0 = none.
+    pub blur: f32,
+    /// `blend_mode` (enum `BlendMode`).
+    pub blend: u32,
+    /// `clip_path`: SVG path data in coordinates relative to the border box, and the border
+    /// box's top left.
+    pub clip: Option<(Arc<str>, [f32; 2])>,
+    /// `mask`: an image whose alpha masks the layer, stretched over the border box.
+    pub mask: Option<(Image, Rect)>,
 }
 
 /// What an `input` draws over its box (spec 12.7, 14.1 step 8), relative to its content box.
@@ -802,6 +832,7 @@ fn shadows(shape: Shape, widths: [f32; 4], list: &[u8]) -> (Vec<Item>, Vec<Item>
         outer.push(Item::Shadow {
             rect,
             radius: spread_radius(radius, spread),
+            smoothing: shape.smoothing,
             std_dev,
             color: ink,
         });
@@ -847,7 +878,15 @@ fn outline(shape: Shape, width: f32, offset: f32, c: Color) -> Option<Item> {
     let radii = shape
         .radii
         .map(|corner| corner.map(|r| if r > 0.0 { (r + grow).max(0.0) } else { 0.0 }));
-    Some(Item::Border(Shape { rect, radii }, [width; 4], c))
+    Some(Item::Border(
+        Shape {
+            rect,
+            radii,
+            smoothing: shape.smoothing,
+        },
+        [width; 4],
+        c,
+    ))
 }
 
 fn color(w: [u32; 4]) -> Color {
@@ -906,6 +945,7 @@ pub fn inner(shape: Shape, widths: [f32; 4]) -> Shape {
             shrink(br, right, bottom),
             shrink(bl, left, bottom),
         ],
+        smoothing: shape.smoothing,
     }
 }
 
@@ -935,6 +975,51 @@ pub fn fit_image(content: Rect, size: [u32; 2], fit: u32, position: [f32; 2]) ->
         width: w,
         height: h,
     }
+}
+
+/// `corner_smoothing` held to 0..1; not finite is 0.
+fn smoothing(word: u32) -> f32 {
+    let v = f32::from_bits(word);
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The effects layer of a node (spec 14.2), `None` when it needs none: `blur` above 0,
+/// `blend_mode` other than `normal`, a `clip_path` or a `mask` whose resource is ready. A
+/// resource that is not ready, failed or was destroyed counts as resource 0 (spec 05.6).
+fn effect(src: &impl Source, id: u32, rect: Rect, opacity: f32) -> Option<Effect> {
+    let blur = f32::from_bits(src.fixed(id, prop::BLUR)[0]);
+    let blur = if blur.is_finite() {
+        blur.clamp(0.0, MAX_BLUR)
+    } else {
+        0.0
+    };
+    let blend = src.fixed(id, prop::BLEND_MODE)[0];
+    // an unknown value is normal (the parser rejects it already)
+    let blend = if blend <= blend_mode::LUMINOSITY {
+        blend
+    } else {
+        blend_mode::NORMAL
+    };
+    let clip = match src.fixed(id, prop::CLIP_PATH)[0] {
+        0 => None,
+        r => src.resource_path(r).map(|data| (data, [rect.x, rect.y])),
+    };
+    let mask = match src.fixed(id, prop::MASK)[0] {
+        0 => None,
+        r => src.resource_image(r).map(|image| (image, rect)),
+    };
+    let wanted = blur > 0.0 || blend != blend_mode::NORMAL || clip.is_some() || mask.is_some();
+    wanted.then_some(Effect {
+        opacity,
+        blur,
+        blend,
+        clip,
+        mask,
+    })
 }
 
 /// Builds the scene of window `root`. Iterative, so the depth limit cannot exhaust the stack.
@@ -984,6 +1069,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             rect,
             radii: fit_radii(rect, non_negative(src.fixed(id, prop::CORNER_RADIUS)))
                 .map(|r| [r, r]),
+            smoothing: smoothing(src.fixed(id, prop::CORNER_SMOOTHING)[0]),
         };
         // transforms act after layout and do not create a layer (spec 11.1, 14.2)
         let transformed = if src.may_transform(id) {
@@ -1000,8 +1086,12 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             items.push(Item::PushTransform(m));
             stack.push(Step::PopTransform);
         }
-        let layered = opacity < 1.0;
-        if layered {
+        // spec 14.2: opacity and the effects of group Appearance make a layer
+        let effect = effect(src, id, rect, opacity);
+        let layered = opacity < 1.0 || effect.is_some();
+        if let Some(effect) = effect {
+            items.push(Item::Effect(Box::new(effect)));
+        } else if layered {
             items.push(Item::Push {
                 opacity,
                 clip: None,
@@ -1091,6 +1181,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 let plain = Shape {
                     rect,
                     radii: [[0.0; 2]; 4],
+                    smoothing: 0.0,
                 };
                 Item::Border(plain, [w; 4], c)
             })
@@ -1183,12 +1274,14 @@ fn input_items(content: Rect, input: InputDraw) -> Vec<Item> {
             height: r[3],
         },
         radii: [[0.0; 2]; 4],
+        smoothing: 0.0,
     };
     let mut items = vec![Item::Push {
         opacity: 1.0,
         clip: Some(Shape {
             rect: content,
             radii: [[0.0; 2]; 4],
+            smoothing: 0.0,
         }),
     }];
     if input.selection_color[3] > 0.0 {

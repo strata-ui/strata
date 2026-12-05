@@ -64,6 +64,8 @@ pub enum Loaded {
     Template(Arc<template::TemplateFile>),
     /// A style's metadata and tokens (spec 22.1), merged with its base.
     Style(Arc<style::Style>),
+    /// SVG path data for `clip_path` (spec 05.6); parsed where it is used.
+    Path(Arc<str>),
 }
 
 /// One keyframe (spec 04.4).
@@ -191,6 +193,9 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
         resource_kind::STYLE => style::load(bytes, style::SYSTEM_ACCENT)
             .map(|s| Loaded::Style(Arc::new(s)))
             .map_err(LoadError::Decode),
+        resource_kind::PATH => std::str::from_utf8(bytes)
+            .map(|s| Loaded::Path(Arc::from(s)))
+            .map_err(|_| LoadError::Decode("path data is not UTF-8".into())),
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();

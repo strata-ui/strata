@@ -46,6 +46,7 @@ fn square(r: Rect) -> Shape {
     Shape {
         rect: r,
         radii: [[0.0; 2]; 4],
+        smoothing: 0.0,
     }
 }
 

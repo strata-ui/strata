@@ -772,6 +772,7 @@ impl Kernel {
                         height: size[1],
                     },
                     radii: [[0.0; 2]; 4],
+                    smoothing: 0.0,
                 },
                 color,
             )

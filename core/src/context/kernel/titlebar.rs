@@ -79,6 +79,7 @@ fn square(x: f32, y: f32, width: f32, height: f32) -> Shape {
             height,
         },
         radii: [[0.0; 2]; 4],
+        smoothing: 0.0,
     }
 }
 

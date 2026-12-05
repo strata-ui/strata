@@ -734,6 +734,10 @@ impl Writer {
                             .join(op["file"].as_str().unwrap());
                         (std::fs::read(path).unwrap(), 0)
                     }
+                    // UTF-8 text as the data (path resources, spec 05.6)
+                    (None, None) if op.get("text").is_some() => {
+                        (op["text"].as_str().unwrap().as_bytes().to_vec(), 0)
+                    }
                     (Some(h), _) => (hex(h.as_str().unwrap()), 0),
                     (None, Some(p)) => (
                         p.as_str().unwrap().as_bytes().to_vec(),

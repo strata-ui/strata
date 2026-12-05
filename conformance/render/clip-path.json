@@ -1,0 +1,260 @@
+{
+  "id": "render/clip-path",
+  "spec": "14-rendering.md#142-layers",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 20,
+          "kind": "path",
+          "text": "M0 0L20 0L0 20Z"
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            60,
+            40
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "background_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "clip_path",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 35
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "background_color",
+          "value": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "clip_path",
+          "value": 21
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "clip-path.png",
+    "pixels": [
+      [
+        13,
+        13,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        22,
+        12,
+        [
+          0,
+          0,
+          255,
+          255
+        ]
+      ],
+      [
+        27,
+        27,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        28,
+        14,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        53,
+        28,
+        [
+          0,
+          255,
+          0,
+          255
+        ]
+      ]
+    ]
+  }
+}

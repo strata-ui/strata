@@ -1,0 +1,235 @@
+{
+  "id": "render/blur",
+  "spec": "14-rendering.md#142-layers",
+  "note": "blur is the standard deviation in px, as CSS blur(); the subtree is blurred with the node",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            120,
+            50
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "blur",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 6
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "background_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 80
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "blur",
+          "value": 6
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "blur.png",
+    "pixels": [
+      [
+        0,
+        0,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        29,
+        25,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        55,
+        25,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

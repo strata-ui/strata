@@ -219,7 +219,17 @@ impl Kernel {
                 rect,
                 radii: fit_radii(rect, non_negative(self.words(slot, prop::CORNER_RADIUS)))
                     .map(|r| [r, r]),
+                smoothing: 0.0,
             };
+            // spec 13.1, 14.2: `clip_path` cuts the node and its subtree, relative to the
+            // border box; `hit_slop` does not reach past it
+            let clip = self.words(slot, prop::CLIP_PATH)[0];
+            if clip != 0
+                && let Some(data) = self.resource_path(clip)
+                && !crate::render::path_contains(data, [p[0] - rect.x, p[1] - rect.y])
+            {
+                continue;
+            }
             if mode != pointer_events::CHILDREN_ONLY
                 && inside(p, shape, non_negative(self.words(slot, prop::HIT_SLOP)))
             {
@@ -852,10 +862,12 @@ mod tests {
         let round = Shape {
             rect: r,
             radii: [[10.0; 2]; 4],
+            smoothing: 0.0,
         };
         let square = Shape {
             rect: r,
             radii: [[0.0; 2]; 4],
+            smoothing: 0.0,
         };
         assert!(inside([10.0, 10.0], round, [0.0; 4]));
         assert!(!inside([1.0, 1.0], round, [0.0; 4]), "outside the arc");
@@ -872,6 +884,7 @@ mod tests {
         let ellipse = Shape {
             rect: r,
             radii: [[2.0, 8.0], [0.0; 2], [0.0; 2], [0.0; 2]],
+            smoothing: 0.0,
         };
         assert!(!inside([0.2, 0.5], ellipse, [0.0; 4]));
         assert!(inside([1.9, 7.9], ellipse, [0.0; 4]));
