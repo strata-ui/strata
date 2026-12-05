@@ -631,6 +631,8 @@ impl Kernel {
         }
         self.sync_windows();
         self.sync_shell();
+        // spec 13.5: what a drop from another app does may have changed
+        self.dnd_after_batch();
         if header.flags & flags::QUIET == 0 || st.errors > 0 {
             let mut e = Event::new(event_type::BATCH_APPLIED);
             e.a = st.batch_id;

@@ -1727,13 +1727,7 @@ fn system_drag_window() -> Kernel {
     ] {
         b.set(n, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
         b.set(n, prop::HEIGHT, 0, [50f32.to_bits(), 0, 0, 0]);
-        let list: Vec<u8> = [1, format, 0, 0]
-            .iter()
-            .flat_map(|w: &u32| w.to_le_bytes())
-            .collect();
-        let [o, l] = b.data(&list);
-        b.rec(opcode::SET_DATA, prop::DROP_TARGET, n, 0, 0, [o, l, 0, 0]);
-        b.set(n, prop::DROP_EFFECT, 0, [effect, 0, 0, 0]);
+        set_drop_target(&mut b, n, format, effect);
     }
     b.rec(
         opcode::WINDOW_ACTION,
@@ -1748,6 +1742,17 @@ fn system_drag_window() -> Kernel {
     let _ = k.take_platform_ops();
     let _ = run(&mut k, &Buf::new(2));
     k
+}
+
+/// Makes node `n` a drop target for clipboard format `format` with `effect`.
+fn set_drop_target(b: &mut Buf, n: u32, format: u32, effect: u32) {
+    let list: Vec<u8> = [1, format, 0, 0]
+        .iter()
+        .flat_map(|w: &u32| w.to_le_bytes())
+        .collect();
+    let [o, l] = b.data(&list);
+    b.rec(opcode::SET_DATA, prop::DROP_TARGET, n, 0, 0, [o, l, 0, 0]);
+    b.set(n, prop::DROP_EFFECT, 0, [effect, 0, 0, 0]);
 }
 
 /// The effects the kernel reported to the platform for drags from other apps.
@@ -1886,6 +1891,8 @@ fn a_drag_from_another_app_that_leaves_or_matches_nothing() {
     let slot = k.nodes.slot(NodeId(3)).unwrap();
     assert!(k.states[slot.index()].0 & enums::state_mask::DRAG_OVER != 0);
     drag(&mut k, SystemDrag::Leave);
+    // the platform hears that nothing takes the drag any more
+    assert_eq!(drop_effects(&mut k), [drop_effect::NONE]);
     let events = run(&mut k, &Buf::new(5));
     let seen: Vec<(u16, u32)> = events
         .iter()
@@ -1906,4 +1913,153 @@ fn a_drag_from_another_app_that_leaves_or_matches_nothing() {
     k.platform_event(PlatformEvent::SystemDrag(9, SystemDrag::Over([1.0, 1.0])));
     let events = run(&mut k, &Buf::new(6));
     assert!(events.iter().all(|e| e.ty == event_type::BATCH_APPLIED));
+}
+
+/// The events of a run but `BATCH_APPLIED`, as type and node.
+fn drag_events(k: &mut Kernel, id: u32) -> Vec<(u16, u32)> {
+    run(k, &Buf::new(id))
+        .iter()
+        .filter(|e| e.ty != event_type::BATCH_APPLIED)
+        .map(|e| (e.ty, e.node))
+        .collect()
+}
+
+#[test]
+fn a_drag_from_another_app_hears_what_the_app_changes_under_it() {
+    use crate::platform::{PlatformEvent, SystemDrag};
+    use crate::schema::enums::drop_effect;
+    let mut k = system_drag_window();
+    let drag = |k: &mut Kernel, d: SystemDrag| k.platform_event(PlatformEvent::SystemDrag(1, d));
+    // spec 13.5: resting over node 3 (`link`)
+    drag(&mut k, SystemDrag::Enter([10.0, 60.0], system_items()));
+    assert_eq!(drop_effects(&mut k), [drop_effect::LINK]);
+    let _ = run(&mut k, &Buf::new(3));
+    k.layout();
+    assert!(drop_effects(&mut k).is_empty());
+    // the app changes `drop_effect` while the pointer rests: reported after layout
+    let mut b = Buf::new(4);
+    b.flags = flags::QUIET;
+    b.set(3, prop::DROP_EFFECT, 0, [drop_effect::COPY, 0, 0, 0]);
+    let _ = run(&mut k, &b);
+    k.layout();
+    assert_eq!(drop_effects(&mut k), [drop_effect::COPY]);
+    // disabled, the node takes nothing: DRAG_LEAVE and `none`
+    let mut b = Buf::new(5);
+    b.flags = flags::QUIET;
+    b.set(3, prop::DISABLED, 0, [1, 0, 0, 0]);
+    let _ = run(&mut k, &b);
+    k.layout();
+    assert_eq!(drop_effects(&mut k), [drop_effect::NONE]);
+    assert_eq!(drag_events(&mut k, 6), [(event_type::DRAG_LEAVE, 3)]);
+    // enabled again, it takes the drag again
+    let mut b = Buf::new(7);
+    b.flags = flags::QUIET;
+    b.set(3, prop::DISABLED, 0, [0, 0, 0, 0]);
+    let _ = run(&mut k, &b);
+    k.layout();
+    assert_eq!(drop_effects(&mut k), [drop_effect::COPY]);
+    assert_eq!(drag_events(&mut k, 8), [(event_type::DRAG_ENTER, 3)]);
+    // destroyed: `none` at once, before any layout
+    let mut b = Buf::new(9);
+    b.flags = flags::QUIET;
+    b.rec(opcode::DESTROY, 0, 3, 0, 0, [0; 4]);
+    let _ = run(&mut k, &b);
+    assert_eq!(drop_effects(&mut k), [drop_effect::NONE]);
+    k.layout();
+    assert!(drop_effects(&mut k).is_empty());
+    // a drop there is no DROP
+    drag(&mut k, SystemDrag::Drop([10.0, 60.0], system_items()));
+    assert!(drag_events(&mut k, 10).is_empty());
+    assert!(drop_effects(&mut k).is_empty());
+}
+
+#[test]
+fn a_drag_from_another_app_scrolls_at_the_edge_and_finds_the_next_target() {
+    use crate::platform::{PlatformEvent, SystemDrag};
+    use crate::schema::enums::{clipboard_format, drop_effect};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    // scroll node 2 (100 x 100) holds node 3 (`text`, `copy`) at content y 0..100 and node 4
+    // (`file_list`, `link`) at content y 100..400
+    b.create(1, nt::WINDOW)
+        .create(2, nt::SCROLL)
+        .create(3, nt::BOX)
+        .create(4, nt::BOX)
+        .append(1, 2)
+        .append(2, 3)
+        .append(2, 4);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 200f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set(2, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
+    b.set(2, prop::HEIGHT, 0, [100f32.to_bits(), 0, 0, 0]);
+    b.set(
+        2,
+        prop::FLEX_DIRECTION,
+        0,
+        [enums::flex_direction::COLUMN, 0, 0, 0],
+    );
+    for (n, height, format, effect) in [
+        (3, 100f32, clipboard_format::TEXT, drop_effect::COPY),
+        (4, 300f32, clipboard_format::FILE_LIST, drop_effect::LINK),
+    ] {
+        b.set(n, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
+        b.set(n, prop::HEIGHT, 0, [height.to_bits(), 0, 0, 0]);
+        b.set(n, prop::FLEX_SHRINK, 0, [0f32.to_bits(), 0, 0, 0]);
+        set_drop_target(&mut b, n, format, effect);
+    }
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::DEBUG_SET, 0, 0, 32, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let _ = run(&mut k, &Buf::new(2));
+    let drag = |k: &mut Kernel, d: SystemDrag| k.platform_event(PlatformEvent::SystemDrag(1, d));
+    // spec 13.5: 5 px above the scroll node's bottom edge, over node 3
+    drag(&mut k, SystemDrag::Enter([10.0, 95.0], system_items()));
+    assert_eq!(drop_effects(&mut k), [drop_effect::COPY]);
+    assert_eq!(
+        drag_events(&mut k, 3),
+        [(event_type::DRAG_ENTER, 3), (event_type::DRAG_OVER, 3)]
+    );
+    // 100 ms at 1200 * (1 - 5/40) = 1050 px/s: 105 px; node 4 now lies under the pointer
+    let mut tick = Buf::new(4);
+    tick.flags = flags::QUIET;
+    tick.rec(
+        opcode::DEBUG_ADVANCE_TIME,
+        0,
+        0,
+        0,
+        0,
+        [100f32.to_bits(), 0, 0, 0],
+    );
+    let _ = run(&mut k, &tick);
+    k.tick_scroll();
+    k.layout();
+    assert_eq!(
+        k.scroll_now(2).map(|(pos, _)| pos[1].to_bits()),
+        Some(105f32.to_bits())
+    );
+    assert_eq!(drop_effects(&mut k), [drop_effect::LINK]);
+    assert_eq!(
+        drag_events(&mut k, 5),
+        [(event_type::DRAG_LEAVE, 3), (event_type::DRAG_ENTER, 4)]
+    );
 }

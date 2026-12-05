@@ -589,8 +589,12 @@ impl Kernel {
         if let Some(t) = d.target {
             self.dnd_leave(t);
         }
-        // a drag from another app has no source here, and its app shows the cursor
+        // a drag from another app has no source here, and its app shows the cursor; until it
+        // reports again nothing here takes it
         if d.system {
+            if d.reported != drop_effect::NONE {
+                self.report_effect(d.window, drop_effect::NONE);
+            }
             return;
         }
         if self.nodes.slot(NodeId(d.source)).is_some() {
@@ -633,6 +637,13 @@ impl Kernel {
         };
         if d.target == Some(node) {
             d.target = None;
+            // the other app must not hear that a drop here would still do something
+            if d.system && d.reported != drop_effect::NONE {
+                d.reported = drop_effect::NONE;
+                let window = d.window;
+                self.report_effect(window, drop_effect::NONE);
+                return;
+            }
         }
         if d.source == node {
             if d.started {
@@ -749,7 +760,17 @@ impl Kernel {
         }
     }
 
-    /// After layout: the target under a pointer that rested while the content scrolled.
+    /// After a batch: the app may have disabled the target or changed its `drop_target` or
+    /// `drop_effect`, or put another target under the pointer; a drag from another app looks
+    /// for its target again after layout, so the other app hears what a drop does now.
+    pub(super) fn dnd_after_batch(&mut self) {
+        if self.dnd.drag.as_ref().is_some_and(|d| d.system) {
+            self.dnd.retarget = true;
+        }
+    }
+
+    /// After layout: the target under a pointer that rested while the content scrolled or
+    /// the app changed the tree under a drag from another app.
     pub(super) fn dnd_after_layout(&mut self) {
         if !std::mem::take(&mut self.dnd.retarget) {
             return;

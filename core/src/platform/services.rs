@@ -305,8 +305,9 @@ mod windows_impl {
     pub(super) fn taskbar() -> Option<ITaskbarList3> {
         TASKBAR.with(|cell| {
             cell.get_or_init(|| {
-                // SAFETY: COM for this thread, once; winit's UI thread is in an STA already,
-                // which makes this return S_FALSE (counted once, for the thread's life).
+                // SAFETY: COM for this thread, once, in an STA: this call or
+                // `platform::dnd`'s `OleInitialize` (whichever comes first) puts the UI thread
+                // there, the later one returns S_FALSE (counted once, for the thread's life).
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 // SAFETY: TaskbarList is a registered in-process class.
                 let list: ITaskbarList3 =

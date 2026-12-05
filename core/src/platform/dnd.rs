@@ -4,9 +4,16 @@
 //! last reported for the target under the pointer ([`super::WindowRequest::DropEffect`]).
 //! Dragging out of the app is not implemented yet (docs/implementation-status.md).
 //!
+//! The answer is never `move`: a target with `drop_effect` `move` answers `copy`. The kernel
+//! decides the drop one frame after OLE's `Drop` returns, and a source that moves deletes its
+//! data as soon as it hears `move` (Explorer deletes the files whose paths the app only gets
+//! then). A drop the kernel turns down at that point (the target went away) must not have
+//! cost the source its data.
+//!
 //! OLE calls the drop target on the UI thread while the event loop dispatches messages, so
 //! the reports go into a queue the next pump hands on. The data comes from another app and is
-//! untrusted (spec 26.1): it is capped like clipboard reads.
+//! untrusted (spec 26.1): each format is capped at `MAX_CLIPBOARD` bytes after conversion,
+//! like clipboard reads.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,9 +44,9 @@ mod windows_impl {
     use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows::Win32::System::Ole::{
-        CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
-        DROPEFFECT_NONE, IDropTarget, IDropTarget_Vtbl, OleInitialize, RegisterDragDrop,
-        ReleaseStgMedium, RevokeDragDrop,
+        CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
+        IDropTarget, IDropTarget_Vtbl, OleInitialize, RegisterDragDrop, ReleaseStgMedium,
+        RevokeDragDrop,
     };
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -179,11 +186,11 @@ mod windows_impl {
             at
         }
 
-        /// Writes the answer to the other app: the kernel's effect if it allows it.
+        /// Writes the answer to the other app: the kernel's effect if it allows it, `copy` for
+        /// `move` (module docs).
         fn answer(&self, out: *mut DROPEFFECT) {
             let wanted = match self.effect.get() {
-                drop_effect::COPY => DROPEFFECT_COPY,
-                drop_effect::MOVE => DROPEFFECT_MOVE,
+                drop_effect::COPY | drop_effect::MOVE => DROPEFFECT_COPY,
                 drop_effect::LINK => DROPEFFECT_LINK,
                 _ => DROPEFFECT_NONE,
             };
@@ -345,20 +352,28 @@ mod windows_impl {
                 data,
             });
         };
-        if let Some(files) = files(data) {
-            item(clipboard_format::FILE_LIST, encode_string_list(&files));
+        if let Some(files) = files(data).and_then(|f| capped(encode_string_list(&f))) {
+            item(clipboard_format::FILE_LIST, files);
         }
         // SAFETY: a static wide string; registering a known name returns its ID.
         let url = unsafe { RegisterClipboardFormatW(w!("UniformResourceLocatorW")) };
-        if let Some(url) = u16::try_from(url).ok().and_then(|f| wide_text(data, f))
-            && !url.is_empty()
+        if let Some(url) = u16::try_from(url)
+            .ok()
+            .and_then(|f| wide_text(data, f))
+            .filter(|url| !url.is_empty())
+            .and_then(|url| capped(encode_string_list(&[url])))
         {
-            item(clipboard_format::URI_LIST, encode_string_list(&[url]));
+            item(clipboard_format::URI_LIST, url);
         }
-        if let Some(text) = wide_text(data, CF_UNICODETEXT.0) {
-            item(clipboard_format::TEXT, text.into_bytes());
+        if let Some(text) = wide_text(data, CF_UNICODETEXT.0).and_then(|t| capped(t.into_bytes())) {
+            item(clipboard_format::TEXT, text);
         }
         out
+    }
+
+    /// `bytes` if they fit the string limit of spec 05.7, as clipboard reads.
+    fn capped(bytes: Vec<u8>) -> Option<Vec<u8>> {
+        (bytes.len() <= MAX_CLIPBOARD).then_some(bytes)
     }
 
     /// A storage medium from `GetData`, released when dropped.
