@@ -563,6 +563,8 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
         return Err("unknown manifest format version".into());
     }
     let mut out = Vec::new();
+    // every name and alias names one widget (bounded: at most MAX_TOKENS widgets)
+    let mut seen = std::collections::BTreeSet::new();
     for n in nodes.iter().filter(|n| n.name == "widget") {
         if out.len() >= MAX_TOKENS {
             return Err(format!("more than {MAX_TOKENS} widgets"));
@@ -585,21 +587,16 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
             Some(Value::String(a)) => Some(a.clone()),
             Some(_) => return Err(format!("{at}: {name}: `alias` must be a string")),
         };
+        for n in std::iter::once(&name).chain(&alias) {
+            if !seen.insert(n.clone()) {
+                return Err(format!("{at}: `{n}` names more than one widget"));
+            }
+        }
         out.push(Widget {
             name,
             file: file.to_owned(),
             alias,
         });
-    }
-    // every name and alias names one widget (bounded: at most MAX_TOKENS widgets)
-    let mut seen = std::collections::BTreeSet::new();
-    for n in out
-        .iter()
-        .flat_map(|w| std::iter::once(&w.name).chain(&w.alias))
-    {
-        if !seen.insert(n.as_str()) {
-            return Err(format!("`{n}` names more than one widget"));
-        }
     }
     Ok(out)
 }
@@ -1023,6 +1020,9 @@ tokens {
             let bad = format!("strata-widgets version=1\n{bad}");
             let e = parse_manifest(bad.as_bytes()).unwrap_err();
             assert!(e.contains("names more than one widget"), "{bad}: {e}");
+            // the position is that of the widget line repeating the name
+            let line = format!("{}:", bad.lines().count());
+            assert!(e.starts_with(&line), "{bad}: {e}");
         }
     }
 
@@ -1094,7 +1094,8 @@ tokens {
                 "Splitter" => &["ratio", "orientation", "min", "max"],
                 "Spinner" => &["size"],
                 "IconButton" => &["icon", "label", "variant", "toggled"],
-                "VirtualList" => &["count", "estimated_size"],
+                // `first_index`: RFC 0002
+                "VirtualList" => &["count", "estimated_size", "first_index"],
                 _ => &[],
             };
             for m in main {

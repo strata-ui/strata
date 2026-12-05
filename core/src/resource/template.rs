@@ -192,7 +192,7 @@ pub enum Kind {
     /// An internal node of a type.
     Node(NodeType),
     /// A slot placeholder with its slot index and node type: a `box`, or a `scroll` with
-    /// `type="scroll"` (a virtual list's rows, spec 21.4 `VirtualList`).
+    /// `type="scroll"` (a virtual list's rows, spec 21.1, 21.4 `VirtualList`).
     Slot(usize, NodeType),
     /// A nested instance of another template of the same file.
     Use(String),
@@ -656,9 +656,10 @@ fn child(
                 .iter()
                 .position(|s| s == name)
                 .ok_or_else(|| err(c.at, format!("unknown slot `{name}`")))?;
-            let nt = match c.prop("type").map(|v| v.as_str()) {
+            let slot_type = c.prop("type");
+            let nt = match slot_type.map(Value::as_str) {
                 // spec 21.5: the DataGrid's rows always lie in a virtual scroll node
-                _ if t.name == DATA_GRID && c.prop("type").is_some() => {
+                _ if t.name == DATA_GRID && slot_type.is_some() => {
                     return Err(err(c.at, "a DataGrid slot takes no `type`"));
                 }
                 _ if t.name == DATA_GRID => NodeType::Scroll,
