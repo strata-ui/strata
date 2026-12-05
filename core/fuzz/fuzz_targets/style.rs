@@ -12,7 +12,12 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(widgets) = parse_manifest(data) {
         // spec 26.2: no file of the manifest leaves the style
         for widget in widgets {
-            assert!(!widget.file.starts_with('/') && !widget.file.split('/').any(|p| p == ".."));
+            let file = &widget.file;
+            assert!(
+                !file.starts_with('/')
+                    && !file.contains('\\')
+                    && !file.split('/').any(|p| p == ".." || p.contains(':'))
+            );
         }
     }
 });

@@ -302,18 +302,21 @@ fn cold_start(_run: u32) -> Result<Vec<Sample>> {
     }])
 }
 
-/// Paragraph texts in several scripts, so shaping needs more than one font.
+/// Paragraph texts in several scripts (Latin, Cyrillic, Greek).
 const TEXTS: [&str; 4] = [
     "The quick brown fox jumps over the lazy dog,",
     "Съешь же ещё этих мягких французских булок,",
     "Ξεσκεπάζω την ψυχοφθόρα βδελυγμία,",
     "Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich,",
 ];
-/// Font families in turn (spec 12: generic names map to what the platform has).
+/// Font families in turn (spec 12: generic names map to what the platform has). Headless, all
+/// of them resolve to the bundled emergency font, so for now this measures single-font shaping.
 const FAMILIES: [&str; 4] = ["sans-serif", "serif", "monospace", "system-ui"];
 
-/// `text_shaping`: 10,000 paragraphs in mixed fonts get new text, then one frame shapes,
-/// lays out and draws them (the window shows only a part, so shaping dominates).
+/// `text_shaping`: 10,000 paragraphs get new text, then one frame shapes, lays out and draws
+/// them (the window shows only a part, so shaping dominates). Spec 27.2 asks for mixed fonts;
+/// the headless context has only the bundled font, so this is single-font shaping until a
+/// second bundled font can be loaded as a font resource.
 fn text_shaping(run: u32) -> Result<Vec<Sample>> {
     let mut events = vec![0; EVENT_BUFFER];
     let ctx = headless("text_shaping")?;
@@ -347,10 +350,13 @@ fn binding_write_rate(run: u32) -> Result<Vec<Sample>> {
     let nodes: Vec<u32> = (FIRST..FIRST + WRITES).collect();
     let values: Vec<f32> = nodes.iter().map(|n| opacity(*n, run)).collect();
     let mut batch = Batch::new(1, 0);
-    // grow the buffers once, as a reused batch would have
+    // grow the record and data buffers once, as a reused batch would have
     for (node, value) in nodes.iter().zip(&values) {
         batch.set_opacity(*node, *value, 0);
     }
+    batch
+        .set_bulk_f32(prop::OPACITY, &nodes, &values, 0)
+        .map_err(|e| format!("{e:?}"))?;
     batch.clear();
     let start = Instant::now();
     for (node, value) in nodes.iter().zip(&values) {
