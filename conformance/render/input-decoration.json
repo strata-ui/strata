@@ -1,0 +1,34 @@
+{
+  "id": "render/input-decoration",
+  "spec": "07-properties.md#text-0x0280-to-0x02ff",
+  "note": "text_decoration is inherited from the window into the input: its value HH is underlined (y 23) and struck through (y 15) in the text color. The input has no padding headless, so its content box starts at 0,0; x 8 lies between the stems of the first H, and the lines end with the text before x 30.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [64, 48] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "color", "value": [0, 0, 0.6, 1] },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 20 },
+        { "op": "SET", "node": 1, "prop": "text_decoration", "value": "underline|line_through" },
+        { "op": "CREATE", "node": 2, "type": "input" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 60 },
+        { "op": "SET_DATA", "node": 2, "prop": "value", "value": "HH" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "input-decoration.png",
+    "pixels": [
+      [8, 15, [0, 0, 153, 255]],
+      [8, 21, [255, 255, 255, 255]],
+      [8, 23, [0, 0, 153, 255]],
+      [30, 23, [255, 255, 255, 255]]
+    ]
+  }
+}

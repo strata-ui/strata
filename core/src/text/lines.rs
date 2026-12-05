@@ -43,7 +43,14 @@ impl TextEngine {
                     break;
                 }
                 let next = tab_stops(tabbed.as_ref().unwrap_or(layout), text, stop, &tabs);
-                if next == tabs {
+                // the space width is rebuilt from a sum of advances, so an exact compare
+                // would miss the fixpoint by an ulp and always run every pass
+                let settled = next.len() == tabs.len()
+                    && next
+                        .iter()
+                        .zip(&tabs)
+                        .all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 1e-3);
+                if settled {
                     break;
                 }
                 tabs = next;
@@ -88,6 +95,9 @@ fn clusters(line: &Line<'_, Color>) -> Vec<(usize, usize, f32)> {
 /// Extra space per tab (byte index, px) that moves the end of every tab to the next multiple
 /// of `stop` from the start of its line (spec 12.3). `current` is the extra space `layout`
 /// was shaped with; tabs are shaped as spaces.
+///
+/// The advances include the stretch of `text_align justify`, which also widens tabs, so
+/// in justified text tabs do not end on the stops.
 pub(super) fn tab_stops(
     layout: &Layout<Color>,
     text: &str,
@@ -147,7 +157,8 @@ pub(super) fn truncated(
         return hidden.then(|| text.get(..range.end).unwrap_or(text).trim_end().to_owned());
     }
     let m = last.metrics();
-    let overflows = width.is_some_and(|w| m.advance - m.hanging_advance > w);
+    // a wrapping text is cut for its width only by `max_lines` (spec 12.3)
+    let overflows = !style.wrap && width.is_some_and(|w| m.advance - m.hanging_advance > w);
     if !hidden && !overflows {
         return None;
     }
@@ -181,12 +192,45 @@ pub(super) fn decorations(layout: &Layout<Color>, style: &Style) -> Vec<Decorati
         return out;
     }
     for line in layout.lines() {
+        // whitespace at the logical end of the line is not decorated (CSS); it hangs or,
+        // in a run of the other direction, lies on either side of the glyphs
+        let mut ends: Vec<(usize, bool)> = line
+            .runs()
+            .flat_map(|run| {
+                run.clusters()
+                    .map(|c| {
+                        let blank = c.is_space_or_nbsp() || c.is_hard_line_break();
+                        (c.text_range().start, blank)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        ends.sort_unstable_by_key(|c| c.0);
+        let trim_from = ends
+            .iter()
+            .rev()
+            .take_while(|c| c.1)
+            .last()
+            .map_or(usize::MAX, |c| c.0);
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
                 continue;
             };
             let metrics = run.run().font_metrics();
-            let (x, w, base) = (run.offset(), run.advance(), run.baseline());
+            let base = run.baseline();
+            // the extent of the run's clusters before the trailing whitespace
+            let (mut lo, mut hi, mut pen) = (f32::INFINITY, f32::NEG_INFINITY, run.offset());
+            for c in run.run().visual_clusters() {
+                if c.text_range().start < trim_from {
+                    lo = lo.min(pen);
+                    hi = hi.max(pen + c.advance());
+                }
+                pen += c.advance();
+            }
+            if lo >= hi {
+                continue;
+            }
+            let (x, w) = (lo, hi - lo);
             let mut push = |top: f32, size: f32, above_text: bool| {
                 out.push(Decoration {
                     rect: [x, top.round(), w, size.round().max(1.0)],

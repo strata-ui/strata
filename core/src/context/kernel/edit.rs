@@ -1254,6 +1254,9 @@ impl Kernel {
             view.runs = engine
                 .borrow_mut()
                 .glyph_runs(id, &placeholder, &faded, width);
+            view.decorations = engine
+                .borrow_mut()
+                .decorations(id, &placeholder, &faded, width);
         }
         let state = self.inputs.map.get(&id);
         let mut scroll_x = state.map_or(0.0, |s| s.scroll_x.get());

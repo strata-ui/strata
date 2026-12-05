@@ -9,7 +9,9 @@ use parley::{
     PositionedLayoutItem, StyleProperty, TextWrapMode,
 };
 
-use super::{Color, EMERGENCY_FAMILY, GlyphRun, Style, TextEngine, bounded, glyph_run};
+use super::{
+    Color, Decoration, EMERGENCY_FAMILY, GlyphRun, Style, TextEngine, bounded, glyph_run, lines,
+};
 
 /// How the caret moves (spec 12.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,8 @@ pub enum Edit<'a> {
 pub struct EditView {
     /// The text.
     pub runs: Vec<GlyphRun>,
+    /// Decoration lines of the text (`text_decoration`).
+    pub decorations: Vec<Decoration>,
     /// The caret: x, y, width, height.
     pub caret: Option<[f32; 4]>,
     /// Where the selection's moving end is, drawn or not; the input scrolls to keep it in
@@ -462,6 +466,7 @@ impl TextEngine {
         }
         EditView {
             runs,
+            decorations: lines::decorations(layout, style),
             caret,
             focus,
             selection,
@@ -534,5 +539,21 @@ mod tests {
         t.edit(1, &s, false, 200.0, Edit::Select(9, 9));
         t.edit_set_text(1, &s, false, 200.0, "abc");
         assert_eq!(t.edit_content(1).map(|c| c.1), Some((3, 3)));
+    }
+
+    #[test]
+    fn the_view_carries_decorations() {
+        let mut t = TextEngine::new(false);
+        let mut s = style();
+        t.edit_set_text(1, &s, false, 200.0, "HH");
+        assert!(
+            t.edit_view(1, &s, false, 200.0, false)
+                .decorations
+                .is_empty()
+        );
+        s.decoration = crate::schema::enums::text_decoration::UNDERLINE;
+        let view = t.edit_view(1, &s, false, 200.0, false);
+        assert_eq!(view.decorations.len(), 1, "{view:?}");
+        assert!(!view.decorations[0].above_text && view.decorations[0].rect[2] > 20.0);
     }
 }
