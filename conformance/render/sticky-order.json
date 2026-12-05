@@ -1,0 +1,67 @@
+{
+  "id": "render/sticky-order",
+  "spec": "11-layout.md#115-sticky",
+  "note": "Sticky box 3 (red) comes before box 4 (blue) in tree order and both have z_index 0; they overlap at x 10 to 20. Showing the window reports its size. The sticky box is drawn and hit above its sibling there; outside the overlap each box is itself.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [40, 20] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "scroll" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 40 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 2, "prop": "scroll_axis", "value": "vertical" },
+        { "op": "SET", "node": 2, "prop": "flex_direction", "value": "column" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "CREATE", "node": 4, "type": "box" },
+        { "op": "APPEND", "node": 2, "child": 3 },
+        { "op": "APPEND", "node": 2, "child": 4 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 3, "prop": "flex_shrink", "value": 0 },
+        { "op": "SET", "node": 3, "prop": "sticky", "value": "top" },
+        { "op": "SET", "node": 3, "prop": "background_color", "value": [1, 0, 0, 1] },
+        { "op": "SET", "node": 3, "prop": "events", "value": "pointer_buttons" },
+        { "op": "SET", "node": 4, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 4, "prop": "inset_left", "value": 10 },
+        { "op": "SET", "node": 4, "prop": "inset_top", "value": 0 },
+        { "op": "SET", "node": 4, "prop": "width", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 4, "prop": "background_color", "value": [0, 0, 1, 1] },
+        { "op": "SET", "node": 4, "prop": "events", "value": "pointer_buttons" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 1, "x": 15, "y": 10 },
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 2, "x": 25, "y": 10 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 15, "y": 10 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 15, "y": 10 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "POINTER_DOWN", "node": 3, "a": 1 },
+    { "type": "POINTER_UP", "node": 3, "a": 1 },
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "v": [{ "u32": 3 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [{ "u32": 4 }, 0, 0, 0] }
+  ],
+  "image": {
+    "window": 1,
+    "png": "sticky-order.png",
+    "pixels": [
+      [5, 10, [255, 0, 0, 255]],
+      [15, 10, [255, 0, 0, 255]],
+      [25, 10, [0, 0, 255, 255]],
+      [35, 10, [255, 255, 255, 255]]
+    ]
+  }
+}

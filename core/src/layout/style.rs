@@ -110,12 +110,14 @@ impl<'a, S: Source> Reader<'a, S> {
         self.len(p).non_negative()
     }
 
-    /// One side of a grid track (spec 04.4 `TrackList`), with `em` turned into px.
+    /// One side of a grid track (spec 04.4 `TrackList`), with `em` turned into px; an `em`
+    /// size that overflows f32 becomes `auto`.
     fn breadth(&self, (value, u): (f32, u32)) -> Len {
         if u == unit::EM {
+            let px = value * self.em();
             Len {
-                value: value * self.em(),
-                unit: unit::PX,
+                value: if px.is_finite() { px } else { 0.0 },
+                unit: if px.is_finite() { unit::PX } else { unit::AUTO },
             }
         } else {
             Len { value, unit: u }
@@ -177,7 +179,8 @@ impl<'a, S: Source> Reader<'a, S> {
         }
     }
 
-    /// The entries of a `TrackList` property, at most [`MAX_GRID_LINE`] of them.
+    /// The entries of a `TrackList` property, at most [`MAX_GRID_LINE`] of them; a list that
+    /// breaks the rules of spec 04.4 (data that did not pass `SET_DATA`) counts as empty.
     fn tracks(&self, p: u16) -> Vec<Track> {
         let mut list = tracks(&self.src.data(self.id, p));
         list.truncate(MAX_GRID_LINE.unsigned_abs() as usize);

@@ -426,31 +426,16 @@ impl Track {
     }
 }
 
-/// Decodes a `TrackList` that passed [`validate`]; total, it stops at the first entry that
-/// cannot be read.
+/// Decodes a `TrackList` under the same rules as [`validate`]; total, a list that breaks any
+/// of them decodes to no entries, so data that bypassed validation (template parameters,
+/// template values) never reaches layout with a NaN, negative or not allowed track.
 pub fn tracks(entry: &[u8]) -> Vec<Track> {
-    let mut c = Cursor::new(entry);
-    let Ok(count) = c.count(20) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for _ in 0..count {
-        let (Ok(kind), Ok(v1), Ok(u1), Ok(v2), Ok(u2)) =
-            (c.u32(), c.f32(), c.u32(), c.f32(), c.u32())
-        else {
-            break;
-        };
-        out.push(Track {
-            kind,
-            min: (v1, u1),
-            max: (v2, u2),
-        });
-    }
-    out
+    read_tracks(&mut Cursor::new(entry)).unwrap_or_default()
 }
 
-fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
+fn read_tracks(c: &mut Cursor<'_>) -> Result<Vec<Track>, DataError> {
     let count = c.count(20)?;
+    let mut out = Vec::new();
     let mut repeats = 0;
     let mut all_fixed = true;
     let mut invalid = false;
@@ -470,6 +455,7 @@ fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
         };
         invalid |= !track.is_valid();
         all_fixed &= track.is_fixed();
+        out.push(track);
     }
     if repeats > 1 {
         return Err(DataError::Malformed);
@@ -480,7 +466,11 @@ fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
     if invalid || (repeats == 1 && !all_fixed) {
         return Err(DataError::Invalid);
     }
-    Ok(())
+    Ok(out)
+}
+
+fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
+    read_tracks(c).map(|_| ())
 }
 
 /// Whether a `TrackList` holds an automatic repetition, which `grid_auto_*` do not allow.
@@ -729,8 +719,15 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].max, (1.0, unit::FR));
         assert!(has_repeat(&list));
-        // a truncated list decodes what it can, never more than its count
+        // a list shorter than its count, or one that breaks a rule, decodes to nothing
         assert_eq!(tracks(&list[..10]).len(), 0);
+        assert!(tracks(&track_bytes(&[track(0, f32::NAN, unit::PX, 0.0, 0)])).is_empty());
+        assert!(tracks(&track_bytes(&[track(0, -1.0, unit::FR, 0.0, 0)])).is_empty());
+        let two_repeats = track_bytes(&[
+            track(3, 20.0, unit::PX, 1.0, unit::FR),
+            track(4, 20.0, unit::PX, 1.0, unit::FR),
+        ]);
+        assert!(tracks(&two_repeats).is_empty());
     }
 
     #[test]
