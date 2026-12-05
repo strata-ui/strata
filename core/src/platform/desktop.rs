@@ -1020,11 +1020,17 @@ impl State {
                 WindowOp::Service(service) => self.service(service),
                 WindowOp::Semantics(id, tree) => {
                     if let Some(native) = self.windows.get_mut(&id) {
-                        let update = a11y_bridge::update(&tree, native.window.scale_factor());
-                        *native
-                            .a11y_latest
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(update.clone());
+                        let full = a11y_bridge::update(&tree, native.window.scale_factor());
+                        // spec 18.4: only the nodes that changed since the last tree
+                        let update = {
+                            let mut latest = native
+                                .a11y_latest
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
+                            let update = a11y_bridge::changes(latest.as_ref(), &full);
+                            *latest = Some(full);
+                            update
+                        };
                         if let Some(adapter) = native.a11y.as_mut() {
                             adapter.0.update_if_active(|| update);
                         }

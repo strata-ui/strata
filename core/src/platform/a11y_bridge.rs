@@ -1,6 +1,7 @@
 //! The semantics tree through AccessKit (spec 18.4): UI Automation, `NSAccessibility` and AT-SPI
 //! through `accesskit_winit`. The core's tree arrives as [`SemTree`]; actions go back as
-//! [`A11yRequest`]s through a queue the platform pump empties.
+//! [`A11yRequest`]s through a queue the platform pump empties. Updates carry only the nodes
+//! that changed since the last one (spec 18.4: incremental).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -255,6 +256,23 @@ pub(super) fn update(tree: &SemTree, scale: f64) -> TreeUpdate {
                 live_region::ASSERTIVE => node.set_live(Live::Assertive),
                 _ => {}
             }
+            // spec 18.3: relations and language; what is scrolled away AccessKit derives from
+            // the bounds and the nodes that clip
+            if let Some(to) = n.labelled_by {
+                node.set_labelled_by(vec![NodeId(u64::from(to))]);
+            }
+            if let Some(to) = n.described_by {
+                node.set_described_by(vec![NodeId(u64::from(to))]);
+            }
+            if let Some(to) = n.controls {
+                node.set_controls(vec![NodeId(u64::from(to))]);
+            }
+            if !n.lang.is_empty() {
+                node.set_language(n.lang.clone());
+            }
+            if n.clips {
+                node.set_clips_children();
+            }
             for (name, action) in [
                 ("click", Action::Click),
                 ("focus", Action::Focus),
@@ -284,5 +302,154 @@ pub(super) fn update(tree: &SemTree, scale: f64) -> TreeUpdate {
         tree: Some(TreeInfo::new(NodeId(u64::from(tree.root)))),
         tree_id: TreeId::ROOT,
         focus: NodeId(u64::from(tree.focus.unwrap_or(tree.root))),
+    }
+}
+
+/// What changed from `before` (the full tree the platform has) to `full` (spec 18.4): the new
+/// and changed nodes only, the tree information when the root changed, and the focus, which
+/// AccessKit wants with every update. Without a tree before, the full one.
+pub(super) fn changes(before: Option<&TreeUpdate>, full: &TreeUpdate) -> TreeUpdate {
+    let Some(before) = before.filter(|b| b.tree == full.tree && b.tree_id == full.tree_id) else {
+        return full.clone();
+    };
+    let old: std::collections::HashMap<NodeId, &Node> =
+        before.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    TreeUpdate {
+        nodes: full
+            .nodes
+            .iter()
+            .filter(|(id, node)| old.get(id).is_none_or(|o| *o != node))
+            .map(|(id, node)| (*id, node.clone()))
+            .collect(),
+        tree: None,
+        tree_id: full.tree_id,
+        focus: full.focus,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a11y::SemNode;
+    use crate::layout::Rect as Box2;
+    use crate::schema::enums::role as r;
+
+    fn node(id: u32, role: u32, name: &str, children: Vec<u32>) -> SemNode {
+        SemNode {
+            id,
+            role,
+            name: name.into(),
+            description: String::new(),
+            states: 0,
+            checked: checked::FALSE,
+            expanded: expanded::NONE,
+            value: String::new(),
+            range: [f32::NAN; 3],
+            bounds: Box2::default(),
+            actions: 0,
+            level: 0,
+            live: live_region::OFF,
+            offscreen: false,
+            clips: false,
+            labelled_by: None,
+            described_by: None,
+            controls: None,
+            lang: String::new(),
+            children,
+        }
+    }
+
+    fn tree(nodes: Vec<SemNode>, focus: Option<u32>) -> SemTree {
+        SemTree {
+            root: 1,
+            nodes,
+            focus,
+            scale: 1.0,
+        }
+    }
+
+    fn ids(u: &TreeUpdate) -> Vec<u64> {
+        let mut out: Vec<u64> = u.nodes.iter().map(|(id, _)| id.0).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// spec 18.4: an update names only the nodes that changed; the first one is complete.
+    #[test]
+    fn updates_are_incremental() {
+        let a = update(
+            &tree(
+                vec![
+                    node(1, r::WINDOW, "W", vec![2, 3]),
+                    node(2, r::BUTTON, "OK", vec![]),
+                    node(3, r::LABEL, "x", vec![]),
+                ],
+                None,
+            ),
+            1.0,
+        );
+        let first = changes(None, &a);
+        assert_eq!(ids(&first), [1, 2, 3]);
+        assert!(first.tree.is_some());
+        // nothing changed: no node, still the focus
+        let same = changes(Some(&a), &a);
+        assert!(same.nodes.is_empty() && same.tree.is_none());
+        assert_eq!(same.focus, NodeId(1));
+        // one name changed and the focus moved: only that node
+        let b = update(
+            &tree(
+                vec![
+                    node(1, r::WINDOW, "W", vec![2, 3]),
+                    node(2, r::BUTTON, "OK", vec![]),
+                    node(3, r::LABEL, "y", vec![]),
+                ],
+                Some(2),
+            ),
+            1.0,
+        );
+        let one = changes(Some(&a), &b);
+        assert_eq!(ids(&one), [3]);
+        assert_eq!(one.focus, NodeId(2));
+        // a node removed: its parent with the new child list, nothing of the removed one
+        let c = update(
+            &tree(
+                vec![
+                    node(1, r::WINDOW, "W", vec![2]),
+                    node(2, r::BUTTON, "OK", vec![]),
+                ],
+                None,
+            ),
+            1.0,
+        );
+        assert_eq!(ids(&changes(Some(&b), &c)), [1]);
+        // a new root: the whole tree again
+        let mut d = tree(vec![node(9, r::WINDOW, "W", vec![])], None);
+        d.root = 9;
+        let d = update(&d, 1.0);
+        let all = changes(Some(&c), &d);
+        assert_eq!(ids(&all), [9]);
+        assert!(all.tree.is_some());
+    }
+
+    /// spec 18.3: relations, language and clipping reach AccessKit.
+    #[test]
+    fn relations_and_language() {
+        let mut field = node(2, r::TEXT_INPUT, "Name", vec![]);
+        field.labelled_by = Some(3);
+        field.described_by = Some(4);
+        field.controls = Some(5);
+        field.lang = "de-CH".into();
+        field.clips = true;
+        let u = update(
+            &tree(vec![node(1, r::WINDOW, "W", vec![2]), field], None),
+            1.0,
+        );
+        let n = &u.nodes[1].1;
+        assert_eq!(n.labelled_by(), [NodeId(3)]);
+        assert_eq!(n.described_by(), [NodeId(4)]);
+        assert_eq!(n.controls(), [NodeId(5)]);
+        assert_eq!(n.language(), Some("de-CH"));
+        assert!(n.clips_children());
+        assert!(u.nodes[0].1.labelled_by().is_empty());
     }
 }

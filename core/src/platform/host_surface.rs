@@ -109,10 +109,17 @@ impl HostSurface {
     pub(super) fn semantics(&mut self, tree: &crate::a11y::SemTree) {
         #[cfg(target_os = "windows")]
         if let Some(uia) = self.a11y.as_mut() {
-            let update = super::a11y_bridge::update(tree, f64::from(tree.scale));
-            *uia.latest
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(update.clone());
+            let full = super::a11y_bridge::update(tree, f64::from(tree.scale));
+            // spec 18.4: only the nodes that changed since the last tree
+            let update = {
+                let mut latest = uia
+                    .latest
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let update = super::a11y_bridge::changes(latest.as_ref(), &full);
+                *latest = Some(full);
+                update
+            };
             if let Some(events) = uia.adapter.update_if_active(|| update) {
                 events.raise();
             }
