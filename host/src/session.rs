@@ -9,8 +9,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use strata::context::init_flags;
-use strata::schema::{FORMAT_VERSION, SCHEMA_VERSION};
+use strata::context::{events, init_flags};
+use strata::schema::enums::renderer;
+use strata::schema::{FORMAT_VERSION, SCHEMA_HASH, SCHEMA_VERSION};
 use strata::{Config, Context, Submitter};
 
 use crate::policy::Policy;
@@ -109,7 +110,14 @@ fn same_token(a: &str, b: &str) -> bool {
             == 0
 }
 
-/// The configuration HELLO asks for, or why it is refused.
+/// The host's schema hash as HELLO carries it: the FNV-1a hash the generated code of every
+/// binding carries (spec 23.2).
+fn schema_hash() -> String {
+    format!("fnv1a64:{SCHEMA_HASH:016x}")
+}
+
+/// The configuration HELLO asks for, or why it is refused; with a warning when the client was
+/// generated from another schema.
 fn hello_config(payload: &[u8], options: &Options) -> Result<(Config, Option<String>), String> {
     let hello: Value =
         serde_json::from_slice(payload).map_err(|e| format!("HELLO is no JSON: {e}"))?;
@@ -142,15 +150,39 @@ fn hello_config(payload: &[u8], options: &Options) -> Result<(Config, Option<Str
             "init flags {flags:#x} are not available over a transport"
         ));
     }
+    let renderer = match config.and_then(|c| c.get("renderer")) {
+        None | Some(Value::Null) => renderer::AUTO,
+        Some(name) => name
+            .as_str()
+            .and_then(renderer::from_name)
+            .ok_or_else(|| format!("unknown renderer {name}"))?,
+    };
     // spec 20.3: a different schema connects; the client hears about it in HELLO_ACK
-    let warning = hello
+    let mut warnings = Vec::new();
+    if let Some(version) = hello
         .get("schema_version")
         .and_then(Value::as_str)
         .filter(|v| *v != SCHEMA_VERSION)
-        .map(|v| format!("the client's schema {v} differs from the host's {SCHEMA_VERSION}"));
+    {
+        warnings.push(format!(
+            "the client's schema {version} differs from the host's {SCHEMA_VERSION}"
+        ));
+    }
+    let own_hash = schema_hash();
+    if let Some(hash) = hello
+        .get("schema_hash")
+        .and_then(Value::as_str)
+        .filter(|h| *h != own_hash)
+    {
+        warnings.push(format!(
+            "the client's schema hash {hash} differs from the host's {own_hash}"
+        ));
+    }
+    let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
     Ok((
         Config {
             flags,
+            renderer,
             app_id: text("app_id").unwrap_or_else(|| "dev.strata.remote".to_owned()),
             app_name: text("app_name").unwrap_or_else(|| "Strata".to_owned()),
             app_version: text("app_version"),
@@ -225,6 +257,8 @@ fn session(mut input: Box<dyn Read + Send>, output: &Output, options: &Options) 
         "schema_version": SCHEMA_VERSION,
     });
     if let Some(warning) = warning {
+        // spec 20.3: the mismatch is reported, the session goes on
+        crate::log(&warning);
         ack["warning"] = Value::String(warning);
     }
     send(output, kind::HELLO_ACK, ack.to_string().as_bytes())?;
@@ -255,8 +289,11 @@ fn frame_loop(
 ) -> io::Result<()> {
     let mut events = vec![0; EVENT_BUFFER];
     let mut last_sent = Instant::now();
+    // events waited while the client did not read; the next EVENTS says so
+    let mut congested = false;
     while !closed.load(Ordering::Acquire) && !output.gone.load(Ordering::Acquire) {
         if output.unsent.load(Ordering::Acquire) > MAX_UNSENT {
+            congested = true;
             thread::sleep(Duration::from_millis(10));
             continue;
         }
@@ -285,11 +322,11 @@ fn frame_loop(
             break;
         }
         if frame.events > 0 {
-            send(
-                output,
-                kind::EVENTS,
-                events.get(..frame.written).unwrap_or(&[]),
-            )?;
+            let buffer = events.get_mut(..frame.written).unwrap_or_default();
+            if std::mem::take(&mut congested) {
+                mark_dropped(buffer);
+            }
+            send(output, kind::EVENTS, buffer)?;
             last_sent = Instant::now();
         } else if last_sent.elapsed() >= PING_EVERY {
             send(output, kind::PING, &[])?;
@@ -297,6 +334,15 @@ fn frame_loop(
         }
     }
     Ok(())
+}
+
+/// Spec 20.3: from 16 MiB of undelivered events on, the events the core coalesced meanwhile
+/// are reported as lost with the header flag `DROPPED` (spec 03.2).
+fn mark_dropped(buffer: &mut [u8]) {
+    if let Some(flags) = buffer.get_mut(6..8) {
+        let value = u16::from_le_bytes([flags[0], flags[1]]) | events::flags::DROPPED;
+        flags.copy_from_slice(&value.to_le_bytes());
+    }
 }
 
 /// Tells the client why the connection ends (spec 24.5, 20.3 `CLOSE`); the error ends the
@@ -372,14 +418,33 @@ fn read_loop(
 #[cfg(test)]
 mod tests {
     use std::io::{self, Write};
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
-    use strata::context::init_flags;
+    use strata::context::{events, init_flags};
+    use strata::schema::enums::renderer;
     use strata::{Config, Context};
 
-    use super::{Backlog, Options, Output, empty_batch, frame_loop, hello_config, same_token};
+    use super::{
+        Backlog, MAX_UNSENT, Options, Output, empty_batch, frame_loop, hello_config, same_token,
+        schema_hash, send,
+    };
     use crate::protocol::{self, kind};
+
+    /// The core allows one context per process; tests that make one take turns.
+    static ONE_CONTEXT: Mutex<()> = Mutex::new(());
+
+    fn headless() -> Context {
+        let config = Config {
+            flags: init_flags::HEADLESS,
+            app_id: "dev.strata.host-test".to_owned(),
+            app_name: "Host test".to_owned(),
+            ..Config::default()
+        };
+        Context::new(&config).unwrap()
+    }
 
     /// A writer whose bytes the test reads afterwards.
     #[derive(Clone, Default)]
@@ -402,13 +467,8 @@ mod tests {
     /// Spec 24.5: when the core fails a frame, the host closes the connection with CLOSE.
     #[test]
     fn a_failed_frame_closes_the_connection() {
-        let config = Config {
-            flags: init_flags::HEADLESS,
-            app_id: "dev.strata.host-test".to_owned(),
-            app_name: "Host test".to_owned(),
-            ..Config::default()
-        };
-        let context = Context::new(&config).unwrap();
+        let _turn = ONE_CONTEXT.lock().unwrap_or_else(PoisonError::into_inner);
+        let context = headless();
         // as after a caught panic: every later frame answers STRATA_E_INTERNAL
         context.mark_broken(&"test panic");
         let sink = Sink::default();
@@ -459,5 +519,105 @@ mod tests {
         assert!(!same_token("abc", "abd"));
         assert!(!same_token("abc", "ab"));
         assert!(strata::parser::Batch::new(&empty_batch()).is_ok());
+    }
+
+    #[test]
+    fn hello_picks_the_renderer_and_reports_another_schema() {
+        let options = Options::default();
+        let with = |config: &str, extra: &str| {
+            let text = format!(r#"{{"protocol":1,"format_version":1,"config":{config}{extra}}}"#);
+            hello_config(text.as_bytes(), &options)
+        };
+        let renderer_of = |config: &str| with(config, "").map(|(c, _)| c.renderer);
+        assert_eq!(renderer_of("{}"), Ok(renderer::AUTO));
+        assert_eq!(
+            renderer_of(r#"{"renderer":"software"}"#),
+            Ok(renderer::SOFTWARE)
+        );
+        assert_eq!(renderer_of(r#"{"renderer":"gpu"}"#), Ok(renderer::GPU));
+        assert!(renderer_of(r#"{"renderer":"vulkan"}"#).is_err());
+        assert!(renderer_of(r#"{"renderer":1}"#).is_err());
+        // the form the bindings send (bindings/typescript/src/protocol.ts)
+        assert!(schema_hash().starts_with("fnv1a64:") && schema_hash().len() == 24);
+        let own = format!(r#","schema_hash":"{}""#, schema_hash());
+        assert_eq!(with("{}", &own).map(|(_, w)| w), Ok(None));
+        let other = with("{}", r#","schema_hash":"sha256:00""#).map(|(_, w)| w);
+        assert!(
+            other
+                .as_ref()
+                .is_ok_and(|w| w.as_deref().is_some_and(|w| w.contains("sha256:00"))),
+            "{other:?}"
+        );
+    }
+
+    /// A writer that takes nothing until the gate opens: a client that stopped reading.
+    struct Gated {
+        open: Arc<(Mutex<bool>, Condvar)>,
+        sink: Sink,
+    }
+
+    impl Write for Gated {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let (lock, opened) = &*self.open;
+            let mut open = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            while !*open {
+                open = opened.wait(open).unwrap_or_else(PoisonError::into_inner);
+            }
+            self.sink.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Spec 20.3: once more than 16 MiB of events wait for the client, the next EVENTS carries
+    /// `DROPPED`.
+    #[test]
+    fn events_after_a_stalled_client_carry_dropped() {
+        let _turn = ONE_CONTEXT.lock().unwrap_or_else(PoisonError::into_inner);
+        let context = headless();
+        let open = Arc::new((Mutex::new(false), Condvar::new()));
+        let sink = Sink::default();
+        let (output, writer) = Output::start(Box::new(Gated {
+            open: Arc::clone(&open),
+            sink: sink.clone(),
+        }));
+        // more than the limit waits in the writer
+        send(&output, kind::EVENTS, &vec![0; MAX_UNSENT + 1]).unwrap();
+        // its BATCH_APPLIED is an event that has to wait for the client
+        context.submitter().submit(&empty_batch()).unwrap();
+        let closed = Arc::new(AtomicBool::new(false));
+        let helper = {
+            let (closed, sink) = (Arc::clone(&closed), sink.clone());
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                *open.0.lock().unwrap() = true;
+                open.1.notify_all();
+                let start = Instant::now();
+                // the big message and one EVENTS after it
+                while sink.0.lock().unwrap().len() <= MAX_UNSENT + 9
+                    && start.elapsed() < Duration::from_secs(20)
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                closed.store(true, Ordering::Release);
+            })
+        };
+        frame_loop(&context, &output, &closed, &Backlog::default()).unwrap();
+        helper.join().unwrap();
+        drop(output);
+        writer.join().unwrap();
+        let bytes = sink.0.lock().unwrap().clone();
+        let mut input = bytes.as_slice();
+        assert_eq!(
+            protocol::read(&mut input).unwrap().unwrap().payload.len(),
+            MAX_UNSENT + 1
+        );
+        let message = protocol::read(&mut input).unwrap().unwrap();
+        assert_eq!(message.kind, kind::EVENTS);
+        let flags = u16::from_le_bytes([message.payload[6], message.payload[7]]);
+        assert_ne!(flags & events::flags::DROPPED, 0);
+        let _ = context.shutdown();
     }
 }
