@@ -105,6 +105,9 @@ pub(super) struct Instances {
     /// Per instance the app created: what its builds add up to. A fan-out of builds reports
     /// each problem once, not once per build.
     sizes: IdMap<u32, RootSize>,
+    /// A subtree moved into, within or out of the tree since the last stage 3: the choices
+    /// may belong to another group now (spec 21.3).
+    pub(super) moved: bool,
 }
 
 impl Instances {
@@ -1050,6 +1053,13 @@ impl Kernel {
     pub(super) fn instances_after_states(&mut self) {
         if self.instances.map.is_empty() {
             return;
+        }
+        // spec 21.3: a choice inserted into its group after it was built (the usual mount
+        // order) shows whether it holds the group's value from the first frame
+        if std::mem::take(&mut self.instances.moved) {
+            for c in self.instances_with("choice") {
+                self.behavior_states(c);
+            }
         }
         // spec 22.2: an instance whose style or mode differs from its last evaluation (a new
         // style or mode, or a move to another window) resolves its tokens again; checked when

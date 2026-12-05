@@ -1,0 +1,11 @@
+strata-template version=1
+
+// an entry of choice-group.kdl, selecting its parameter `value`
+template "Item" {
+    role "radio"
+    param "value" type="string" default="" id=0x8011
+    behavior "choice"
+    root {
+        set width="10px" height="10px"
+    }
+}

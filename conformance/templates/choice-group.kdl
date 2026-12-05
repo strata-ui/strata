@@ -1,0 +1,14 @@
+strata-template version=1
+
+// a choice group whose choices the app inserts into its slot after building them
+template "Group" {
+    role "radio_group"
+    param "value" type="string" default="" id=0x8001
+    behavior "choice_group" param="value"
+    slot "items"
+    root {
+        node "slot" name="items" {
+            set flex_direction="row"
+        }
+    }
+}
