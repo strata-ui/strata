@@ -1,0 +1,293 @@
+{
+  "id": "interaction/focus-destroy",
+  "spec": "06-commands.md#61-tree",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 11,
+          "child": 12
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 12,
+          "child": 13
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "FOCUS",
+          "node": 13
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 12
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DETACH",
+          "node": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 15
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "FOCUS",
+          "node": 15
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY_CHILDREN",
+          "node": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 14
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY_CHILDREN",
+          "node": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "node_state",
+          "request": 1
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 13,
+      "a": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 11,
+      "a": 2
+    },
+    {
+      "type": "BLUR",
+      "node": 11
+    },
+    {
+      "type": "FOCUS",
+      "node": 10,
+      "a": 2
+    },
+    {
+      "type": "BLUR",
+      "node": 10
+    },
+    {
+      "type": "FOCUS",
+      "node": 15,
+      "a": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 10,
+      "a": 2
+    },
+    {
+      "type": "BLUR",
+      "node": 10
+    },
+    {
+      "type": "FOCUS",
+      "node": 14,
+      "a": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

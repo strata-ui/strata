@@ -1083,6 +1083,11 @@ fn run(part: &str) {
             case["spec"].is_string(),
             "{id}: every test names its spec section (spec 27.1)"
         );
+        // spec 02.1 `StrataConfig` fields a case sets: {"config": {"max_event_coalesce_ms": 1}}
+        let mut config = config.clone();
+        if let Some(ms) = case.pointer("/config/max_event_coalesce_ms") {
+            config.max_event_coalesce_ms = word_of(ms);
+        }
         let ctx = Context::new(&config).unwrap();
         let mut out = vec![0u8; 1 << 20];
         let startup = ctx.frame(0, &mut out).unwrap();

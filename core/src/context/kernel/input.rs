@@ -779,14 +779,8 @@ impl Kernel {
     /// `HOST_POINTER` (spec 06.11, 27.1): input forwarded by a host, and the input of headless
     /// windows.
     pub(super) fn host_pointer(&mut self, r: Record) -> Result<(), Diagnostic> {
-        let slot = self.slot(r.node)?;
-        if self.nodes.node_type(slot) != Some(crate::schema::NodeType::Window) {
-            return Err(diag(
-                D::WrongNodeType,
-                r.node,
-                format!("node {}: HOST_POINTER needs a window", r.node),
-            ));
-        }
+        // spec 06.11: a window on a host surface, or any window headless
+        self.embedded_window(r, "HOST_POINTER")?;
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let pointer_type = (r.b >> 8) & 0xFF;
         if r.a > host_pointer_kind::CANCEL || pointer_type > pointer_type::PEN {

@@ -138,7 +138,7 @@ pub struct Config {
     pub app_version: Option<String>,
     /// Root for relative resource paths.
     pub resource_root: Option<String>,
-    /// 0 = default coalescing.
+    /// 0 = coalesce per frame, 1 = no coalescing (spec 08.3).
     pub max_event_coalesce_ms: u32,
 }
 
@@ -286,6 +286,7 @@ impl Context {
         let mut kernel = Kernel::new(backend.info(), renderer);
         // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
+        kernel.set_event_coalescing(config.max_event_coalesce_ms);
         // spec 27.4: in debug mode templates and styles loaded by path reload on change
         kernel.set_hot_reload(config.flags & init_flags::DEBUG != 0);
         // spec 27.4: STRATA_INSPECT=1 opens the Inspector

@@ -24,6 +24,13 @@ const KEEP_CURRENT: u32 = 1;
 /// Longest opacity or color transition with reduced motion (spec 15.6).
 const REDUCED_MS: f64 = 150.0;
 
+/// Concurrent animations at most (spec 05.7).
+#[cfg(not(test))]
+const MAX_RUNNING: usize = 1 << 20;
+/// A small limit, so unit tests reach it without a million animations.
+#[cfg(test)]
+const MAX_RUNNING: usize = 64;
+
 fn key(id: u32, prop: u16) -> u64 {
     (u64::from(id) << 16) | u64::from(prop)
 }
@@ -115,6 +122,23 @@ fn check_curve(node: u32, easing: u32, flags: u32) -> Result<(), Diagnostic> {
 impl Kernel {
     /// The property of `r` if it can be animated on node `r.node` (spec 15.2: "A" in the
     /// catalog).
+    /// `LIMIT_EXCEEDED` when a new animation would pass the limit of spec 05.7; replacing the
+    /// one that runs on the same property is always possible.
+    fn animation_room(&self, r: Record) -> Result<(), Diagnostic> {
+        let running = &self.animations.running;
+        if running.len() < MAX_RUNNING || running.contains_key(&key(r.node, r.prop)) {
+            return Ok(());
+        }
+        Err(diag(
+            D::LimitExceeded,
+            r.node,
+            format!(
+                "node {}: more than {MAX_RUNNING} animations at once",
+                r.node
+            ),
+        ))
+    }
+
     fn animatable(&self, r: Record) -> Result<(Slot, &'static PropertyInfo), Diagnostic> {
         let slot = self.slot(r.node)?;
         let info = self.property(r.node, slot, r.prop)?;
@@ -182,6 +206,7 @@ impl Kernel {
     /// value moves there.
     pub(super) fn animate(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
         let (slot, info) = self.animatable(r)?;
+        self.animation_room(r)?;
         self.note_transform(r.node, info);
         let bytes = batch
             .data(r.data_ref())
@@ -289,6 +314,7 @@ impl Kernel {
     /// unless `keep_final` makes the last value the base value at the end.
     pub(super) fn animate_keyframes(&mut self, r: Record) -> Result<(), Diagnostic> {
         let (slot, info) = self.animatable(r)?;
+        self.animation_room(r)?;
         self.note_transform(r.node, info);
         let Some(keyframes) = self.keyframes_of(r.a).cloned() else {
             return Err(diag(
@@ -558,7 +584,9 @@ impl Kernel {
         self.end_running(k, CANCELLED);
         // nothing to show (SET and RESET in one batch), or values that jump (spec 15.2)
         let jumps = from == target || interpolate(info.ty, from, target, 0.5).is_none();
-        if jumps || self.reduced(essential) && !shorten(info, &mut animation) {
+        // spec 05.7: with the limit reached, a new transition jumps too
+        let full = self.animations.running.len() >= MAX_RUNNING;
+        if jumps || full || self.reduced(essential) && !shorten(info, &mut animation) {
             self.layout_touch(slot, Some(p));
             return;
         }

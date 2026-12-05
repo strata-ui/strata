@@ -1,0 +1,236 @@
+{
+  "id": "interaction/property-states",
+  "spec": "07-properties.md#72-state-variants",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 0.5,
+          "state": "checked"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "selected",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "checked",
+          "value": "true"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "expanded",
+          "value": "expanded"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "invalid",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "input"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "read_only",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "checked",
+          "value": "mixed"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "expanded",
+          "value": "collapsed"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_state",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_state",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_state",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESET",
+          "node": 2,
+          "prop": "checked"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "selected",
+          "value": false
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "read_only",
+          "value": false
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_state",
+          "request": 5
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_state",
+          "request": 6
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 7
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 480
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        {
+          "u32": 2048
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        0.5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "v": [
+        {
+          "u32": 384
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

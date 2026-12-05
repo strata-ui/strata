@@ -108,7 +108,7 @@ pub enum DataError {
     /// The entry does not start on a 4-byte boundary, or the structure is inconsistent
     /// (`MALFORMED_DATA`).
     Malformed,
-    /// A text is not valid UTF-8 (`MALFORMED_DATA`).
+    /// A text is not valid UTF-8 (`INVALID_UTF8`).
     InvalidUtf8,
     /// A limit of spec 05.7 is exceeded (`LIMIT_EXCEEDED`).
     Limit,
