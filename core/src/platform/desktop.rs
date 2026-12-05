@@ -145,6 +145,8 @@ struct State {
     services: super::services::Results,
     /// The displays reported last, and when they were looked at.
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
+    /// The badge, for windows opened later.
+    badge: Option<String>,
 }
 
 /// Native windows on winit.
@@ -171,6 +173,8 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        // tray icons go with the context
+        super::shell::clear();
         // windows close before the event loop goes back for the next context
         self.state.windows.clear();
         self.state.ids.clear();
@@ -199,9 +203,15 @@ impl Backend for Desktop {
         // feature bits: 0 multiple windows, 1 position (not Wayland), 26 full screen,
         // 27 always on top, 28 transparent windows
         let position = if wayland { 0 } else { 1 << 1 };
+        // bits 6 tray and 9 app badge: Windows has the code (spec 17.5)
+        let shell = if cfg!(target_os = "windows") {
+            (1 << 6) | (1 << 9)
+        } else {
+            0
+        };
         PlatformInfo {
             platform,
-            features: 1 | position | (1 << 26) | (1 << 27) | (1 << 28),
+            features: 1 | position | shell | (1 << 26) | (1 << 27) | (1 << 28),
             monitors: true,
         }
     }
@@ -745,6 +755,9 @@ impl State {
             native.a11y = adapter;
             native.a11y_latest = latest;
             self.windows.insert(id, native);
+            if self.badge.is_some() {
+                self.badge_window(id);
+            }
             return;
         };
         // only what the app changed: the other fields keep what the user did to them
@@ -925,14 +938,52 @@ impl State {
         self.monitors = Some((list, now));
     }
 
+    /// The native handle of window `id`.
+    fn hwnd_of(&self, id: u32) -> Option<isize> {
+        self.windows.get(&id).and_then(|native| {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            match native.window.window_handle().ok()?.as_raw() {
+                RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+                _ => None,
+            }
+        })
+    }
+
+    /// Puts the badge on window `id`'s taskbar button (spec 17.5).
+    fn badge_window(&self, id: u32) {
+        if let Some(hwnd) = self.hwnd_of(id) {
+            let label = self.badge.clone();
+            super::services::run(
+                super::services::ServiceOp::Badge(label),
+                Some(hwnd),
+                &self.services,
+                || {},
+            );
+        }
+    }
+
     /// A platform service (spec 17.5), owned by the window it names.
     fn service(&mut self, op: super::services::ServiceOp) {
         use super::services::ServiceOp;
+        // the badge goes on every window's taskbar button, now and when one opens
+        if let ServiceOp::Badge(label) = &op {
+            self.badge.clone_from(label);
+            let ids: Vec<u32> = self.windows.keys().copied().collect();
+            for id in ids {
+                self.badge_window(id);
+            }
+            return;
+        }
         let window = match &op {
             ServiceOp::TaskbarProgress(w, ..)
             | ServiceOp::MessageBox(_, w, ..)
             | ServiceOp::FileDialog(_, w, ..) => *w,
-            ServiceOp::OpenUri(_) | ServiceOp::Reveal(_) => 0,
+            ServiceOp::OpenUri(_)
+            | ServiceOp::Reveal(_)
+            | ServiceOp::Tray(..)
+            | ServiceOp::TrayRemove(_)
+            | ServiceOp::Badge(_)
+            | ServiceOp::RecentDocuments(_) => 0,
         };
         let hwnd = self.windows.get(&window).and_then(|native| {
             use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

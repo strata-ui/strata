@@ -157,7 +157,7 @@ fn has_scheme(uri: &str) -> Option<&str> {
 
 /// Whether `path` is an absolute path on a local disk: no network share or device (rule
 /// N7: resolving one would make the core open a connection) and no option-like start.
-fn is_local_path(path: &str) -> bool {
+pub(super) fn is_local_path(path: &str) -> bool {
     let p = std::path::Path::new(path);
     if cfg!(target_os = "windows") {
         use std::path::{Component, Prefix};

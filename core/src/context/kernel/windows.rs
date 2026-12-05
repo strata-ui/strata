@@ -435,6 +435,18 @@ impl Kernel {
                 self.monitors_reported(list);
                 return;
             }
+            PlatformEvent::Tray {
+                tray,
+                kind,
+                position,
+            } => {
+                self.tray_event(tray, kind, position);
+                return;
+            }
+            PlatformEvent::TrayMenu { item, .. } => {
+                self.tray_menu_chosen(item);
+                return;
+            }
             PlatformEvent::DialogResult {
                 request,
                 status,
@@ -509,7 +521,9 @@ impl Kernel {
             | PlatformEvent::Ime(..)
             | PlatformEvent::A11yAction(..)
             | PlatformEvent::DialogResult { .. }
-            | PlatformEvent::Monitors(_) => {
+            | PlatformEvent::Monitors(_)
+            | PlatformEvent::Tray { .. }
+            | PlatformEvent::TrayMenu { .. } => {
                 return;
             }
         };

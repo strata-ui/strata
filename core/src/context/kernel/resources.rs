@@ -510,6 +510,14 @@ impl Kernel {
         }
     }
 
+    /// The ready image of resource `id`, if it is one.
+    pub(super) fn resource_image(&self, id: u32) -> Option<&Image> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Image(img, _)) => Some(img),
+            _ => None,
+        }
+    }
+
     /// The ready image a node shows, if any.
     pub(super) fn image_of(&self, slot: Slot) -> Option<&Image> {
         let id = self.words(slot, prop::IMAGE)[0];

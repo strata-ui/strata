@@ -8,6 +8,7 @@ pub mod clipboard;
 mod headless;
 pub mod monitors;
 pub mod services;
+pub mod shell;
 mod thread_bound;
 
 #[cfg(not(target_family = "wasm"))]
@@ -227,6 +228,22 @@ pub enum PlatformEvent {
     },
     /// The displays, on the first pump and whenever they change (spec 08 `MONITORS_CHANGED`).
     Monitors(Vec<monitors::Monitor>),
+    /// A click on a tray icon (spec 08 `TRAY_EVENT`).
+    Tray {
+        /// The `tray` node.
+        tray: u32,
+        /// Enum `TrayEventKind`.
+        kind: u32,
+        /// Screen position, logical px.
+        position: [f32; 2],
+    },
+    /// An entry of a tray's native menu was chosen.
+    TrayMenu {
+        /// The `tray` node.
+        tray: u32,
+        /// The `menu_item` node.
+        item: u32,
+    },
 }
 
 /// What the IME reports.

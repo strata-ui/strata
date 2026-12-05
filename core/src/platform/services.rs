@@ -56,6 +56,14 @@ pub enum ServiceOp {
     MessageBox(u32, u32, u32, MessageBoxSpec),
     /// `FILE_DIALOG`: request ID, owner window (0: none), enum `FileDialogKind`, spec.
     FileDialog(u32, u32, u32, FileDialogSpec),
+    /// A `tray` node to show or change (spec 17.5).
+    Tray(u32, super::shell::TraySpec),
+    /// A `tray` node that went away.
+    TrayRemove(u32),
+    /// The badge on the app's taskbar buttons; `None` clears it.
+    Badge(Option<String>),
+    /// Local documents newly in `app_recent_documents`.
+    RecentDocuments(Vec<String>),
 }
 
 /// Results of dialogs finished on their threads, for the next pump.
@@ -171,7 +179,21 @@ pub(super) fn run(
                 results.push(answer(request, query_status::FAILED, 0, Vec::new()));
             }
         }
+        ServiceOp::Tray(tray, spec) => super::shell::set_tray(tray, &spec, results, Box::new(wake)),
+        ServiceOp::TrayRemove(tray) => super::shell::remove_tray(tray),
+        ServiceOp::Badge(label) => {
+            if let Some(hwnd) = hwnd {
+                super::shell::badge(hwnd, label.as_deref());
+            }
+        }
+        ServiceOp::RecentDocuments(paths) => super::shell::recent(&paths),
     }
+}
+
+/// This thread's `ITaskbarList3`, made on first use (badge and progress share it).
+#[cfg(target_os = "windows")]
+pub(super) fn taskbar_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
+    windows_impl::taskbar()
 }
 
 /// Runs `op` on macOS and Linux: URIs and files through the desktop's opener; dialogs and
@@ -270,7 +292,7 @@ mod windows_impl {
     }
 
     /// The thread's `ITaskbarList3`, made on first use.
-    fn taskbar() -> Option<ITaskbarList3> {
+    pub(super) fn taskbar() -> Option<ITaskbarList3> {
         TASKBAR.with(|cell| {
             cell.get_or_init(|| {
                 // SAFETY: COM for this thread, once; winit's UI thread is in an STA already,
