@@ -11,7 +11,7 @@ use crate::layout::{
 use crate::nodes::{IdMap, IdSet, Slot};
 use crate::scene::{Item, Shape};
 use crate::schema::enums::{
-    dismiss, dismiss_reason, focus_reason, overlay_kind, placement, state_mask,
+    dismiss, dismiss_reason, focus_reason, focus_scope, overlay_kind, placement, state_mask,
 };
 use crate::schema::{NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event_type, prop};
 use crate::style::{Resolved, Value};
@@ -130,6 +130,17 @@ impl Kernel {
             overlay_kind::TOAST => 0,
             _ => dismiss::OUTSIDE_POINTER | dismiss::ESCAPE,
         }
+    }
+
+    /// `focus_scope` with the default of spec 16.5: a menu overlay is an arrow-key group.
+    pub(super) fn focus_scope_of(&self, slot: Slot) -> u32 {
+        if self.is_overlay(slot)
+            && !self.overlay_set(slot, prop::FOCUS_SCOPE)
+            && self.overlay_kind(slot) == overlay_kind::MENU
+        {
+            return focus_scope::GROUP;
+        }
+        self.words(slot, prop::FOCUS_SCOPE)[0]
     }
 
     /// Whether a dialog or sheet contains Tab (spec 16.5: focus scope `contain`).
@@ -514,6 +525,26 @@ impl Kernel {
                 self.overlay_dismiss_now(id, dismiss_reason::WINDOW_BLUR);
             }
         }
+    }
+
+    /// The scroll node `scrolled` of `window` moved: overlays with `scroll` close, except the
+    /// ones it lies in. True when one closed.
+    pub(super) fn overlays_scroll_dismiss(&mut self, window: u32, scrolled: u32) -> bool {
+        let mut closed = false;
+        for id in self.overlays_of(window).into_iter().rev() {
+            if !self.overlays.open.contains(&id) || self.in_overlay(scrolled, id) {
+                continue;
+            }
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::SCROLL != 0);
+            if wants {
+                self.overlay_dismiss_now(id, dismiss_reason::SCROLL);
+                closed = true;
+            }
+        }
+        closed
     }
 
     /// The topmost modal overlay of a window.

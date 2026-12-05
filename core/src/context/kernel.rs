@@ -283,6 +283,8 @@ pub struct Kernel {
     instances: instance::Instances,
     /// The semantics trees last sent to the platform (spec 18.4).
     sent_semantics: a11y_pass::Sent,
+    /// `FRAME` events of windows with `frame_events` (spec 10.5).
+    frame_events: frames::FrameEvents,
 }
 
 impl Kernel {
@@ -344,6 +346,7 @@ impl Kernel {
             embedding: embed::Embedding::default(),
             instances: instance::Instances::default(),
             sent_semantics: a11y_pass::Sent::default(),
+            frame_events: frames::FrameEvents::default(),
         }
     }
 
@@ -1287,7 +1290,7 @@ impl Kernel {
             mask,
             Value::Data(Arc::from(bytes)),
         );
-        if r.prop == prop::SHORTCUT {
+        if matches!(r.prop, prop::SHORTCUT | prop::ITEM_SHORTCUT) {
             self.shortcut_index(r.node);
         }
         if r.prop == prop::VALUE {
@@ -1323,7 +1326,7 @@ impl Kernel {
         if prop.is_none_or(|p| p.0 == prop::VIRTUAL_COUNT) {
             self.virtual_reset(r.node);
         }
-        if prop.is_none_or(|p| p.0 == prop::SHORTCUT) {
+        if prop.is_none_or(|p| matches!(p.0, prop::SHORTCUT | prop::ITEM_SHORTCUT)) {
             self.shortcut_index(r.node);
         }
         if prop.is_none_or(|p| p.0 == prop::VALUE) {
@@ -1522,6 +1525,7 @@ mod dnd;
 mod edit;
 mod embed;
 mod focus;
+mod frames;
 mod input;
 mod inspector;
 mod inspector_view;

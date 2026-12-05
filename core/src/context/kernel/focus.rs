@@ -225,7 +225,7 @@ impl Kernel {
             self.focus_bit(a, state_mask::FOCUS_WITHIN, true);
             if let Some(slot) = self.nodes.slot(NodeId(a))
                 && a != node
-                && self.words(slot, prop::FOCUS_SCOPE)[0] == focus_scope::GROUP
+                && self.focus_scope_of(slot) == focus_scope::GROUP
             {
                 self.focus.group_member.insert(a, node);
             }
@@ -450,6 +450,7 @@ impl Kernel {
         self.validate_focus();
         self.tick_caret();
         self.tick_tooltips();
+        self.tick_long_press();
         if self.focus.key_pressed.is_empty() {
             return;
         }
@@ -553,9 +554,11 @@ impl Kernel {
         if self.menu_key(focused, logical) {
             return;
         }
-        // stage 4: shortcuts
+        // stage 4: shortcuts; a menu entry's `item_shortcut` chooses it (MENU_ACTIVATED)
         if let Some(node) = self.shortcut_target(window, focused, logical, mods, codes[0]) {
-            self.activate(node, activate_source::SHORTCUT);
+            if !self.menu_item_by_shortcut(node) {
+                self.activate(node, activate_source::SHORTCUT);
+            }
             return;
         }
         // stage 5: focus navigation
@@ -689,8 +692,10 @@ impl Kernel {
         (mods & !modifiers::PRIMARY) | real
     }
 
-    /// Spec 13.4: the node whose `shortcut` matches, first on the focus path, then the other
-    /// visible, enabled nodes of the window in tree order.
+    /// Spec 13.4, 08.5 stage 4: the node whose `shortcut` matches, first on the focus path,
+    /// then the entries of the menus open in the window (`item_shortcut`), then the other
+    /// visible, enabled nodes of the window in tree order, then the entries of the window's
+    /// `menu_bar` and the app's `app_menu_bar`.
     fn shortcut_target(
         &self,
         window: u32,
@@ -709,16 +714,20 @@ impl Kernel {
             .copied()
             .filter(|n| self.focus.shortcuts.contains(n))
             .collect();
+        let (open_items, bar_items) = self.menu_shortcut_items(window, &self.focus.shortcuts);
+        order.extend(open_items);
         let mut rest: Vec<(Vec<usize>, u32)> = self
             .focus
             .shortcuts
             .iter()
             .copied()
-            .filter(|n| !path.contains(n))
+            .filter(|&n| !path.contains(&n) && !self.is_menu_item(n))
             .map(|n| (self.tree_position(n), n))
             .collect();
         rest.sort();
         order.extend(rest.into_iter().map(|(_, n)| n));
+        order.extend(bar_items);
+        let usable = |k: &Self, n: u32| k.is_menu_item(n) || k.enabled_in(window, n);
         let pressed = mods & CHORD_MODIFIERS;
         let by_key = order.iter().copied().find(|&n| {
             self.chords(n).iter().any(|&(k, m)| {
@@ -728,7 +737,7 @@ impl Kernel {
                     logical,
                     pressed,
                 )
-            }) && self.enabled_in(window, n)
+            }) && usable(self, n)
         });
         if by_key.is_some() {
             return by_key;
@@ -745,18 +754,24 @@ impl Kernel {
             self.chords(n).iter().any(|&(k, m)| {
                 (u32::from(b'a')..=u32::from(b'z')).contains(&k)
                     && chord_matches(k, self.resolve_primary(m) & CHORD_MODIFIERS, latin, pressed)
-            }) && self.enabled_in(window, n)
+            }) && usable(self, n)
         })
     }
 
-    /// The chords of a node's `shortcut` (spec 04.4 `KeyChordList`).
-    fn chords(&self, node: u32) -> Vec<(u32, u32)> {
+    /// The chords of a node's `shortcut`, or a `menu_item`'s `item_shortcut` (spec 04.4
+    /// `KeyChordList`).
+    pub(super) fn chords(&self, node: u32) -> Vec<(u32, u32)> {
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return Vec::new();
         };
+        let p = if self.nodes.node_type(slot) == Some(NodeType::MenuItem) {
+            prop::ITEM_SHORTCUT
+        } else {
+            prop::SHORTCUT
+        };
         let Some(Value::Data(bytes)) = self.store.own(
             slot,
-            crate::schema::PropertyId(prop::SHORTCUT),
+            crate::schema::PropertyId(p),
             crate::schema::StateMask::BASE,
         ) else {
             return Vec::new();
@@ -790,7 +805,8 @@ impl Kernel {
         out
     }
 
-    /// Keeps the index of nodes with shortcuts current after `shortcut` was set or reset.
+    /// Keeps the index of nodes with shortcuts current after `shortcut` or `item_shortcut`
+    /// was set or reset.
     pub(super) fn shortcut_index(&mut self, node: u32) {
         if self.chords(node).is_empty() {
             self.focus.shortcuts.remove(&node);
@@ -889,7 +905,7 @@ impl Kernel {
         self.ancestors(node).into_iter().skip(1).find(|&a| {
             self.nodes
                 .slot(NodeId(a))
-                .is_some_and(|s| self.words(s, prop::FOCUS_SCOPE)[0] == focus_scope::GROUP)
+                .is_some_and(|s| self.focus_scope_of(s) == focus_scope::GROUP)
         })
     }
 
@@ -936,9 +952,10 @@ impl Kernel {
             .and_then(|f| {
                 self.ancestors(f).into_iter().skip(1).find(|&a| {
                     self.overlay_contains_focus(a)
-                        || self.nodes.slot(NodeId(a)).is_some_and(|s| {
-                            self.words(s, prop::FOCUS_SCOPE)[0] == focus_scope::CONTAIN
-                        })
+                        || self
+                            .nodes
+                            .slot(NodeId(a))
+                            .is_some_and(|s| self.focus_scope_of(s) == focus_scope::CONTAIN)
                 })
             })
             .or(in_overlay)
@@ -958,7 +975,7 @@ impl Kernel {
                 here = Some((self.tab_index(slot), position));
             }
             if id != scope {
-                let scope_kind = self.words(slot, prop::FOCUS_SCOPE)[0];
+                let scope_kind = self.focus_scope_of(slot);
                 if scope_kind == focus_scope::GROUP {
                     let members = self.group_members(id);
                     if !members.is_empty() {

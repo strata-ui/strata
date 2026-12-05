@@ -1832,3 +1832,123 @@ fn open_overlays_are_limited_without_walking_all() {
         .collect();
     assert_eq!(limited, [(D::LimitExceeded as u32, 1)]);
 }
+
+#[test]
+fn a_wheel_in_lines_reports_its_mode_and_scrolls_40_px_a_line() {
+    use crate::platform::{PlatformEvent, PointerReport};
+    use crate::schema::enums::{
+        event_mask, host_pointer_kind, mouse_button, pointer_type, wheel_delta_mode, window_action,
+    };
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::SCROLL)
+        .create(3, nt::BOX)
+        .append(1, 2)
+        .append(2, 3);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 200f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set_f32(2, prop::WIDTH, 100.0)
+        .set_f32(2, prop::HEIGHT, 100.0)
+        .set_f32(3, prop::WIDTH, 100.0)
+        .set_f32(3, prop::HEIGHT, 300.0);
+    b.set(3, prop::EVENTS, 0, [event_mask::WHEEL, 0, 0, 0]);
+    b.rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = run(&mut k, &Buf::new(2));
+    let wheel = |k: &mut Kernel, delta: [f32; 2]| {
+        k.platform_event(PlatformEvent::Pointer(
+            1,
+            PointerReport {
+                kind: host_pointer_kind::WHEEL,
+                pointer_type: pointer_type::MOUSE,
+                button: mouse_button::NONE,
+                modifiers: 0,
+                position: [50.0, 50.0],
+                wheel: delta,
+                wheel_mode: wheel_delta_mode::LINE,
+            },
+        ));
+        k.layout();
+        run(k, &Buf::new(3))
+    };
+    // sideways nothing scrolls: WHEEL with sub line and the delta in lines (spec 08.6); this
+    // comes first, since a wheel gesture stays with the scroll node that took it
+    let events = wheel(&mut k, [2.0, 0.0]);
+    let wheels: Vec<_> = events
+        .iter()
+        .filter(|e| e.ty == event_type::WHEEL)
+        .map(|e| {
+            (
+                e.node,
+                e.sub,
+                f32::from_bits(e.v[0]),
+                f32::from_bits(e.v[1]),
+            )
+        })
+        .collect();
+    assert_eq!(
+        wheels,
+        [(3, u16::try_from(wheel_delta_mode::LINE).unwrap(), 2.0, 0.0)]
+    );
+    // one line down: the vertical scroll node takes 40 px, no WHEEL
+    let events = wheel(&mut k, [0.0, -1.0]);
+    assert!(events.iter().all(|e| e.ty != event_type::WHEEL));
+    assert_eq!(k.scroll_now(2).map(|(pos, _)| pos), Some([0.0, 40.0]));
+}
+
+#[test]
+fn menu_rows_show_the_item_shortcut() {
+    use crate::schema::enums::modifiers;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(60, nt::MENU)
+        .create(61, nt::MENU_ITEM)
+        .append(60, 61)
+        .set_text(61, prop::ITEM_LABEL, "Save");
+    let mut chords = Vec::new();
+    for w in [1, u32::from(b's'), modifiers::PRIMARY | modifiers::SHIFT] {
+        chords.extend(w.to_le_bytes());
+    }
+    let [o, l] = b.data(&chords);
+    b.rec(
+        opcode::SET_DATA,
+        prop::ITEM_SHORTCUT,
+        61,
+        0,
+        0,
+        [o, l, 0, 0],
+    );
+    b.rec(
+        opcode::SHOW_CONTEXT_MENU,
+        0,
+        60,
+        1,
+        0,
+        [10f32.to_bits(), 10f32.to_bits(), 0, 0],
+    );
+    let _ = run(&mut k, &b);
+    let row = k.menus_rows().first().copied().expect("a row");
+    let row_slot = k.nodes.slot(NodeId(row)).unwrap();
+    let texts: Vec<String> = k
+        .nodes
+        .children(row_slot)
+        .filter(|&c| k.nodes.node_type(c) == Some(NodeType::Text))
+        .map(|c| k.text(c, prop::TEXT))
+        .collect();
+    assert_eq!(texts, ["Save", "Ctrl+Shift+S"]);
+}

@@ -473,6 +473,7 @@ impl Kernel {
                     modifiers: p.modifiers,
                     position: p.position,
                     wheel: p.wheel,
+                    wheel_mode: p.wheel_mode,
                 });
             }
             return;

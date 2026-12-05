@@ -2,13 +2,15 @@
 //! style's tokens, context menus (`CONTEXT_MENU`, `SHOW_CONTEXT_MENU`) and the standard context
 //! menu of `input` (spec 12.7).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::Kernel;
 use crate::context::events::Event;
-use crate::nodes::Slot;
+use crate::nodes::{IdSet, Slot};
 use crate::schema::enums::{
-    focus_scope, focusable, menu_item_kind, menu_system_role, overlay_kind, placement, role,
+    focus_scope, focusable, menu_item_kind, menu_system_role, modifiers, overlay_kind, placement,
+    platform, role,
 };
 use crate::schema::{NodeId, NodeType, PropertyId, StateMask, event_type, prop};
 use crate::style::Value;
@@ -135,6 +137,80 @@ fn plain_label(label: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Names of the named keys of spec 04.5 as a menu row shows them, by index.
+const KEY_NAMES: [&str; 25] = [
+    "Enter",
+    "Tab",
+    "Backspace",
+    "Esc",
+    "Del",
+    "Ins",
+    "Home",
+    "End",
+    "PgUp",
+    "PgDn",
+    "Space",
+    "Clear",
+    "\u{2190}",
+    "\u{2192}",
+    "\u{2191}",
+    "\u{2193}",
+    "CapsLock",
+    "NumLock",
+    "ScrollLock",
+    "PrtSc",
+    "Pause",
+    "BrowserBack",
+    "BrowserForward",
+    "Help",
+    "Menu",
+];
+
+/// The first named key and the first function key of spec 04.5.
+const NAMED_FIRST: u32 = 0x0011_0000;
+const F1: u32 = 0x0011_0100;
+
+/// A shortcut as a menu row shows it (spec 07 `item_shortcut`): `primary` resolved for the
+/// platform, modifier symbols on Apple platforms (Ctrl, Option, Shift, Cmd), names joined
+/// with `+` elsewhere.
+fn chord_label(key: u32, mods: u32, apple: bool) -> String {
+    let mut mods = mods;
+    if mods & modifiers::PRIMARY != 0 {
+        mods = (mods & !modifiers::PRIMARY)
+            | if apple {
+                modifiers::META
+            } else {
+                modifiers::CTRL
+            };
+    }
+    let key_name = match key {
+        k if (F1..F1 + 24).contains(&k) => format!("F{}", k - F1 + 1),
+        k if k >= NAMED_FIRST => usize::try_from(k - NAMED_FIRST)
+            .ok()
+            .and_then(|i| KEY_NAMES.get(i))
+            .map_or_else(String::new, |n| (*n).to_owned()),
+        0x20 => "Space".to_owned(),
+        k => char::from_u32(k).map_or_else(String::new, |c| c.to_uppercase().collect()),
+    };
+    let names: [(u32, &str, &str); 4] = [
+        (modifiers::CTRL, "\u{2303}", "Ctrl"),
+        (modifiers::ALT, "\u{2325}", "Alt"),
+        (modifiers::SHIFT, "\u{21E7}", "Shift"),
+        (modifiers::META, "\u{2318}", "Meta"),
+    ];
+    let held = names.iter().filter(|(bit, _, _)| mods & bit != 0);
+    if apple {
+        held.map(|(_, symbol, _)| *symbol)
+            .chain([key_name.as_str()])
+            .collect()
+    } else {
+        held.map(|(_, _, name)| *name)
+            .chain([key_name.as_str()])
+            .collect::<Vec<_>>()
+            .join("+")
+    }
 }
 
 impl Kernel {
@@ -348,6 +424,26 @@ impl Kernel {
                     }
                 }
             }
+            // spec 07 `item_shortcut`: the first chord, at the end of the row
+            if let Some(&(key, mods)) = self.chords(item).first()
+                && !header
+                && let Some((_, keys)) = self.menu_node(NodeType::Text, Some(row))
+            {
+                let apple = matches!(self.info.platform, platform::MACOS | platform::IOS);
+                let shown = chord_label(key, mods, apple);
+                self.menu_data(keys, prop::TEXT, shown.as_bytes());
+                let ink = if enabled {
+                    color("text/secondary")
+                } else {
+                    color("text/disabled")
+                };
+                self.menu_words(keys, prop::COLOR, ink);
+                if let Some(t) = &body {
+                    for (p, v) in super::instance::typography_values(t) {
+                        self.store.set(keys, PropertyId(p), StateMask::BASE, v);
+                    }
+                }
+            }
             if kind == menu_item_kind::SUBMENU
                 && let Some((_, chevron)) = self.menu_node(NodeType::Path, Some(row))
             {
@@ -378,6 +474,125 @@ impl Kernel {
         // spec 16.5: a menu opens at once and takes focus on its first item
         self.overlays_sync();
         Some(overlay)
+    }
+
+    /// The rows of the menus shown, in order (for tests).
+    #[cfg(test)]
+    pub(super) fn menus_rows(&self) -> Vec<u32> {
+        self.menus
+            .shown
+            .iter()
+            .flat_map(|m| m.rows.iter().map(|(r, _)| *r))
+            .collect()
+    }
+
+    /// Whether `node` is a `menu_item`.
+    pub(super) fn is_menu_item(&self, node: u32) -> bool {
+        self.nodes
+            .slot(NodeId(node))
+            .and_then(|s| self.nodes.node_type(s))
+            == Some(NodeType::MenuItem)
+    }
+
+    /// Whether choosing `item` does something now: enabled and no separator, header or
+    /// submenu.
+    fn item_choosable(&self, item: u32) -> bool {
+        self.nodes.slot(NodeId(item)).is_some_and(|s| {
+            self.words(s, prop::ITEM_ENABLED)[0] != 0
+                && !matches!(
+                    self.words(s, prop::ITEM_KIND)[0],
+                    menu_item_kind::SEPARATOR | menu_item_kind::HEADER | menu_item_kind::SUBMENU
+                )
+        })
+    }
+
+    /// Spec 08.5 stage 4: the entries of `indexed` (nodes with shortcuts) whose
+    /// `item_shortcut` is active in `window`: those of the menus open in it, topmost first,
+    /// and those of its `menu_bar` and the app's `app_menu_bar` with their submenus, unless a
+    /// modal overlay blocks the window's shortcuts (spec 13.4).
+    pub(super) fn menu_shortcut_items(
+        &self,
+        window: u32,
+        indexed: &IdSet<u32>,
+    ) -> (Vec<u32>, Vec<u32>) {
+        if !indexed.iter().any(|&n| self.is_menu_item(n)) {
+            return (Vec::new(), Vec::new());
+        }
+        let mut seen: IdSet<u32> = IdSet::default();
+        let mut open = Vec::new();
+        for shown in self.menus.shown.iter().rev() {
+            if self.overlay_owner(shown.overlay) != Some(window) {
+                continue;
+            }
+            for &(_, item) in &shown.rows {
+                if indexed.contains(&item) && self.item_choosable(item) && seen.insert(item) {
+                    open.push(item);
+                }
+            }
+        }
+        let mut bar = Vec::new();
+        if self.modal_overlay(window).is_none() {
+            let bar_of = |node: u32, p: u16| {
+                self.nodes
+                    .slot(NodeId(node))
+                    .map_or(0, |s| self.words(s, p)[0])
+            };
+            let roots = [
+                bar_of(window, prop::MENU_BAR),
+                bar_of(NodeId::APP.0, prop::APP_MENU_BAR),
+            ];
+            let mut menus: VecDeque<u32> = roots.into_iter().filter(|&m| m != 0).collect();
+            let mut visited: IdSet<u32> = IdSet::default();
+            // rule N6: a bounded walk, also through menus that are their own submenus
+            while let Some(menu) = menus.pop_front() {
+                if visited.len() >= MAX_DEPTH * 4 || !visited.insert(menu) {
+                    continue;
+                }
+                let Some(mslot) = self.nodes.slot(NodeId(menu)) else {
+                    continue;
+                };
+                if self.nodes.node_type(mslot) != Some(NodeType::Menu) {
+                    continue;
+                }
+                for child in self.nodes.children(mslot).take(MAX_ITEMS) {
+                    let item = self.nodes.id(child).0;
+                    if self.words(child, prop::ITEM_KIND)[0] == menu_item_kind::SUBMENU {
+                        let sub = self.words(child, prop::SUBMENU)[0];
+                        if sub != 0 {
+                            menus.push_back(sub);
+                        }
+                    }
+                    if indexed.contains(&item) && self.item_choosable(item) && seen.insert(item) {
+                        bar.push(item);
+                    }
+                }
+            }
+        }
+        (open, bar)
+    }
+
+    /// A shortcut chose `node`: for a `menu_item`, its row in an open menu is chosen, else
+    /// `MENU_ACTIVATED` goes out (spec 07 `item_shortcut`). False for other nodes.
+    pub(super) fn menu_item_by_shortcut(&mut self, node: u32) -> bool {
+        if !self.is_menu_item(node) {
+            return false;
+        }
+        let row = self
+            .menus
+            .shown
+            .iter()
+            .rev()
+            .find_map(|m| m.rows.iter().find(|(_, i)| *i == node).map(|(r, _)| *r));
+        if let Some(row) = row
+            && self.menu_row_activated(row)
+        {
+            return true;
+        }
+        let mut e = Event::new(event_type::MENU_ACTIVATED);
+        e.node = node;
+        e.node_bound = true;
+        self.events.push(e);
+        true
     }
 
     /// Whether an overlay is a menu the core shows (its events stay internal).
@@ -757,5 +972,25 @@ mod tests {
         assert_eq!(plain_label("&&&x"), "&x");
         assert_eq!(standard_labels("de-DE")[1], "Ausschneiden");
         assert_eq!(standard_labels("xx")[5], "Select All");
+    }
+
+    #[test]
+    fn shortcuts_read_like_the_platform_writes_them() {
+        let s = u32::from(b's');
+        assert_eq!(chord_label(s, modifiers::PRIMARY, false), "Ctrl+S");
+        assert_eq!(
+            chord_label(s, modifiers::PRIMARY | modifiers::SHIFT, true),
+            "\u{21E7}\u{2318}S"
+        );
+        assert_eq!(chord_label(0x0011_0104, 0, false), "F5");
+        assert_eq!(chord_label(0x0011_0004, modifiers::ALT, false), "Alt+Del");
+        assert_eq!(
+            chord_label(0x0011_000E, modifiers::CTRL, true),
+            "\u{2303}\u{2191}"
+        );
+        assert_eq!(
+            chord_label(u32::from(b'+'), modifiers::PRIMARY, false),
+            "Ctrl++"
+        );
     }
 }

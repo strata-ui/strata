@@ -13,7 +13,7 @@ use crate::parser::Record;
 use crate::scene::{Shape, apply, fit_radii, inner, invert, transform};
 use crate::schema::enums::{
     activate_source, cursor, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
-    pointer_type, state_mask,
+    pointer_type, state_mask, wheel_delta_mode,
 };
 use crate::schema::{NodeId, StateMask, event_type, prop};
 
@@ -32,8 +32,10 @@ pub struct PointerInput {
     pub modifiers: u32,
     /// Position in window coordinates, logical px.
     pub position: [f32; 2],
-    /// Wheel delta.
+    /// Wheel delta in the unit of `wheel_mode`.
     pub wheel: [f32; 2],
+    /// Enum `WheelDeltaMode` (spec 08.6 `WHEEL` sub).
+    pub wheel_mode: u32,
 }
 
 /// A pressed button.
@@ -45,6 +47,14 @@ struct Down {
     moved: f32,
     /// Path from the hit node to the root at the press.
     path: Vec<u32>,
+    /// The window of the press.
+    window: u32,
+    /// Kernel clock time of the press, ms.
+    at_ms: f64,
+    /// A primary touch or pen press on an enabled node, which may become a long press.
+    long_press: bool,
+    /// The long press asked for a context menu: the release is no click (spec 13.2).
+    long_pressed: bool,
 }
 
 /// A completed click, for the click count.
@@ -87,6 +97,12 @@ impl PointerState {
 
 /// Pointer state per pointer ID (spec 13.2: the mouse is always 1).
 pub(super) type Pointers = HashMap<u32, PointerState>;
+
+/// Spec 13.2: a touch or pen held longer than this is a long press.
+const LONG_PRESS_MS: f64 = 500.0;
+
+/// One wheel line in logical px.
+const LINE_PX: f32 = 40.0;
 
 /// Click distance limits of spec 13.2 in logical px.
 const CLICK_SLOP_MOUSE: f32 = 4.0;
@@ -588,11 +604,18 @@ impl Kernel {
                 }
             }
             host_pointer_kind::DOWN => {
+                let at_ms = self.now_ms();
                 self.pointers.entry(id).or_default().down = Some(Down {
                     button: input.button,
                     position: input.position,
                     moved: 0.0,
                     path: path.clone(),
+                    window: input.window,
+                    at_ms,
+                    long_press: input.pointer_type != pointer_type::MOUSE
+                        && input.button == mouse_button::PRIMARY
+                        && !blocked,
+                    long_pressed: false,
                 });
                 self.update_pressed(id, &path);
                 if let Some(t) = target(self, event_mask::POINTER_BUTTONS) {
@@ -637,7 +660,8 @@ impl Kernel {
             host_pointer_kind::WHEEL => {
                 // a scroll node that can still move that way consumes the wheel (spec 08)
                 // a disabled row does not keep its list from scrolling
-                if capture.is_none() && self.scroll_wheel(&path, input.wheel) {
+                let px = self.wheel_px(input.window, input.wheel, input.wheel_mode);
+                if capture.is_none() && self.scroll_wheel(&path, px) {
                     return;
                 }
                 if let Some(t) = target(self, event_mask::WHEEL) {
@@ -645,6 +669,8 @@ impl Kernel {
                     let mut e = Event::new(event_type::WHEEL);
                     e.node = t.0;
                     e.node_bound = true;
+                    // spec 08.6: sub WheelDeltaMode, the delta in its unit
+                    e.sub = u16::try_from(input.wheel_mode).unwrap_or(0);
                     e.b = input.modifiers;
                     e.v = [input.wheel[0], input.wheel[1], lx, ly].map(f32::to_bits);
                     self.events.push(e);
@@ -672,6 +698,65 @@ impl Kernel {
                 }
             }
             _ => self.update_pressed(id, &path),
+        }
+    }
+
+    /// Spec 13.2 long press: a touch or pen held for over 500 ms within the click distance
+    /// asks for a context menu (`CONTEXT_MENU` a = 2); when one was asked for, the release
+    /// is no click.
+    pub(super) fn tick_long_press(&mut self) {
+        let now = self.now_ms();
+        let mut due: Vec<(u32, u32, [f32; 2], Vec<u32>)> = Vec::new();
+        for (&id, state) in &mut self.pointers {
+            let Some(down) = state.down.as_mut() else {
+                continue;
+            };
+            let slop = if id == pointer_type::TOUCH + 1 {
+                CLICK_SLOP_TOUCH
+            } else {
+                CLICK_SLOP_MOUSE
+            };
+            // a press that moved too far is no long press any more and wakes nothing
+            if down.moved > slop {
+                down.long_press = false;
+            }
+            if down.long_press && now - down.at_ms > LONG_PRESS_MS {
+                // asked once per press
+                down.long_press = false;
+                due.push((id, down.window, down.position, down.path.clone()));
+            }
+        }
+        due.sort_unstable_by_key(|d| d.0);
+        for (id, window, at, path) in due {
+            if self.context_menu_request(window, &path, at, 2)
+                && let Some(down) = self.pointers.get_mut(&id).and_then(|s| s.down.as_mut())
+            {
+                down.long_pressed = true;
+            }
+        }
+    }
+
+    /// How many ms until a held touch or pen becomes a long press.
+    pub(super) fn long_press_wake_in(&self) -> Option<f64> {
+        let now = self.now_ms();
+        self.pointers
+            .values()
+            .filter_map(|s| s.down.as_ref().filter(|d| d.long_press))
+            // just past the limit: the press must be held for over 500 ms
+            .map(|d| (d.at_ms + LONG_PRESS_MS + 1.0 - now).max(0.0))
+            .reduce(f64::min)
+    }
+
+    /// A wheel delta in logical px for scrolling: a line is 40 px (as in browsers), a page the
+    /// window's content size.
+    fn wheel_px(&self, window: u32, delta: [f32; 2], mode: u32) -> [f32; 2] {
+        match mode {
+            wheel_delta_mode::LINE => delta.map(|d| d * LINE_PX),
+            wheel_delta_mode::PAGE => {
+                let size = self.window_metrics.get(&window).map_or([0.0; 2], |m| m.0);
+                [delta[0] * size[0], delta[1] * size[1]]
+            }
+            _ => delta,
         }
     }
 
@@ -709,7 +794,7 @@ impl Kernel {
             CLICK_SLOP_MOUSE
         };
         let moved = down.moved.max(distance(down.position, input.position));
-        if moved > slop || down.button != input.button {
+        if moved > slop || down.button != input.button || down.long_pressed {
             return;
         }
         let same = |k: &Self, bit: u32| {
@@ -801,6 +886,8 @@ impl Kernel {
             modifiers: r.b >> 16,
             position: [finite(r.v_f32(0)), finite(r.v_f32(1))],
             wheel: [finite(r.v_f32(2)), finite(r.v_f32(3))],
+            // HOST_POINTER has no field for the mode: its wheel deltas are px (spec 06.11)
+            wheel_mode: wheel_delta_mode::PIXEL,
         });
         Ok(())
     }

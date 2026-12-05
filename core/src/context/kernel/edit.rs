@@ -176,6 +176,8 @@ impl Kernel {
         [
             self.caret_wake_in(),
             self.tooltip_wake_in(),
+            // spec 13.2: a held touch or pen becomes a long press on time
+            self.long_press_wake_in(),
             // spec 27.4: the Inspector's throttled refresh
             self.inspector_wake_in(),
         ]

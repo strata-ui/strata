@@ -1,0 +1,97 @@
+{
+  "id": "interaction/wheel-delta-mode",
+  "spec": "08-events.md#86-catalog",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "wheel"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 10,
+          "y": 20,
+          "pointer": "mouse",
+          "dx": 0,
+          "dy": 30
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WHEEL",
+      "node": 2,
+      "sub": 0,
+      "v": [
+        0.0,
+        30.0,
+        10.0,
+        20.0
+      ]
+    }
+  ]
+}

@@ -625,6 +625,7 @@ impl Kernel {
             || self.scroll.active()
             || self.scroll_input.active()
             || self.dnd_animating()
+            || self.frame_events_on()
     }
 
     /// The displayed value of a running animation on `slot`, the first step of the effective

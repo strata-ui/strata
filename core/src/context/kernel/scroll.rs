@@ -42,6 +42,8 @@ pub(super) struct ScrollState {
     latched: Option<(u32, f64)>,
     /// The row range last reported with `VISIBLE_RANGE` per virtual list.
     ranges: IdMap<u32, (u32, u32)>,
+    /// Scroll nodes that moved in the last layout, for `dismiss scroll` (spec 16.5).
+    moved: Vec<u32>,
 }
 
 impl ScrollState {
@@ -485,7 +487,11 @@ impl Kernel {
             self.scroll
                 .at_end
                 .insert(id, [pos[0] >= max[0] - 0.5, pos[1] >= max[1] - 0.5]);
-            let before = self.scroll.reported.insert(id, pos).unwrap_or([0.0; 2]);
+            let earlier = self.scroll.reported.insert(id, pos);
+            if earlier.is_some_and(|b| b.map(f32::to_bits) != pos.map(f32::to_bits)) {
+                self.scroll.moved.push(id);
+            }
+            let before = earlier.unwrap_or([0.0; 2]);
             let wants = self
                 .nodes
                 .slot(NodeId(id))
@@ -499,6 +505,24 @@ impl Kernel {
             }
         }
         self.report_ranges();
+    }
+
+    /// Spec 16.5 `dismiss scroll`: a scroll node that moved closes the open overlays of its
+    /// window that ask for it, but not one the scroll node lies in. True when one closed.
+    pub(super) fn overlays_scrolled(&mut self) -> bool {
+        let moved = std::mem::take(&mut self.scroll.moved);
+        let mut closed = false;
+        for id in moved {
+            let Some(window) = self
+                .nodes
+                .slot(NodeId(id))
+                .and_then(|s| self.window_of_slot(s))
+            else {
+                continue;
+            };
+            closed |= self.overlays_scroll_dismiss(window, id);
+        }
+        closed
     }
 
     /// The settings of a vertical virtual list (spec 11.9); horizontal ones are not virtual

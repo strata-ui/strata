@@ -290,8 +290,10 @@ pub struct PointerReport {
     pub modifiers: u32,
     /// Position in the window's content area, logical px.
     pub position: [f32; 2],
-    /// Wheel delta in logical px.
+    /// Wheel delta in the unit of `wheel_mode`.
     pub wheel: [f32; 2],
+    /// Enum `WheelDeltaMode`: what the wheel delta counts (px, lines or pages).
+    pub wheel_mode: u32,
 }
 
 /// Platform facts for `CAPABILITIES` (spec 04.4).

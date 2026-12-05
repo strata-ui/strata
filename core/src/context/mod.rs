@@ -448,6 +448,8 @@ impl Context {
             kernel.tick_animations();
             kernel.tick_input();
             kernel.tick_scroll();
+            // spec 10.5: FRAME before rendering, for windows with frame_events
+            kernel.tick_frames();
             self.trace_span("platform and animation", begin);
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
             let begin = self.trace_now();

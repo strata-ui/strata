@@ -373,6 +373,10 @@ impl Kernel {
         if self.reveal_after_layout() && self.layout_dirty.any() {
             self.run_layout();
         }
+        // spec 16.5: content that scrolled closes the overlays with `dismiss scroll`
+        if self.overlays_scrolled() && self.layout_dirty.any() {
+            self.run_layout();
+        }
         for q in std::mem::take(&mut self.layout_queries) {
             let mut e = Event::new(event_type::QUERY_RESULT);
             e.sub = u16::try_from(q.kind).unwrap_or(u16::MAX);

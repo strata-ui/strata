@@ -1,0 +1,348 @@
+{
+  "id": "interaction/overlays-dismiss-scroll",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 200
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "overlay_kind",
+          "value": "tooltip"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "anchor_rect",
+          "value": [
+            0,
+            0,
+            40,
+            20
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 20,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "anchor_rect",
+          "value": [
+            100,
+            0,
+            40,
+            20
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "dismiss",
+          "value": "scroll"
+        },
+        {
+          "op": "CREATE",
+          "node": 21,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 21
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "CREATE",
+          "node": 22,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 21,
+          "child": 22
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "anchor_rect",
+          "value": [
+            0,
+            60,
+            40,
+            20
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 31,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 30,
+          "child": 31
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 21,
+          "behavior": "instant",
+          "x": 0,
+          "y": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 0,
+          "y": 30
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 30,
+          "kind": "property_value",
+          "request": 1,
+          "prop": "open"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DISMISS",
+      "node": 10,
+      "a": 3
+    },
+    {
+      "type": "DISMISS",
+      "node": 20,
+      "a": 3
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

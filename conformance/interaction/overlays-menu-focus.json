@@ -1,0 +1,349 @@
+{
+  "id": "interaction/overlays-menu-focus",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "FOCUS",
+          "node": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 40,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "overlay_kind",
+          "value": "menu"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "anchor",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 41,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 40,
+          "child": 41
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 42,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 40,
+          "child": 42
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 42,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 43,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 40,
+          "child": 43
+        },
+        {
+          "op": "SET",
+          "node": 43,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 43,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 43,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 43,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowDown"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowDown"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowDown"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Home"
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Escape"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "sub": 0,
+      "a": 2
+    },
+    {
+      "type": "BLUR",
+      "node": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 41,
+      "sub": 1,
+      "a": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 41,
+      "sub": 1,
+      "a": 3
+    },
+    {
+      "type": "BLUR",
+      "node": 41
+    },
+    {
+      "type": "FOCUS",
+      "node": 42,
+      "sub": 1,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 42
+    },
+    {
+      "type": "FOCUS",
+      "node": 43,
+      "sub": 1,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 43
+    },
+    {
+      "type": "FOCUS",
+      "node": 41,
+      "sub": 1,
+      "a": 1
+    },
+    {
+      "type": "DISMISS",
+      "node": 40,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 41
+    },
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "sub": 1,
+      "a": 2
+    }
+  ]
+}

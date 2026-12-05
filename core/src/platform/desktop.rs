@@ -27,7 +27,7 @@ use super::{
 use crate::render::Frame;
 use crate::schema::enums::{
     cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
-    window_kind, window_state, window_theme,
+    wheel_delta_mode, window_kind, window_state, window_theme,
 };
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
@@ -700,8 +700,11 @@ fn button_of(b: MouseButton) -> u32 {
     }
 }
 
+/// The wheel of a pointer event that is no wheel event.
+const NO_WHEEL: ([f32; 2], u32) = ([0.0; 2], wheel_delta_mode::PIXEL);
+
 impl State {
-    fn pointer(&mut self, window: u32, kind: u32, button: u32, wheel: [f32; 2]) {
+    fn pointer(&mut self, window: u32, kind: u32, button: u32, wheel: ([f32; 2], u32)) {
         let position = self.cursor.get(&window).copied().unwrap_or_default();
         self.events.push(PlatformEvent::Pointer(
             window,
@@ -711,7 +714,8 @@ impl State {
                 button,
                 modifiers: self.modifiers,
                 position,
-                wheel,
+                wheel: wheel.0,
+                wheel_mode: wheel.1,
             },
         ));
     }
@@ -1149,10 +1153,10 @@ impl ApplicationHandler for State {
                 )]
                 let at = [l.x as f32, l.y as f32];
                 self.cursor.insert(id, at);
-                self.pointer(id, host_pointer_kind::MOVE, mouse_button::NONE, [0.0; 2]);
+                self.pointer(id, host_pointer_kind::MOVE, mouse_button::NONE, NO_WHEEL);
             }
             WindowEvent::CursorLeft { .. } => {
-                self.pointer(id, host_pointer_kind::LEAVE, mouse_button::NONE, [0.0; 2]);
+                self.pointer(id, host_pointer_kind::LEAVE, mouse_button::NONE, NO_WHEEL);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let kind = if state.is_pressed() {
@@ -1160,17 +1164,17 @@ impl ApplicationHandler for State {
                 } else {
                     host_pointer_kind::UP
                 };
-                self.pointer(id, kind, button_of(button), [0.0; 2]);
+                self.pointer(id, kind, button_of(button), NO_WHEEL);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let scale = native.window.scale_factor();
                 #[expect(clippy::cast_possible_truncation, reason = "wheel deltas fit f32")]
                 let d = match delta {
-                    // a line is 40 logical px, as in browsers
-                    MouseScrollDelta::LineDelta(x, y) => [x * 40.0, y * 40.0],
+                    // spec 08.6 WHEEL sub: the kernel turns lines into px for scrolling
+                    MouseScrollDelta::LineDelta(x, y) => ([x, y], wheel_delta_mode::LINE),
                     MouseScrollDelta::PixelDelta(p) => {
                         let l = p.to_logical::<f64>(scale);
-                        [l.x as f32, l.y as f32]
+                        ([l.x as f32, l.y as f32], wheel_delta_mode::PIXEL)
                     }
                 };
                 self.pointer(id, host_pointer_kind::WHEEL, mouse_button::NONE, d);
