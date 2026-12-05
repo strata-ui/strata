@@ -1189,8 +1189,9 @@ impl Kernel {
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
-        // lists with references into the batch's data area (ClipboardData, FormatList) are
-        // stored with what they point to: the batch's area is gone after this batch
+        // values with references into the batch's data area (ClipboardData, FormatList,
+        // RichText) are stored with what they point to: the batch's area is gone after this
+        // batch
         let owned;
         let bytes = match info.ty {
             ValueType::Data(format) if !bytes.is_empty() => match formats::ref_entry_size(format) {
@@ -1198,6 +1199,11 @@ impl Kernel {
                     owned = formats::self_contained(bytes, batch.data_area(), size)
                         .map_err(|e| data_diag(e, r.node, info.name))?
                         .0;
+                    owned.as_slice()
+                }
+                None if format == crate::schema::DataFormat::RichText => {
+                    owned = formats::rich_text_self_contained(bytes, batch.data_area())
+                        .map_err(|e| data_diag(e, r.node, info.name))?;
                     owned.as_slice()
                 }
                 None => bytes,
@@ -1451,6 +1457,7 @@ mod menu;
 mod overlay;
 mod render_pass;
 pub(super) mod resources;
+mod rich_text;
 mod scroll;
 mod scroll_input;
 mod services;

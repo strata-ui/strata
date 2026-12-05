@@ -12,10 +12,10 @@ use crate::style::{Resolved, Value};
 use crate::text::{Decoration, GlyphRun, Metrics, Style};
 
 /// Largest `line_height` in px; larger values are clamped (rule N6).
-const MAX_LINE_HEIGHT: f32 = 1.0e5;
+pub(super) const MAX_LINE_HEIGHT: f32 = 1.0e5;
 
 /// Largest `letter_spacing` in px, either way.
-const MAX_LETTER_SPACING: f32 = 1.0e4;
+pub(super) const MAX_LETTER_SPACING: f32 = 1.0e4;
 
 /// Most OpenType features a node applies (rule N6: bounded work per shaping).
 const MAX_FEATURES: usize = 64;
@@ -51,9 +51,19 @@ fn css_families<'a>(names: impl Iterator<Item = &'a str>) -> String {
     out
 }
 
+/// A `font_family` value as CSS `font-family` text.
+pub(super) fn families_of(bytes: &[u8]) -> String {
+    let mut cursor = Cursor::new(bytes);
+    match string_list(&mut cursor) {
+        Ok(names) => css_families(names.into_iter()),
+        // the schema default is plain text, not a StringList
+        Err(_) => css_families(std::str::from_utf8(bytes).ok().into_iter()),
+    }
+}
+
 /// A `FontFeatures` value (spec 04.4) as tags and values; values above `u16::MAX` are
 /// clamped. Malformed data, which `SET_DATA` already rejects, yields no features.
-fn font_features(bytes: &[u8]) -> Vec<([u8; 4], u16)> {
+pub(super) fn font_features(bytes: &[u8]) -> Vec<([u8; 4], u16)> {
     let mut cursor = Cursor::new(bytes);
     let Ok(count) = cursor.count(8) else {
         return Vec::new();
@@ -89,14 +99,7 @@ impl Kernel {
     /// The text properties of a node, resolved with inheritance (spec 07.1).
     pub(super) fn text_style(&self, slot: Slot) -> Style {
         let families = match self.data(slot, prop::FONT_FAMILY) {
-            Some(bytes) => {
-                let mut cursor = Cursor::new(bytes);
-                match string_list(&mut cursor) {
-                    Ok(names) => css_families(names.into_iter()),
-                    // the schema default is plain text, not a StringList
-                    Err(_) => css_families(std::str::from_utf8(bytes).ok().into_iter()),
-                }
-            }
+            Some(bytes) => families_of(bytes),
             None => css_families(std::iter::empty()),
         };
         let size = finite_or(f32_of(self.words(slot, prop::FONT_SIZE)), 14.0).clamp(0.0, 4096.0);
@@ -137,13 +140,17 @@ impl Kernel {
             decoration: self.words(slot, prop::TEXT_DECORATION)[0],
             overflow: self.words(slot, prop::TEXT_OVERFLOW)[0],
             max_lines: self.words(slot, prop::MAX_LINES)[0],
+            spans: Vec::new(),
         }
     }
 
-    /// The plain text of a `text` node, borrowed; `rich_text` comes later (spec 12.4).
+    /// The text of a `text` node, borrowed: of its `rich_text` when set (spec 12.4).
     pub(super) fn text_of(&self, slot: Slot) -> Option<Cow<'_, str>> {
         if self.nodes.node_type(slot) != Some(NodeType::Text) {
             return None;
+        }
+        if let Some(text) = self.rich_text_of(slot) {
+            return Some(String::from_utf8_lossy(text));
         }
         // SET_DATA checked the UTF-8; the lossy view never copies valid text
         Some(String::from_utf8_lossy(
@@ -178,8 +185,7 @@ impl Kernel {
                 .height;
             return Some([INPUT_WIDTH, line * lines]);
         }
-        let content = self.text_of(slot)?;
-        let style = self.text_style(slot);
+        let (content, style) = self.text_content(slot)?;
         let engine = self.text.get()?;
         let m = engine.borrow_mut().measure(id, &content, &style, width);
         Some([m.width, m.height])
@@ -190,27 +196,29 @@ impl Kernel {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return Vec::new();
         };
-        let Some(content) = self.text_of(slot) else {
+        let Some((content, style)) = self.text_content(slot) else {
             return Vec::new();
         };
-        let style = self.text_style(slot);
         self.text.get().map_or_else(Vec::new, |engine| {
             engine.borrow_mut().glyph_runs(id, &content, &style, width)
         })
     }
 
-    /// Decoration lines of a text node laid out at `width` (spec 07 `text_decoration`),
-    /// relative to its content box.
+    /// Span backgrounds (spec 04.4 `RichText`) and decoration lines (spec 07
+    /// `text_decoration`) of a text node laid out at `width`, relative to its content box,
+    /// in drawing order.
     pub(super) fn decorations_of(&self, id: u32, width: f32) -> Vec<Decoration> {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
             return Vec::new();
         };
-        let Some(content) = self.text_of(slot) else {
+        let Some((content, style)) = self.text_content(slot) else {
             return Vec::new();
         };
-        let style = self.text_style(slot);
         self.text.get().map_or_else(Vec::new, |engine| {
-            engine.borrow_mut().decorations(id, &content, &style, width)
+            let mut engine = engine.borrow_mut();
+            let mut out = engine.backgrounds(id, &content, &style, width);
+            out.extend(engine.decorations(id, &content, &style, width));
+            out
         })
     }
 
@@ -226,8 +234,7 @@ impl Kernel {
         if self.nodes.node_type(slot)? == NodeType::Input {
             return self.input_text_query(id, local, index);
         }
-        let content = self.text_of(slot)?;
-        let style = self.text_style(slot);
+        let (content, style) = self.text_content(slot)?;
         let layout = self.layout.get().and_then(Option::as_ref)?;
         let (inner, rect) = (layout.content(id)?, layout.rect(id)?);
         let shift = [inner.x - rect.x, inner.y - rect.y];

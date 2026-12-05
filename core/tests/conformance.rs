@@ -297,6 +297,108 @@ impl Writer {
         list
     }
 
+    /// The bytes of a `SET_DATA` value in the JSON form of its format.
+    fn data_value(&mut self, info: &PropertyInfo, value: &Json) -> Vec<u8> {
+        match value {
+            // spec 04.4 RichText: {"text", "spans": [{"start", "end", "props": {name: value}}]}
+            Json::Object(o) if info.ty == ValueType::Data(strata::schema::DataFormat::RichText) => {
+                self.rich_text(o)
+            }
+            // spec 04.4 ClipboardData and FormatList, as for CLIPBOARD_WRITE
+            Json::Array(items)
+                if info.ty == ValueType::Data(strata::schema::DataFormat::ClipboardData) =>
+            {
+                self.clipboard_list(items)
+            }
+            Json::Array(items)
+                if info.ty == ValueType::Data(strata::schema::DataFormat::FormatList) =>
+            {
+                self.format_list(items)
+            }
+            // spec 04.4 FontFeatures: [["tnum", value], ...]
+            Json::Array(items)
+                if info.ty == ValueType::Data(strata::schema::DataFormat::FontFeatures) =>
+            {
+                let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                for feature in items {
+                    let tag: [u8; 4] = feature[0].as_str().unwrap().as_bytes().try_into().unwrap();
+                    out.extend(tag);
+                    let value = u32::try_from(feature[1].as_u64().unwrap()).unwrap();
+                    out.extend(value.to_le_bytes());
+                }
+                out
+            }
+            // spec 04.4 KeyChordList: [[key, modifiers], ...]
+            Json::Array(items)
+                if info.ty == ValueType::Data(strata::schema::DataFormat::KeyChordList) =>
+            {
+                let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                for chord in items {
+                    out.extend(logical_key(&chord[0]).to_le_bytes());
+                    let mods = chord.get(1).map_or(0, |m| enum_value("Modifiers", m));
+                    out.extend(mods.to_le_bytes());
+                }
+                out
+            }
+            // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m}
+            Json::Object(o) => {
+                let mut out = Vec::new();
+                for key in ["kind", "input_mode"] {
+                    let v = o.get(key).and_then(Json::as_u64).unwrap_or(0);
+                    out.extend(u32::try_from(v).unwrap().to_le_bytes());
+                }
+                out.extend([0u8; 16]);
+                out
+            }
+            // spec 04.4 StringList
+            Json::Array(items) => {
+                let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                for text in items {
+                    let text = text.as_str().unwrap().as_bytes();
+                    out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+                    out.extend(text);
+                    out.resize(out.len().next_multiple_of(4), 0);
+                }
+                out
+            }
+            other => other.as_str().unwrap().as_bytes().to_vec(),
+        }
+    }
+
+    /// spec 04.4 `RichText`; the text and data values of span properties go into the data
+    /// area, fixed values are encoded as with `SET`.
+    fn rich_text(&mut self, o: &serde_json::Map<String, Json>) -> Vec<u8> {
+        let [to, tl] = self.data(o["text"].as_str().unwrap().as_bytes());
+        let spans = o["spans"].as_array().unwrap();
+        let mut out = Vec::new();
+        for word in [to, tl, u32::try_from(spans.len()).unwrap()] {
+            out.extend(word.to_le_bytes());
+        }
+        for span in spans {
+            let props = span["props"].as_object().unwrap();
+            let count = u32::try_from(props.len()).unwrap();
+            for word in [u(span, "start"), u(span, "end"), count, 0] {
+                out.extend(word.to_le_bytes());
+            }
+            for (name, value) in props {
+                let info = PropertyInfo::by_name(name).unwrap();
+                let (kind, v) = match info.ty {
+                    ValueType::String | ValueType::Data(_) => {
+                        let bytes = self.data_value(info, value);
+                        let [o, l] = self.data(&bytes);
+                        (1u32, [o, l, 0, 0])
+                    }
+                    _ => (0, fixed(info, value)),
+                };
+                out.extend((u32::from(info.id) | (kind << 16)).to_le_bytes());
+                for word in v {
+                    out.extend(word.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
     fn data(&mut self, bytes: &[u8]) -> [u32; 2] {
         let at = u32::try_from(self.data.len()).unwrap();
         self.data.extend_from_slice(bytes);
@@ -347,68 +449,7 @@ impl Writer {
             }
             "SET_DATA" => {
                 let info = prop(op);
-                let bytes = match &op["value"] {
-                    // spec 04.4 ClipboardData and FormatList, as for CLIPBOARD_WRITE
-                    Json::Array(items)
-                        if info.ty
-                            == ValueType::Data(strata::schema::DataFormat::ClipboardData) =>
-                    {
-                        self.clipboard_list(items)
-                    }
-                    Json::Array(items)
-                        if info.ty == ValueType::Data(strata::schema::DataFormat::FormatList) =>
-                    {
-                        self.format_list(items)
-                    }
-                    // spec 04.4 FontFeatures: [["tnum", value], ...]
-                    Json::Array(items)
-                        if info.ty == ValueType::Data(strata::schema::DataFormat::FontFeatures) =>
-                    {
-                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
-                        for feature in items {
-                            let tag: [u8; 4] =
-                                feature[0].as_str().unwrap().as_bytes().try_into().unwrap();
-                            out.extend(tag);
-                            let value = u32::try_from(feature[1].as_u64().unwrap()).unwrap();
-                            out.extend(value.to_le_bytes());
-                        }
-                        out
-                    }
-                    // spec 04.4 KeyChordList: [[key, modifiers], ...]
-                    Json::Array(items)
-                        if info.ty == ValueType::Data(strata::schema::DataFormat::KeyChordList) =>
-                    {
-                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
-                        for chord in items {
-                            out.extend(logical_key(&chord[0]).to_le_bytes());
-                            let mods = chord.get(1).map_or(0, |m| enum_value("Modifiers", m));
-                            out.extend(mods.to_le_bytes());
-                        }
-                        out
-                    }
-                    // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m}
-                    Json::Object(o) => {
-                        let mut out = Vec::new();
-                        for key in ["kind", "input_mode"] {
-                            let v = o.get(key).and_then(Json::as_u64).unwrap_or(0);
-                            out.extend(u32::try_from(v).unwrap().to_le_bytes());
-                        }
-                        out.extend([0u8; 16]);
-                        out
-                    }
-                    // spec 04.4 StringList
-                    Json::Array(items) => {
-                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
-                        for text in items {
-                            let text = text.as_str().unwrap().as_bytes();
-                            out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
-                            out.extend(text);
-                            out.resize(out.len().next_multiple_of(4), 0);
-                        }
-                        out
-                    }
-                    other => other.as_str().unwrap().as_bytes().to_vec(),
-                };
+                let bytes = self.data_value(info, &op["value"]);
                 let [o, l] = self.data(&bytes);
                 self.rec(opcode::SET_DATA, info.id, node, 0, state(op), [o, l, 0, 0]);
             }

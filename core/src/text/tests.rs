@@ -18,6 +18,7 @@ fn style() -> Style {
         decoration: 0,
         overflow: 0,
         max_lines: 0,
+        spans: Vec::new(),
     }
 }
 
@@ -297,7 +298,7 @@ fn stretch_reaches_font_matching() {
     let mut condensed = style();
     condensed.stretch = 0.75;
     // the runs carry the width font matching was asked for
-    let mut layout = t.shape("HH", &condensed, &[]);
+    let mut layout = t.shape("HH", &condensed, &[], &[]);
     layout.break_all_lines(None);
     let widths: Vec<_> = layout
         .lines()

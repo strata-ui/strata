@@ -1,0 +1,85 @@
+{
+  "id": "interaction/rich-text-link",
+  "spec": "12-text.md#124-rich-text-and-links",
+  "note": "HH HH in Noto Sans at 20 px inside an activatable box; span 1 (the second HH, code points 3 to 5, from x 34.8 to 64.4) is a link, span 0 only colors the first HH. A click on the link triggers ACTIVATE on the text with b = 1 and not the box; a click on the first HH triggers the box. A press on the link released 40 px away on the first HH triggers nothing (spec 13.2); a click on a span whose span_link is empty (no link) triggers the box.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_SET", "flags": 32 },
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 20 },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "activatable", "value": true },
+        { "op": "CREATE", "node": 3, "type": "text" },
+        { "op": "APPEND", "node": 2, "child": 3 },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "rich_text",
+          "value": {
+            "text": "HH HH",
+            "spans": [
+              { "start": 0, "end": 2, "props": { "color": [1, 0, 0, 1] } },
+              { "start": 3, "end": 5, "props": { "span_link": "https://example.org", "text_decoration": "underline" } }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 50, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 50, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 50, "y": 12 }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 600 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 10, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 10, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 10, "y": 12 }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 600 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 50, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 50, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "move", "x": 10, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 10, "y": 12 }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": ["QUIET"],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "rich_text",
+          "value": { "text": "HH HH", "spans": [{ "start": 3, "end": 5, "props": { "span_link": "" } }] }
+        },
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 600 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 50, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 50, "y": 12 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "ACTIVATE", "node": 3, "a": 0, "b": 1 },
+    { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 },
+    { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 }
+  ]
+}

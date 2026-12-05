@@ -509,6 +509,7 @@ mod tests {
             decoration: 0,
             overflow: 0,
             max_lines: 0,
+            spans: Vec::new(),
         }
     }
 

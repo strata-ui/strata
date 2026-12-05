@@ -303,6 +303,65 @@ pub fn self_contained(
     Ok((out, relocs))
 }
 
+/// A `RichText` value (spec 04.4) made self-contained like [`self_contained`]: the text and
+/// the data values of span properties (kind 1) follow the spans, each padded to 4, and their
+/// offsets count from the value's start.
+///
+/// # Errors
+///
+/// [`DataError`] for a malformed value or a reference outside `area`.
+pub fn rich_text_self_contained(entry: &[u8], area: &[u8]) -> Result<Vec<u8>, DataError> {
+    // the byte positions of the DataRefs: the text first, then every property of kind 1
+    let mut refs = vec![0usize];
+    let mut c = Cursor::new(entry);
+    c.data_ref()?;
+    for _ in 0..c.count(16)? {
+        let (_, _, props, _) = (c.u32()?, c.u32()?, c.u32()?, c.u32()?);
+        // each property takes 20 bytes, so the loop ends with the entry (N6)
+        for _ in 0..props {
+            let at = c.at;
+            let head = c.u32()?;
+            c.take(16)?;
+            if head >> 16 == 1 {
+                refs.push(at + 4);
+            }
+        }
+    }
+    c.finish()?;
+    let mut out = entry.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    // spec 26.2: the copy never outgrows what the command sent
+    let limit = entry.len().saturating_add(area.len());
+    for at in refs {
+        let word = |k: usize| {
+            out.get(k..k + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .ok_or(DataError::Malformed)
+        };
+        let bytes = resolve(
+            area,
+            DataRef {
+                offset: word(at)?,
+                length: word(at + 4)?,
+            },
+        )?;
+        let offset = if bytes.is_empty() {
+            0
+        } else {
+            u32::try_from(out.len()).map_err(|_| DataError::Limit)?
+        };
+        if out.len().saturating_add(bytes.len()) > limit {
+            return Err(DataError::Limit);
+        }
+        out.extend_from_slice(bytes);
+        out.resize(out.len().next_multiple_of(4), 0);
+        out.get_mut(at..at + 4)
+            .ok_or(DataError::Malformed)?
+            .copy_from_slice(&offset.to_le_bytes());
+    }
+    Ok(out)
+}
+
 fn fixed_list(c: &mut Cursor<'_>, size: usize, max: u32) -> Result<(), DataError> {
     let count = c.count(size)?;
     if count > max {
@@ -475,6 +534,30 @@ mod tests {
             string_list(&mut Cursor::new(&bytes)),
             Ok(vec!["Inter", "Noto Sans"])
         );
+    }
+
+    #[test]
+    fn rich_text_becomes_self_contained() {
+        // "Hi" at 0 and the link "x" at 4 in the area; one span with a link and a color
+        let area = b"Hi\0\0x\0\0\0";
+        let mut entry = words(&[0, 2, 1, 0, 2, 2, 0]);
+        entry.extend(words(&[
+            u32::from(crate::schema::prop::SPAN_LINK) | (1 << 16),
+            4,
+            1,
+            0,
+            0,
+        ]));
+        entry.extend(words(&[u32::from(crate::schema::prop::COLOR), 0, 0, 0, 0]));
+        validate(DataFormat::RichText, &entry, area).unwrap();
+        let bytes = rich_text_self_contained(&entry, area).unwrap();
+        let at = |k: usize| u32::from_le_bytes(bytes[k..k + 4].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[at(0)..at(0) + at(4)], b"Hi");
+        assert_eq!(&bytes[at(32)..at(32) + at(36)], b"x");
+        // its references now point into the value itself
+        validate(DataFormat::RichText, &bytes[..entry.len()], &bytes).unwrap();
+        // a reference outside the area is refused
+        assert!(rich_text_self_contained(&words(&[64, 2, 0]), area).is_err());
     }
 
     #[test]

@@ -267,8 +267,18 @@ impl Kernel {
     }
 
     /// Spec 13.6: the cursor of the deepest node on `path` that sets one (`text` over an
-    /// `input`); the platform hears only of changes.
+    /// `input`, `pointer` over a link, spec 12.4); the platform hears only of changes.
     pub(super) fn update_cursor(&mut self, window: u32, path: &[u32]) {
+        let link = path
+            .first()
+            .zip(self.cursor_at.get(&window))
+            .and_then(|(&n, &p)| {
+                self.nodes
+                    .slot(NodeId(n))
+                    .filter(|&s| !self.disabled(s))
+                    .and_then(|_| self.link_at(n, p))
+                    .map(|_| n)
+            });
         let wanted = path
             .iter()
             .find_map(|&n| {
@@ -276,6 +286,8 @@ impl Kernel {
                 let c = self.words(slot, prop::CURSOR)[0];
                 if c != cursor::DEFAULT {
                     Some(c)
+                } else if link == Some(n) {
+                    Some(cursor::POINTER)
                 } else if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input)
                     && !self.disabled(slot)
                 {
@@ -746,6 +758,9 @@ impl Kernel {
                 }
             }
         }
+        if input.button == mouse_button::PRIMARY && self.link_click(down, path, input) {
+            return;
+        }
         if input.button == mouse_button::PRIMARY {
             let activatable = |k: &Self, p: &[u32]| {
                 p.iter().copied().find(|&n| {
@@ -774,6 +789,27 @@ impl Kernel {
                 }
             }
         }
+    }
+
+    /// Spec 12.4: a click on a link (pressed and released on the same link span) triggers
+    /// `ACTIVATE` with `b` = span index, instead of an activatable ancestor. True when it did.
+    fn link_click(&mut self, down: &Down, path: &[u32], input: &PointerInput) -> bool {
+        let Some(&node) = path.first().filter(|&&n| down.path.first() == Some(&n)) else {
+            return false;
+        };
+        let Some(span) = self.link_at(node, input.position) else {
+            return false;
+        };
+        if self.link_at(node, down.position) != Some(span) {
+            return false;
+        }
+        let mut e = Event::new(event_type::ACTIVATE);
+        e.node = node;
+        e.node_bound = true;
+        e.a = activate_source::POINTER;
+        e.b = span;
+        self.events.push(e);
+        true
     }
 
     /// `HOST_POINTER` (spec 06.11, 27.1): input forwarded by a host, and the input of headless

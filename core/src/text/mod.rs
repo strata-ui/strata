@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 mod editor;
 mod lines;
+mod rich;
 
 pub use editor::{Edit, EditView, Editors, Motion};
+pub use rich::{Run, Span, SpanLineHeight, SpanStyle, resolve as resolve_spans};
 
 use parley::editing::Cursor;
 use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
@@ -81,6 +83,8 @@ pub struct Style {
     pub overflow: u32,
     /// `max_lines`; 0 = unlimited.
     pub max_lines: u32,
+    /// `rich_text` (spec 12.4): the spans resolved with [`resolve_spans`], in text order.
+    pub spans: Vec<Run>,
 }
 
 /// A font a glyph run uses. Opaque outside the text and render modules.
@@ -303,8 +307,14 @@ impl TextEngine {
     }
 
     /// Shapes `text` with tabs as spaces; `tabs` (byte index, px, sorted) widens those spaces
-    /// to reach their tab stops (spec 12.3).
-    fn shape(&mut self, text: &str, style: &Style, tabs: &[(usize, f32)]) -> Layout<Color> {
+    /// to reach their tab stops (spec 12.3); `runs` are the rich text spans to apply.
+    fn shape(
+        &mut self,
+        text: &str,
+        style: &Style,
+        runs: &[Run],
+        tabs: &[(usize, f32)],
+    ) -> Layout<Color> {
         let text = bounded(text);
         // a tab has no glyph of its own; it is a space that word spacing widens to its stop
         let spaced: Cow<'_, str> = if text.contains('\t') {
@@ -356,6 +366,8 @@ impl TextEngine {
         } else {
             TextWrapMode::NoWrap
         }));
+        builder.push_default(StyleProperty::Brush(rich::INHERIT));
+        rich::push_runs(&mut builder, &spaced, runs);
         for &(at, extra) in tabs {
             builder.push(StyleProperty::WordSpacing(extra), at..=at);
         }
@@ -380,7 +392,7 @@ impl TextEngine {
             _ => Shaped {
                 text: text.to_owned(),
                 style: style.clone(),
-                layout: self.shape(text, style, &[]),
+                layout: self.shape(text, style, &style.spans, &[]),
                 broken_for: None,
                 shown: None,
             },
@@ -460,8 +472,12 @@ impl TextEngine {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
-                // the color is not part of the shaped text, so changing it reshapes nothing
-                runs.push(glyph_run(&run, style.color));
+                // the color is not part of the shaped text, so changing it reshapes nothing;
+                // span colors are (spec 12.4)
+                runs.push(glyph_run(
+                    &run,
+                    rich::color_of(run.style().brush, style.color),
+                ));
             }
         }
         runs
@@ -476,16 +492,54 @@ impl TextEngine {
         style: &Style,
         width: f32,
     ) -> Vec<Decoration> {
-        if style.decoration == 0 {
+        let decorated = style.decoration != 0
+            || style
+                .spans
+                .iter()
+                .any(|r| r.style.decoration.is_some_and(|d| d != 0));
+        if !decorated {
             return Vec::new();
         }
         let (layout, _) = self.layout(node, text, style, Some(width));
         lines::decorations(layout, style)
     }
 
+    /// The `span_background` rectangles of `node` laid out at `width` (spec 04.4
+    /// `RichText`), relative to its content box, in drawing order.
+    pub fn backgrounds(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+    ) -> Vec<Decoration> {
+        if style.spans.iter().all(|r| r.style.background.is_none()) {
+            return Vec::new();
+        }
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        rich::backgrounds(layout, shown, &style.spans)
+    }
+
+    /// The index of the link span (spec 12.4) of `node` laid out at `width` under `point`,
+    /// relative to the content box.
+    pub fn link_at(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+        point: [f32; 2],
+    ) -> Option<u32> {
+        if style.spans.iter().all(|r| r.link.is_none()) {
+            return None;
+        }
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        rich::link_at(layout, shown, &style.spans, point)
+    }
+
     /// Measures a text that belongs to no node (query `text_measure`, spec 09.3).
     pub fn measure_free(&mut self, text: &str, style: &Style, width: Option<f32>) -> Metrics {
-        let mut layout = self.shape(text, style, &[]);
+        let mut layout = self.shape(text, style, &style.spans, &[]);
         let width = width
             .filter(|w| w.is_finite())
             .map(|w| w.max(0.0) + BREAK_SLACK);

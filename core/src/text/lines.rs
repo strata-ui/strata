@@ -3,7 +3,7 @@
 
 use parley::{AlignmentOptions, Layout, Line, PositionedLayoutItem};
 
-use super::{Color, Decoration, Shown, Style, TAB_PASSES, TAB_SPACES, TextEngine, alignment};
+use super::{Color, Decoration, Shown, Style, TAB_PASSES, TAB_SPACES, TextEngine, alignment, rich};
 use crate::schema::enums::{text_decoration, text_overflow};
 
 /// The ellipsis that ends a truncated line (spec 12.3).
@@ -12,7 +12,7 @@ pub(super) const ELLIPSIS: char = '\u{2026}';
 impl TextEngine {
     /// Advance of `text` on one line in `style`, trailing spaces included.
     pub(super) fn advance_of(&mut self, text: &str, style: &Style) -> f32 {
-        let mut layout = self.shape(text, style, &[]);
+        let mut layout = self.shape(text, style, &[], &[]);
         layout.break_all_lines(None);
         layout.lines().next().map_or(0.0, |l| l.metrics().advance)
     }
@@ -54,7 +54,7 @@ impl TextEngine {
                     break;
                 }
                 tabs = next;
-                let mut again = self.shape(text, style, &tabs);
+                let mut again = self.shape(text, style, &style.spans, &tabs);
                 break_at(&mut again);
                 tabbed = Some(again);
             }
@@ -69,7 +69,7 @@ impl TextEngine {
         match shown {
             Some(shown) => {
                 tabs.retain(|t| t.0 < shown.len());
-                let mut cut = self.shape(&shown, style, &tabs);
+                let mut cut = self.shape(&shown, style, &style.spans, &tabs);
                 break_at(&mut cut);
                 Some((cut, Some(shown)))
             }
@@ -184,13 +184,10 @@ pub(super) fn truncated(
 /// Decoration lines (spec 07 `text_decoration`) of every glyph run, relative to the content
 /// box, in the text color. Position and thickness come from the font (`post` and `OS/2`
 /// tables); the overline lies at the ascent with the underline thickness. Edges are rounded
-/// to whole px and lines are at least 1 px thick, so they stay crisp.
+/// to whole px and lines are at least 1 px thick, so they stay crisp. Rich text spans
+/// (spec 04.4) set their own decoration and color per piece of a run.
 pub(super) fn decorations(layout: &Layout<Color>, style: &Style) -> Vec<Decoration> {
-    let flags = style.decoration;
     let mut out = Vec::new();
-    if flags == 0 {
-        return out;
-    }
     for line in layout.lines() {
         // whitespace at the logical end of the line is not decorated (CSS); it hangs or,
         // in a run of the other direction, lies on either side of the glyphs
@@ -218,43 +215,57 @@ pub(super) fn decorations(layout: &Layout<Color>, style: &Style) -> Vec<Decorati
             };
             let metrics = run.run().font_metrics();
             let base = run.baseline();
-            // the extent of the run's clusters before the trailing whitespace
-            let (mut lo, mut hi, mut pen) = (f32::INFINITY, f32::NEG_INFINITY, run.offset());
+            // pieces of the run with one decoration and color: x range, flags, color
+            let mut pieces: Vec<([f32; 2], u32, Color)> = Vec::new();
+            let mut pen = run.offset();
             for c in run.run().visual_clusters() {
-                if c.text_range().start < trim_from {
-                    lo = lo.min(pen);
-                    hi = hi.max(pen + c.advance());
+                let (lo, hi) = (pen, pen + c.advance());
+                pen = hi;
+                if c.text_range().start >= trim_from {
+                    continue;
                 }
-                pen += c.advance();
+                let span = rich::at(&style.spans, c.text_range().start).map(|r| &r.style);
+                let flags = span.and_then(|s| s.decoration).unwrap_or(style.decoration);
+                let color = span.and_then(|s| s.color).unwrap_or(style.color);
+                match pieces.last_mut() {
+                    Some((x, f, k))
+                        if *f == flags && rich::same(*k, color) && rich::same([x[1]], [lo]) =>
+                    {
+                        x[1] = hi;
+                    }
+                    _ => pieces.push(([lo, hi], flags, color)),
+                }
             }
-            if lo >= hi {
-                continue;
-            }
-            let (x, w) = (lo, hi - lo);
-            let mut push = |top: f32, size: f32, above_text: bool| {
-                out.push(Decoration {
-                    rect: [x, top.round(), w, size.round().max(1.0)],
-                    color: style.color,
-                    above_text,
-                });
-            };
-            // font offsets point up from the baseline; layout y points down
-            if flags & text_decoration::UNDERLINE != 0 {
-                push(
-                    base - metrics.underline_offset,
-                    metrics.underline_size,
-                    false,
-                );
-            }
-            if flags & text_decoration::OVERLINE != 0 {
-                push(base - metrics.ascent, metrics.underline_size, false);
-            }
-            if flags & text_decoration::LINE_THROUGH != 0 {
-                push(
-                    base - metrics.strikethrough_offset,
-                    metrics.strikethrough_size,
-                    true,
-                );
+            for ([lo, hi], flags, color) in pieces {
+                if flags == 0 || lo >= hi {
+                    continue;
+                }
+                let (x, w) = (lo, hi - lo);
+                let mut push = |top: f32, size: f32, above_text: bool| {
+                    out.push(Decoration {
+                        rect: [x, top.round(), w, size.round().max(1.0)],
+                        color,
+                        above_text,
+                    });
+                };
+                // font offsets point up from the baseline; layout y points down
+                if flags & text_decoration::UNDERLINE != 0 {
+                    push(
+                        base - metrics.underline_offset,
+                        metrics.underline_size,
+                        false,
+                    );
+                }
+                if flags & text_decoration::OVERLINE != 0 {
+                    push(base - metrics.ascent, metrics.underline_size, false);
+                }
+                if flags & text_decoration::LINE_THROUGH != 0 {
+                    push(
+                        base - metrics.strikethrough_offset,
+                        metrics.strikethrough_size,
+                        true,
+                    );
+                }
             }
         }
     }

@@ -1,0 +1,50 @@
+{
+  "id": "render/rich-text",
+  "spec": "04-value-encoding.md#richtext-rich_text",
+  "note": "HHH in Noto Sans at 20 px, content box at 4,8, node color dark blue. Span 0 colors HH red; span 1 sets only a yellow span_background over the second H, which keeps the red of span 0 (later spans win per property); span 2 colors the third H green and underlines it. H is 14.82 px wide: stems at x 6, 21 and 36, the gap between the stems of the second H at x 26. The background fills the line box behind the second H (x 18.82 to 33.64, y 8 to 35.24); the underline (y 31, from the post table) lies only under the third H.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [64, 48] },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": 4 },
+        { "op": "SET", "node": 1, "prop": "padding_top", "value": 8 },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "color", "value": [0, 0, 0.6, 1] },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 20 },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "rich_text",
+          "value": {
+            "text": "HHH",
+            "spans": [
+              { "start": 0, "end": 2, "props": { "color": [1, 0, 0, 1] } },
+              { "start": 1, "end": 2, "props": { "span_background": [1, 1, 0, 1] } },
+              { "start": 2, "end": 3, "props": { "color": [0, 0.6, 0, 1], "text_decoration": "underline" } }
+            ]
+          }
+        },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "rich-text.png",
+    "pixels": [
+      [6, 20, [255, 0, 0, 255]],
+      [21, 20, [255, 0, 0, 255]],
+      [26, 14, [255, 255, 0, 255]],
+      [26, 31, [255, 255, 0, 255]],
+      [36, 20, [0, 153, 0, 255]],
+      [40, 31, [0, 153, 0, 255]],
+      [40, 14, [255, 255, 255, 255]],
+      [12, 31, [255, 255, 255, 255]]
+    ]
+  }
+}
