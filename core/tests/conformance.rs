@@ -375,6 +375,31 @@ impl Writer {
                         }
                         out
                     }
+                    // spec 04.4 TrackList: [[kind, value1, unit1, value2, unit2], ...] with the
+                    // kinds single, minmax, fit_content, auto_fill, auto_fit; missing values
+                    // are 0 and missing units px
+                    Json::Array(items)
+                        if info.ty == ValueType::Data(strata::schema::DataFormat::TrackList) =>
+                    {
+                        let mut out = u32::try_from(items.len()).unwrap().to_le_bytes().to_vec();
+                        for track in items {
+                            let t = track.as_array().unwrap();
+                            let kind = ["single", "minmax", "fit_content", "auto_fill", "auto_fit"]
+                                .iter()
+                                .position(|k| Some(*k) == t[0].as_str())
+                                .unwrap();
+                            out.extend(u32::try_from(kind).unwrap().to_le_bytes());
+                            for i in [1, 3] {
+                                let value = t.get(i).map_or(0, f);
+                                let unit = t
+                                    .get(i + 1)
+                                    .map_or(enums::unit::PX, |u| enum_value("Unit", u));
+                                out.extend(value.to_le_bytes());
+                                out.extend(unit.to_le_bytes());
+                            }
+                        }
+                        out
+                    }
                     // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m, "handles": [h0, h1]}
                     Json::Object(o) => {
                         let mut out = Vec::new();

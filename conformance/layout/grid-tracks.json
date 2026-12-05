@@ -1,0 +1,641 @@
+{
+  "id": "layout/grid-tracks",
+  "spec": "11-layout.md#112-layout-modes",
+  "note": "Grids stacked in a column window: 2 is 40 high (row 30 + implicit row 10), 7 is 20, 12 and 15 are 10. Columns: 50 / 1fr / 2fr in 200; auto-fill of 30 px in 100 gives 3; minmax(20px, 1fr) next to 60 px takes 40; fit_content(40px) around a wrapping row of two 30 px boxes (min-content 30, max-content 60) is 40.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "display",
+          "value": "grid"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 200
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "align_items",
+          "value": "stretch"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "single",
+              50
+            ],
+            [
+              "single",
+              1,
+              "fr"
+            ],
+            [
+              "single",
+              2,
+              "fr"
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_template_rows",
+          "value": [
+            [
+              "single",
+              30
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_auto_rows",
+          "value": [
+            [
+              "single",
+              10
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 4
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 5
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 6
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "display",
+          "value": "grid"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "align_items",
+          "value": "stretch"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "auto_fill",
+              30,
+              "px",
+              30,
+              "px"
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "grid_auto_rows",
+          "value": [
+            [
+              "single",
+              10
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 8,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 7,
+          "child": 8
+        },
+        {
+          "op": "CREATE",
+          "node": 9,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 7,
+          "child": 9
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 7,
+          "child": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 7,
+          "child": 11
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "display",
+          "value": "grid"
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "align_items",
+          "value": "stretch"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 12,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "minmax",
+              20,
+              "px",
+              1,
+              "fr"
+            ],
+            [
+              "single",
+              60
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 12,
+          "prop": "grid_auto_rows",
+          "value": [
+            [
+              "single",
+              10
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 12,
+          "child": 13
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 12,
+          "child": 14
+        },
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 15
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "display",
+          "value": "grid"
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "align_items",
+          "value": "stretch"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 15,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "fit_content",
+              0,
+              "px",
+              40,
+              "px"
+            ],
+            [
+              "single",
+              1,
+              "fr"
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 15,
+          "prop": "grid_auto_rows",
+          "value": [
+            [
+              "single",
+              10
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 16,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 15,
+          "child": 16
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "flex_wrap",
+          "value": "wrap"
+        },
+        {
+          "op": "CREATE",
+          "node": 17,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 16,
+          "child": 17
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "height",
+          "value": 5
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 18,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 16,
+          "child": 18
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "height",
+          "value": 5
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_rect",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 4
+        },
+        {
+          "op": "QUERY",
+          "node": 5,
+          "kind": "node_rect",
+          "request": 5
+        },
+        {
+          "op": "QUERY",
+          "node": 6,
+          "kind": "node_rect",
+          "request": 6
+        },
+        {
+          "op": "QUERY",
+          "node": 8,
+          "kind": "node_rect",
+          "request": 8
+        },
+        {
+          "op": "QUERY",
+          "node": 9,
+          "kind": "node_rect",
+          "request": 9
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 10
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "node_rect",
+          "request": 11
+        },
+        {
+          "op": "QUERY",
+          "node": 13,
+          "kind": "node_rect",
+          "request": 13
+        },
+        {
+          "op": "QUERY",
+          "node": 14,
+          "kind": "node_rect",
+          "request": 14
+        },
+        {
+          "op": "QUERY",
+          "node": 16,
+          "kind": "node_rect",
+          "request": 16
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        50,
+        30
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "rect": [
+        50,
+        0,
+        50,
+        30
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "rect": [
+        100,
+        0,
+        100,
+        30
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "rect": [
+        0,
+        30,
+        50,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "rect": [
+        0,
+        40,
+        30,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "rect": [
+        30,
+        40,
+        30,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 0,
+      "rect": [
+        60,
+        40,
+        30,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "rect": [
+        0,
+        50,
+        30,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 13,
+      "a": 0,
+      "rect": [
+        0,
+        60,
+        40,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 14,
+      "a": 0,
+      "rect": [
+        40,
+        60,
+        60,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 16,
+      "a": 0,
+      "rect": [
+        0,
+        70,
+        40,
+        10
+      ]
+    }
+  ]
+}
