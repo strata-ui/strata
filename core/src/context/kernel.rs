@@ -30,6 +30,20 @@ const DIAGNOSTICS_PER_CODE: u32 = 16;
 /// Windows at the same time at most (spec 05.7).
 const MAX_WINDOWS: usize = 64;
 
+/// The properties that set a state, with their state bit (spec 07.2).
+const STATE_PROPS: [(u16, u32); 5] = [
+    (prop::SELECTED, enums::state_mask::SELECTED),
+    (prop::CHECKED, enums::state_mask::CHECKED),
+    (prop::EXPANDED, enums::state_mask::EXPANDED),
+    (prop::INVALID, enums::state_mask::INVALID),
+    (prop::READ_ONLY, enums::state_mask::READ_ONLY),
+];
+
+/// Whether property `p` sets a state (spec 07.2).
+fn sets_state(p: u16) -> bool {
+    STATE_PROPS.iter().any(|&(id, _)| id == p)
+}
+
 /// A problem with one command, turned into a `DIAGNOSTIC` event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -492,15 +506,8 @@ impl Kernel {
     /// `mixed`), `expanded` (`expanded`), `invalid` and `read_only` (only inputs have it).
     /// `prop` limits the update to one property; `None` updates all of them.
     fn property_states(&mut self, slot: Slot, prop: Option<u16>) {
-        use enums::{checked, expanded, state_mask};
-        const FROM: [(u16, u32); 5] = [
-            (prop::SELECTED, state_mask::SELECTED),
-            (prop::CHECKED, state_mask::CHECKED),
-            (prop::EXPANDED, state_mask::EXPANDED),
-            (prop::INVALID, state_mask::INVALID),
-            (prop::READ_ONLY, state_mask::READ_ONLY),
-        ];
-        for (id, bit) in FROM {
+        use enums::{checked, expanded};
+        for (id, bit) in STATE_PROPS {
             if prop.is_some_and(|p| p != id) {
                 continue;
             }
@@ -752,13 +759,11 @@ impl Kernel {
                 // spec 06.10: the manual clock (bit 5) is for headless contexts only
                 if r.a & MANUAL_CLOCK != 0 && self.info.platform != enums::platform::HEADLESS {
                     self.debug_set(r.a & !MANUAL_CLOCK);
-                    let mut d = diag(
+                    return Err(diag(
                         D::UnsupportedOnPlatform,
                         0,
                         "DEBUG_SET bit 5 (manual clock) only works headless; the bit is ignored",
-                    );
-                    d.warning = true;
-                    return Err(d);
+                    ));
                 }
                 self.debug_set(r.a);
                 Ok(())
@@ -1333,9 +1338,11 @@ impl Kernel {
         }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
-        // the template's value comes back where the app's went
+        // the template's value comes back where the app's went, and the states its behaviors
+        // derive win over the property the reset took away
         if self.is_instance(r.node) {
             self.instance_reset(r.node, prop.map(|p| p.0));
+            self.behavior_states(r.node);
         }
         Ok(())
     }

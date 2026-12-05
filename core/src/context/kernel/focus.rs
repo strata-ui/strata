@@ -158,6 +158,18 @@ impl Kernel {
     }
 
     /// The node and its ancestors.
+    /// Whether `id` is `root` or below it, without allocating.
+    fn within(&self, id: u32, root: u32) -> bool {
+        let mut cur = self.nodes.slot(NodeId(id));
+        while let Some(s) = cur {
+            if self.nodes.id(s).0 == root {
+                return true;
+            }
+            cur = self.nodes.parent(s);
+        }
+        false
+    }
+
     fn ancestors(&self, id: u32) -> Vec<u32> {
         let mut out = Vec::new();
         let mut cur = self.nodes.slot(NodeId(id));
@@ -349,6 +361,11 @@ impl Kernel {
     pub(super) fn focus_leaving(&self, root: u32, children: bool) -> Vec<(u32, Vec<u32>)> {
         let mut out = Vec::new();
         for (&window, &(node, _)) in &self.focus.focused {
+            // the chain is only built for focus inside the subtree (the state bits are not
+            // enough: a node moved by APPEND keeps its old FOCUS_WITHIN ancestors)
+            if !self.within(node, root) {
+                continue;
+            }
             let chain = self.ancestors(node);
             let Some(at) = chain.iter().position(|&a| a == root) else {
                 continue;

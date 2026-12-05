@@ -120,8 +120,6 @@ fn check_curve(node: u32, easing: u32, flags: u32) -> Result<(), Diagnostic> {
 }
 
 impl Kernel {
-    /// The property of `r` if it can be animated on node `r.node` (spec 15.2: "A" in the
-    /// catalog).
     /// `LIMIT_EXCEEDED` when a new animation would pass the limit of spec 05.7; replacing the
     /// one that runs on the same property is always possible.
     fn animation_room(&self, r: Record) -> Result<(), Diagnostic> {
@@ -139,6 +137,8 @@ impl Kernel {
         ))
     }
 
+    /// The property of `r` if it can be animated on node `r.node` (spec 15.2: "A" in the
+    /// catalog).
     fn animatable(&self, r: Record) -> Result<(Slot, &'static PropertyInfo), Diagnostic> {
         let slot = self.slot(r.node)?;
         let info = self.property(r.node, slot, r.prop)?;
