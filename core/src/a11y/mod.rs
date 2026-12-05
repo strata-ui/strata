@@ -9,7 +9,9 @@ use std::fmt::Write as _;
 pub mod lint;
 
 use crate::layout::Rect;
-use crate::schema::enums::{checked, expanded, live_region, overlay_kind, role, state_mask};
+use crate::schema::enums::{
+    checked, expanded, live_region, overflow, overlay_kind, role, state_mask,
+};
 use crate::schema::{EnumInfo, NodeType, prop};
 
 /// Nodes deeper than this are not described (the tree's own depth limit, spec 05.7).
@@ -83,6 +85,20 @@ pub struct SemNode {
     pub level: u32,
     /// `live_region` (enum `LiveRegion`).
     pub live: u32,
+    /// Outside the visible part of every enclosing scroll area and clipping node, and of the
+    /// window (spec 18.3: visibility within the scroll area).
+    pub offscreen: bool,
+    /// Whether the node cuts its descendants at its border box (a `scroll` node or `overflow
+    /// clip`), so the platform can tell what is scrolled away.
+    pub clips: bool,
+    /// `labelled_by`, when that node is in the tree (spec 18.3 relations).
+    pub labelled_by: Option<u32>,
+    /// `described_by`, when that node is in the tree.
+    pub described_by: Option<u32>,
+    /// `controls`, when that node is in the tree.
+    pub controls: Option<u32>,
+    /// The effective `lang` (BCP 47), empty when none is set on the node or above it.
+    pub lang: String,
     /// Children in the semantics tree.
     pub children: Vec<u32>,
 }
@@ -167,9 +183,9 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         focus: None,
         scale: 1.0,
     };
-    // (node, the included ancestor it hangs from, depth)
-    let mut stack = vec![(root, None::<usize>, 0usize)];
-    while let Some((id, parent, depth)) = stack.pop() {
+    // (node, the included ancestor it hangs from, depth, the visible area around it)
+    let mut stack = vec![(root, None::<usize>, 0usize, None::<Rect>)];
+    while let Some((id, parent, depth, visible)) = stack.pop() {
         if depth > MAX_DEPTH || src.node_type(id).is_none() {
             continue;
         }
@@ -181,8 +197,10 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
             continue;
         }
         let included = id == root || (!src.internal(id) && include(src, id));
+        let rect = src.rect(id).unwrap_or_default();
         let me = if included {
-            let node = describe(src, id);
+            let mut node = describe(src, id);
+            node.offscreen = visible.is_some_and(|v| outside(rect, v));
             if Some(id) == focused {
                 tree.focus = Some(id);
             }
@@ -195,10 +213,61 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         } else {
             parent
         };
+        // the root's own box bounds what is visible (a window, or the queried subtree); a
+        // scroll node and `overflow clip` cut their descendants
+        let cuts = id == root || clips(src, id);
+        let inner = if cuts {
+            Some(visible.map_or(rect, |v| intersect(v, rect)))
+        } else {
+            visible
+        };
         let kids = src.children(id);
-        stack.extend(kids.into_iter().rev().map(|c| (c, me, depth + 1)));
+        stack.extend(kids.into_iter().rev().map(|c| (c, me, depth + 1, inner)));
+    }
+    // relations name only nodes the platform knows (spec 18.3)
+    let present: std::collections::HashSet<u32> = tree.nodes.iter().map(|n| n.id).collect();
+    for n in &mut tree.nodes {
+        for r in [&mut n.labelled_by, &mut n.described_by, &mut n.controls] {
+            if r.is_some_and(|t| t == n.id || !present.contains(&t)) {
+                *r = None;
+            }
+        }
     }
     tree
+}
+
+/// Whether a node cuts its descendants (spec 14.1 step 9: `overflow clip`; a scroll node
+/// always clips its content).
+fn clips(src: &dyn Source, id: u32) -> bool {
+    src.node_type(id) == Some(NodeType::Scroll)
+        || src.fixed(id, prop::OVERFLOW)[0] == overflow::CLIP
+}
+
+/// The common part of two rectangles; empty (zero size) when they do not overlap.
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Rect {
+        x,
+        y,
+        width: (right - x).max(0.0),
+        height: (bottom - y).max(0.0),
+    }
+}
+
+/// Whether `r` lies wholly outside `area`; touching an edge is outside, a box without extent
+/// on an axis is inside while it lies within the area on that axis.
+fn outside(r: Rect, area: Rect) -> bool {
+    let axis = |lo: f32, len: f32, alo: f32, alen: f32| {
+        if len > 0.0 {
+            lo >= alo + alen || lo + len <= alo
+        } else {
+            lo > alo + alen || lo < alo
+        }
+    };
+    axis(r.x, r.width, area.x, area.width) || axis(r.y, r.height, area.y, area.height)
 }
 
 fn effective_role(src: &dyn Source, id: u32) -> u32 {
@@ -277,6 +346,12 @@ fn f32_of(w: [u32; 4]) -> f32 {
     f32::from_bits(w[0])
 }
 
+/// A relation property's node, when it is set and exists.
+fn relation(src: &dyn Source, id: u32, p: u16) -> Option<u32> {
+    let to = src.fixed(id, p)[0];
+    (to != 0 && src.node_type(to).is_some()).then_some(to)
+}
+
 fn describe(src: &dyn Source, id: u32) -> SemNode {
     let by = src.fixed(id, prop::DESCRIBED_BY)[0];
     let description = if by != 0 && src.node_type(by).is_some() {
@@ -346,6 +421,12 @@ fn describe(src: &dyn Source, id: u32) -> SemNode {
             }
             live => live,
         },
+        offscreen: false,
+        clips: clips(src, id),
+        labelled_by: relation(src, id, prop::LABELLED_BY),
+        described_by: relation(src, id, prop::DESCRIBED_BY),
+        controls: relation(src, id, prop::CONTROLS),
+        lang: src.text(id, prop::LANG),
         children: Vec::new(),
     }
 }
@@ -396,7 +477,8 @@ fn flag_names(e: &str, bits: u32) -> Vec<&'static str> {
 impl SemTree {
     /// The tree as JSON (the `a11y_snapshot` query, spec 09.3): one object per node with
     /// `id`, `role`, `name`, `description`, `states`, `checked`, `expanded`, `value`,
-    /// `range`, `bounds`, `actions`, `level` and `children` (nested objects).
+    /// `range`, `bounds`, `actions`, `level`, `offscreen`, `labelled_by`, `described_by`,
+    /// `controls` (node IDs or null), `lang` and `children` (nested objects).
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         let index: std::collections::HashMap<u32, usize> = self
@@ -463,7 +545,24 @@ impl SemTree {
             }
             json_str(out, s);
         }
-        let _ = write!(out, "],\"level\":{},\"children\":[", n.level);
+        let _ = write!(out, "],\"level\":{},\"offscreen\":{}", n.level, n.offscreen);
+        for (key, r) in [
+            ("labelled_by", n.labelled_by),
+            ("described_by", n.described_by),
+            ("controls", n.controls),
+        ] {
+            match r {
+                Some(to) => {
+                    let _ = write!(out, ",\"{key}\":{to}");
+                }
+                None => {
+                    let _ = write!(out, ",\"{key}\":null");
+                }
+            }
+        }
+        out.push_str(",\"lang\":");
+        json_str(out, &n.lang);
+        out.push_str(",\"children\":[");
         if depth < MAX_DEPTH {
             for (i, c) in n.children.iter().enumerate() {
                 if i > 0 {

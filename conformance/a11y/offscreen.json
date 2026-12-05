@@ -1,0 +1,570 @@
+{
+  "id": "a11y/offscreen",
+  "spec": "18-accessibility-agents.md#183-states-values-actions",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "role",
+          "value": "list_item"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "label",
+          "value": "Row 1"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "role",
+          "value": "list_item"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "label",
+          "value": "Row 2"
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "role",
+          "value": "list_item"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "label",
+          "value": "Row 3"
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "overflow",
+          "value": "clip"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "role",
+          "value": "group"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 6,
+          "prop": "label",
+          "value": "Strip"
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 6,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "inset_left",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "role",
+          "value": "image"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "label",
+          "value": "Cut off"
+        },
+        {
+          "op": "CREATE",
+          "node": 8,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 6,
+          "child": 8
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "role",
+          "value": "image"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 8,
+          "prop": "label",
+          "value": "Shown"
+        }
+      ],
+      "semantics": [
+        {
+          "node": 1,
+          "tree": {
+            "id": 1,
+            "role": "window",
+            "name": "",
+            "bounds": [
+              0,
+              0,
+              100,
+              100
+            ],
+            "offscreen": false,
+            "children": [
+              {
+                "id": 2,
+                "role": "scroll_view",
+                "name": "",
+                "bounds": [
+                  0,
+                  0,
+                  50,
+                  40
+                ],
+                "offscreen": false,
+                "children": [
+                  {
+                    "id": 3,
+                    "role": "list_item",
+                    "name": "Row 1",
+                    "bounds": [
+                      0,
+                      0,
+                      50,
+                      30
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  },
+                  {
+                    "id": 4,
+                    "role": "list_item",
+                    "name": "Row 2",
+                    "bounds": [
+                      0,
+                      30,
+                      50,
+                      30
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  },
+                  {
+                    "id": 5,
+                    "role": "list_item",
+                    "name": "Row 3",
+                    "bounds": [
+                      0,
+                      60,
+                      50,
+                      30
+                    ],
+                    "offscreen": true,
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "id": 6,
+                "role": "group",
+                "name": "Strip",
+                "bounds": [
+                  0,
+                  40,
+                  50,
+                  10
+                ],
+                "offscreen": false,
+                "children": [
+                  {
+                    "id": 7,
+                    "role": "image",
+                    "name": "Cut off",
+                    "bounds": [
+                      60,
+                      40,
+                      10,
+                      10
+                    ],
+                    "offscreen": true,
+                    "children": []
+                  },
+                  {
+                    "id": 8,
+                    "role": "image",
+                    "name": "Shown",
+                    "bounds": [
+                      0,
+                      40,
+                      10,
+                      10
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 0,
+          "y": 50
+        }
+      ],
+      "semantics": [
+        {
+          "node": 1,
+          "tree": {
+            "id": 1,
+            "role": "window",
+            "name": "",
+            "bounds": [
+              0,
+              0,
+              100,
+              100
+            ],
+            "offscreen": false,
+            "children": [
+              {
+                "id": 2,
+                "role": "scroll_view",
+                "name": "",
+                "bounds": [
+                  0,
+                  0,
+                  50,
+                  40
+                ],
+                "offscreen": false,
+                "children": [
+                  {
+                    "id": 3,
+                    "role": "list_item",
+                    "name": "Row 1",
+                    "bounds": [
+                      0,
+                      -50,
+                      50,
+                      30
+                    ],
+                    "offscreen": true,
+                    "children": []
+                  },
+                  {
+                    "id": 4,
+                    "role": "list_item",
+                    "name": "Row 2",
+                    "bounds": [
+                      0,
+                      -20,
+                      50,
+                      30
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  },
+                  {
+                    "id": 5,
+                    "role": "list_item",
+                    "name": "Row 3",
+                    "bounds": [
+                      0,
+                      10,
+                      50,
+                      30
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "id": 6,
+                "role": "group",
+                "name": "Strip",
+                "bounds": [
+                  0,
+                  40,
+                  50,
+                  10
+                ],
+                "offscreen": false,
+                "children": [
+                  {
+                    "id": 7,
+                    "role": "image",
+                    "name": "Cut off",
+                    "bounds": [
+                      60,
+                      40,
+                      10,
+                      10
+                    ],
+                    "offscreen": true,
+                    "children": []
+                  },
+                  {
+                    "id": 8,
+                    "role": "image",
+                    "name": "Shown",
+                    "bounds": [
+                      0,
+                      40,
+                      10,
+                      10
+                    ],
+                    "offscreen": false,
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "The scroll area shows 40 px: first row 3 lies below it, after scrolling to 50 row 1 lies above it; a row partly in view is not offscreen. The image placed past the edge of the overflow clip box is offscreen as well."
+}

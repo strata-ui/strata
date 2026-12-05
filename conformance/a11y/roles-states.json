@@ -1,0 +1,484 @@
+{
+  "id": "a11y/roles-states",
+  "spec": "18-accessibility-agents.md#183-states-values-actions",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            160
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "title",
+          "value": "Form"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "role",
+          "value": "heading"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "heading_level",
+          "value": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "label",
+          "value": "Account"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "role",
+          "value": "checkbox"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "checked",
+          "value": "mixed"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "activatable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "label",
+          "value": "All"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "activatable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "disabled",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 4,
+          "child": 5
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "text",
+          "value": "Save"
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "role",
+          "value": "tree_item"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "expanded",
+          "value": "collapsed"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "selected",
+          "value": true
+        },
+        {
+          "op": "SET_DATA",
+          "node": 6,
+          "prop": "label",
+          "value": "Folder"
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "input_kind",
+          "value": "password"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "placeholder",
+          "value": "Password"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "value",
+          "value": "hunter2"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "invalid",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 8,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 8
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "role",
+          "value": "none"
+        },
+        {
+          "op": "CREATE",
+          "node": 9,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 8,
+          "child": 9
+        },
+        {
+          "op": "SET_DATA",
+          "node": 9,
+          "prop": "text",
+          "value": "Hint"
+        }
+      ],
+      "semantics": [
+        {
+          "node": 1,
+          "tree": {
+            "id": 1,
+            "role": "window",
+            "name": "Form",
+            "states": [],
+            "checked": "false",
+            "expanded": "none",
+            "value": "",
+            "level": 0,
+            "actions": [
+              "scroll_into_view"
+            ],
+            "children": [
+              {
+                "id": 2,
+                "role": "heading",
+                "name": "Account",
+                "states": [],
+                "checked": "false",
+                "expanded": "none",
+                "value": "",
+                "level": 2,
+                "actions": [
+                  "scroll_into_view"
+                ],
+                "children": []
+              },
+              {
+                "id": 3,
+                "role": "checkbox",
+                "name": "All",
+                "states": [],
+                "checked": "mixed",
+                "expanded": "none",
+                "value": "",
+                "level": 0,
+                "actions": [
+                  "click",
+                  "focus",
+                  "scroll_into_view"
+                ],
+                "children": []
+              },
+              {
+                "id": 4,
+                "role": "button",
+                "name": "Save",
+                "states": [
+                  "disabled"
+                ],
+                "checked": "false",
+                "expanded": "none",
+                "value": "",
+                "level": 0,
+                "actions": [
+                  "click",
+                  "scroll_into_view"
+                ],
+                "children": [
+                  {
+                    "id": 5,
+                    "role": "label",
+                    "name": "Save",
+                    "states": [
+                      "disabled"
+                    ],
+                    "checked": "false",
+                    "expanded": "none",
+                    "value": "",
+                    "level": 0,
+                    "actions": [
+                      "scroll_into_view"
+                    ],
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "id": 6,
+                "role": "tree_item",
+                "name": "Folder",
+                "states": [
+                  "selected"
+                ],
+                "checked": "false",
+                "expanded": "collapsed",
+                "value": "",
+                "level": 0,
+                "actions": [
+                  "scroll_into_view"
+                ],
+                "children": []
+              },
+              {
+                "id": 7,
+                "role": "text_input",
+                "name": "Password",
+                "states": [
+                  "invalid"
+                ],
+                "checked": "false",
+                "expanded": "none",
+                "value": "",
+                "level": 0,
+                "actions": [
+                  "focus",
+                  "scroll_into_view"
+                ],
+                "children": []
+              },
+              {
+                "id": 9,
+                "role": "label",
+                "name": "Hint",
+                "states": [],
+                "checked": "false",
+                "expanded": "none",
+                "value": "",
+                "level": 0,
+                "actions": [
+                  "scroll_into_view"
+                ],
+                "children": []
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "Roles come from role or the node type; the heading is named by label and has its level; the disabled button is named by its text and its state passes to the text; the tree item is selected and collapsed; the password input shows its placeholder as name but never its content; the box with role none is left out and its text hangs from the window."
+}

@@ -7,7 +7,8 @@
 
 //! Conformance runner of the Rust core (spec 27.1): `conformance/writer` checks the neutral
 //! operation encoding used here against the expected bytes, `conformance/kernel` runs command
-//! buffers through a headless context and compares the events.
+//! buffers through a headless context and compares the events, `conformance/a11y` compares
+//! the semantics tree (the `a11y_snapshot` query) with the expected JSON.
 
 use std::path::{Path, PathBuf};
 
@@ -1065,6 +1066,11 @@ fn interaction() {
     run("interaction");
 }
 
+#[test]
+fn a11y() {
+    run("a11y");
+}
+
 /// Runs every case of `conformance/<part>` headless, one frame per batch.
 fn run(part: &str) {
     let config = Config {
@@ -1113,6 +1119,10 @@ fn run(part: &str) {
                 }
                 events.extend(decode(&out[..r.written]));
             }
+            // the semantics tree at this point (a11y part)
+            for (i, want) in list(batch, "semantics").iter().enumerate() {
+                check_semantics(&ctx, id, i, want, &mut out);
+            }
         }
         if let Some(want) = case.get("expect").and_then(Json::as_array) {
             assert_eq!(events.len(), want.len(), "{id}: number of events");
@@ -1123,6 +1133,71 @@ fn run(part: &str) {
         if let Some(image) = case.get("image") {
             check_image(&ctx, id, image);
         }
+    }
+}
+
+/// The array under `key`, empty when there is none.
+fn list<'a>(j: &'a Json, key: &str) -> &'a [Json] {
+    j.get(key)
+        .and_then(Json::as_array)
+        .map_or(&[][..], Vec::as_slice)
+}
+
+/// spec 27.1 a11y part: `{"node": n, "tree": {...}}` in a batch's `semantics` list queries
+/// `a11y_snapshot` of node `n` after that batch and compares the JSON with `tree`. Objects in `tree` name only the keys they
+/// check; arrays (children, states, actions) must match in length and order.
+fn check_semantics(ctx: &Context, id: &str, i: usize, want: &Json, out: &mut [u8]) {
+    let request = 0x00A1_1000 + u32::try_from(i).unwrap();
+    let batch = serde_json::json!({
+        "batch_id": request,
+        "flags": ["QUIET"],
+        "ops": [{"op": "QUERY", "node": u(want, "node"), "kind": "a11y_snapshot", "request": request}],
+    });
+    ctx.submit(&encode(&batch)).unwrap();
+    let mut answer = None;
+    loop {
+        let r = ctx.frame(0, out).unwrap();
+        if r.events == 0 {
+            break;
+        }
+        for e in decode(&out[..r.written]) {
+            if e.ty == event_type::QUERY_RESULT && e.b == request {
+                answer = Some(e);
+            }
+        }
+    }
+    let answer = answer.unwrap_or_else(|| panic!("{id}: semantics {i}: no QUERY_RESULT"));
+    assert_eq!(answer.a, 0, "{id}: semantics {i}: query status");
+    let got: Json = serde_json::from_slice(&answer.data)
+        .unwrap_or_else(|e| panic!("{id}: semantics {i}: not JSON: {e}"));
+    json_contains(&got, &want["tree"], &format!("{id}: semantics {i}: tree"));
+}
+
+/// Whether `got` has everything `want` names (objects by key, arrays element by element).
+fn json_contains(got: &Json, want: &Json, at: &str) {
+    match want {
+        Json::Object(keys) => {
+            for (k, w) in keys {
+                let g = got
+                    .get(k)
+                    .unwrap_or_else(|| panic!("{at}: missing key {k} in {got}"));
+                json_contains(g, w, &format!("{at}.{k}"));
+            }
+        }
+        Json::Array(items) => {
+            let g = got
+                .as_array()
+                .unwrap_or_else(|| panic!("{at}: expected an array, got {got}"));
+            assert_eq!(g.len(), items.len(), "{at}: length of {got}");
+            for (n, (g, w)) in g.iter().zip(items).enumerate() {
+                json_contains(g, w, &format!("{at}[{n}]"));
+            }
+        }
+        Json::Number(w) => {
+            let (g, w) = (got.as_f64().unwrap_or(f64::NAN), w.as_f64().unwrap());
+            assert!((g - w).abs() < 1e-3, "{at}: {got}, expected {w}");
+        }
+        _ => assert_eq!(got, want, "{at}"),
     }
 }
 

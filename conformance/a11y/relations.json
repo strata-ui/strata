@@ -1,0 +1,309 @@
+{
+  "id": "a11y/relations",
+  "spec": "18-accessibility-agents.md#183-states-values-actions",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "title",
+          "value": "Login"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "lang",
+          "value": "en"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "text",
+          "value": "User name"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "text",
+          "value": "Letters only"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "labelled_by",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "described_by",
+          "value": 3
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "controls",
+          "value": 5
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "lang",
+          "value": "de-CH"
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "role",
+          "value": "list_box"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "label",
+          "value": "Suggestions"
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET_DATA",
+          "node": 6,
+          "prop": "text",
+          "value": "hidden"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "a11y_hidden",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 7,
+          "prop": "label",
+          "value": "Go"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "described_by",
+          "value": 6
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "controls",
+          "value": 99
+        }
+      ],
+      "semantics": [
+        {
+          "node": 1,
+          "tree": {
+            "id": 1,
+            "role": "window",
+            "name": "Login",
+            "description": "",
+            "labelled_by": null,
+            "described_by": null,
+            "controls": null,
+            "lang": "en",
+            "children": [
+              {
+                "id": 2,
+                "role": "label",
+                "name": "User name",
+                "description": "",
+                "labelled_by": null,
+                "described_by": null,
+                "controls": null,
+                "lang": "en",
+                "children": []
+              },
+              {
+                "id": 3,
+                "role": "label",
+                "name": "Letters only",
+                "description": "",
+                "labelled_by": null,
+                "described_by": null,
+                "controls": null,
+                "lang": "en",
+                "children": []
+              },
+              {
+                "id": 4,
+                "role": "text_input",
+                "name": "User name",
+                "description": "Letters only",
+                "labelled_by": 2,
+                "described_by": 3,
+                "controls": 5,
+                "lang": "de-CH",
+                "children": []
+              },
+              {
+                "id": 5,
+                "role": "list_box",
+                "name": "Suggestions",
+                "description": "",
+                "labelled_by": null,
+                "described_by": null,
+                "controls": null,
+                "lang": "en",
+                "children": []
+              },
+              {
+                "id": 7,
+                "role": "button",
+                "name": "Go",
+                "description": "",
+                "labelled_by": null,
+                "described_by": null,
+                "controls": null,
+                "lang": "en",
+                "children": []
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "note": "The input is named and described by the texts it points to and controls the list box; its own lang overrides the window's, which every other node inherits; relations to a node hidden from assistive technology (6) or to one that does not exist (99) are left out."
+}
