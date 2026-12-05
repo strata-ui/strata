@@ -1,0 +1,265 @@
+{
+  "id": "layout/sticky-left",
+  "spec": "11-layout.md#115-sticky",
+  "note": "Scroll 2 has a 5 px border, so its view (padding box) starts at x 5 and is 40 wide. Box 4 (10 wide, margins 3 left and 4 right, offset 2) sits at 5 + 3 = 8. Scrolled by 20 it would be at -12 and sticks at 5 + 2 = 7. Scrolled by 50 its section 3 spans -45 to 15; its margin box must stay inside, so it ends at 15 - 4 and starts at 1.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "scroll_axis",
+          "value": "horizontal"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_width",
+          "value": [
+            5,
+            5,
+            5,
+            5
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "margin_left",
+          "value": 3
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "margin_right",
+          "value": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "sticky",
+          "value": "left"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "sticky_offset",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 20,
+          "y": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 50,
+          "y": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "rect": [
+        8,
+        5,
+        10,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        7,
+        5,
+        10,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        1,
+        5,
+        10,
+        10
+      ]
+    }
+  ]
+}

@@ -598,6 +598,24 @@ impl Layout {
             return;
         }
         let mut root_style = style::of(src, root);
+        // resolve_keywords put lengths for `min_content` and `max_content` on the root;
+        // style::of has none for them, so they are kept
+        if let (Some(units), Ok(current)) = (self.keywords.get(&root), self.tree.style(top)) {
+            use crate::schema::enums::unit;
+            let keyword = |u: u32| matches!(u, unit::MIN_CONTENT | unit::MAX_CONTENT);
+            if keyword(units[0]) {
+                root_style.min_size.width = current.min_size.width;
+            }
+            if keyword(units[1]) {
+                root_style.min_size.height = current.min_size.height;
+            }
+            if keyword(units[2]) {
+                root_style.max_size.width = current.max_size.width;
+            }
+            if keyword(units[3]) {
+                root_style.max_size.height = current.max_size.height;
+            }
+        }
         let available = if let (Some(o), Some(anchor)) = (overlay, anchor) {
             // spec 16.5 step 4: an overlay sizes itself by its content, at most the area
             let limit = |d: tf::LengthPercentageAuto, v: f32| {
