@@ -71,13 +71,16 @@ pub(super) use windows_impl::{
     badge, clear, recent, remove_tray, set_tray, take_new_buttons, watch_taskbar_button,
 };
 
+/// Wakes the frame loop; usable from the thread that shows a tray menu.
+pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// Shows or changes tray icon `tray` (no platform code here).
 #[cfg(not(target_os = "windows"))]
 pub(super) fn set_tray(
     _tray: u32,
     _spec: &TraySpec,
     _results: &super::services::Results,
-    _wake: Box<dyn Fn()>,
+    _wake: Wake,
 ) {
 }
 
@@ -111,7 +114,7 @@ pub(super) fn take_new_buttons() -> Vec<isize> {
 mod windows_impl {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
@@ -132,15 +135,15 @@ mod windows_impl {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyMenu, HICON, HMENU, ICONINFO, IDI_APPLICATION, LoadIconW, MF_CHECKED,
-        MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW,
-        RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
-        WM_NCDESTROY, WM_NULL, WNDCLASSW, WS_POPUP,
+        DestroyIcon, DestroyMenu, DestroyWindow, HICON, HMENU, ICONINFO, IDI_APPLICATION,
+        LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW,
+        RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY,
+        TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
+        WM_LBUTTONDBLCLK, WM_NCDESTROY, WM_NULL, WNDCLASSW, WS_POPUP,
     };
     use windows::core::{HSTRING, PCWSTR, w};
 
-    use super::{Icon, MenuEntry, TraySpec};
+    use super::{Icon, MenuEntry, TraySpec, Wake};
     use crate::platform::PlatformEvent;
     use crate::platform::services::Results;
     use crate::schema::enums::{menu_item_kind, tray_event_kind};
@@ -167,7 +170,7 @@ mod windows_impl {
     struct Shell {
         trays: HashMap<u32, Tray>,
         results: Results,
-        wake: Rc<dyn Fn()>,
+        wake: Wake,
     }
 
     thread_local! {
@@ -357,12 +360,7 @@ mod windows_impl {
     }
 
     /// Shows or changes tray icon `tray` (spec 17.5); its events go to `results`.
-    pub(in crate::platform) fn set_tray(
-        tray: u32,
-        spec: &TraySpec,
-        results: &Results,
-        wake: Box<dyn Fn()>,
-    ) {
+    pub(in crate::platform) fn set_tray(tray: u32, spec: &TraySpec, results: &Results, wake: Wake) {
         let Some((hwnd, _)) = shell_window() else {
             return;
         };
@@ -375,7 +373,6 @@ mod windows_impl {
                 false,
             ),
         };
-        let wake: Rc<dyn Fn()> = Rc::from(wake);
         let change = SHELL.with_borrow_mut(|cell| {
             // the context of now gets the events, not one that ended on this thread
             let shell = match cell {
@@ -611,9 +608,6 @@ mod windows_impl {
             WM_CONTEXTMENU => tray_event_kind::CONTEXT_CLICK,
             _ => return,
         };
-        let Some((hwnd, _)) = WINDOW.get() else {
-            return;
-        };
         // a nested message while the state is borrowed is dropped, not a panic
         let found = SHELL.with(|cell| {
             let s = cell.try_borrow().ok()?;
@@ -623,7 +617,7 @@ mod windows_impl {
                 tray,
                 t.spec.menu.clone(),
                 s.results.clone(),
-                Rc::clone(&s.wake),
+                Arc::clone(&s.wake),
             ))
         });
         let Some((tray, menu, results, wake)) = found else {
@@ -637,14 +631,64 @@ mod windows_impl {
             kind,
             position,
         });
-        // spec 07 `tray_menu`: Windows shows it on the context click
-        if kind == tray_event_kind::CONTEXT_CLICK
-            && !menu.is_empty()
-            && let Some(item) = show_menu(hwnd, &menu, at)
-        {
-            results.push(PlatformEvent::TrayMenu { tray, item });
-        }
         wake();
+        // spec 07 `tray_menu`: Windows shows it on the context click. Its modal loop runs on a
+        // thread of its own, so the app's frame loop goes on while the menu is open.
+        if kind == tray_event_kind::CONTEXT_CLICK && !menu.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("strata-tray-menu".into())
+                .spawn(move || {
+                    let Some(owner) = menu_window() else {
+                        return;
+                    };
+                    let chosen = show_menu(owner, &menu, at);
+                    // SAFETY: the window this thread made, destroyed once on it.
+                    let _ = unsafe { DestroyWindow(owner) };
+                    if let Some(item) = chosen {
+                        results.push(PlatformEvent::TrayMenu { tray, item });
+                        wake();
+                    }
+                });
+        }
+    }
+
+    /// A hidden window that owns a tray menu on the menu's own thread.
+    fn menu_window() -> Option<HWND> {
+        // SAFETY: the module handle of this process; nothing is freed.
+        let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(menu_proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("StrataTrayMenu"),
+            ..WNDCLASSW::default()
+        };
+        // SAFETY: `class` is filled and its strings are static; registering it again fails
+        // harmlessly and the class still exists.
+        let _ = unsafe { RegisterClassW(&raw const class) };
+        // SAFETY: a hidden top-level window of the registered class, never shown.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("StrataTrayMenu"),
+                PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+        }
+        .ok()
+    }
+
+    /// The menu owner's messages: all default.
+    extern "system" fn menu_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: the default handling of a message to this window.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
 
     /// A small round badge with `label` in it, as the taskbar's overlay icon.
