@@ -3,64 +3,10 @@
 use std::fmt;
 use std::rc::Rc;
 
-use strata_binding::ids::{
-    event_mask, event_type, flex_direction, focusable, node_type, prop, role, unit,
-};
-use strata_binding::{Event, Value};
+use strata_binding::Event;
+use strata_binding::ids::{event_mask, event_type, flex_direction, node_type, prop, unit};
 
-/// A property value owned by an element (the owned form of layer 1's [`Value`]).
-#[derive(Clone, Debug, PartialEq)]
-pub enum PropValue {
-    /// `f32`.
-    F32(f32),
-    /// `i32`.
-    I32(i32),
-    /// `u32`, `enum`, `flags`, `resource` and `node`.
-    U32(u32),
-    /// `bool`.
-    Bool(bool),
-    /// `color`, `vec4` and `rect`.
-    F32x4([f32; 4]),
-    /// `vec2`.
-    F32x2([f32; 2]),
-    /// `length`: value and `Unit`.
-    Length(f32, u32),
-    /// `gridline`: start, end, span.
-    Grid(i32, i32, u32),
-    /// `string`.
-    Text(String),
-    /// `data:*`, already encoded.
-    Bytes(Vec<u8>),
-}
-
-impl PropValue {
-    /// Equal for the diff: floats by their bits, so a NaN is not sent again on every render.
-    pub(crate) fn same(&self, other: &Self) -> bool {
-        let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
-        match (self, other) {
-            (Self::F32(a), Self::F32(b)) => a.to_bits() == b.to_bits(),
-            (Self::F32x4(a), Self::F32x4(b)) => bits(a) == bits(b),
-            (Self::F32x2(a), Self::F32x2(b)) => bits(a) == bits(b),
-            (Self::Length(a, u), Self::Length(b, w)) => a.to_bits() == b.to_bits() && u == w,
-            _ => self == other,
-        }
-    }
-
-    pub(crate) fn as_value(&self) -> Value<'_> {
-        match self {
-            Self::F32(v) => Value::F32(*v),
-            Self::I32(v) => Value::I32(*v),
-            Self::U32(v) => Value::U32(*v),
-            Self::Bool(v) => Value::Bool(*v),
-            Self::F32x4(v) => Value::F32x4(*v),
-            Self::F32x2(v) => Value::F32x2(*v),
-            Self::Length(v, u) => Value::Length(*v, *u),
-            Self::Grid(s, e, n) => Value::Grid(*s, *e, *n),
-            Self::Text(t) => Value::Text(t),
-            Self::Bytes(b) => Value::Bytes(b),
-        }
-    }
-}
+use crate::value::{FromParam, PropValue};
 
 /// A stable key: siblings with the same key keep their node across views (spec 23.4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -96,6 +42,7 @@ impl From<String> for Key {
 }
 
 pub(crate) type HandlerFn<M> = Rc<dyn Fn(&Event) -> Option<M>>;
+pub(crate) type ParamFn<M> = Rc<dyn Fn(&PropValue) -> Option<M>>;
 
 /// One node of a description. `M` is the message type its handlers produce.
 pub struct Element<M> {
@@ -106,17 +53,36 @@ pub struct Element<M> {
     pub(crate) handlers: Vec<(u16, HandlerFn<M>)>,
     pub(crate) events: u32,
     pub(crate) children: Vec<Element<M>>,
+    /// The template of a widget (spec 21.2); `kind` is then `template_instance`.
+    pub(crate) widget: Option<Rc<str>>,
+    /// Template parameters by name, typed when the template is known.
+    pub(crate) params: Vec<(Rc<str>, PropValue)>,
+    /// `VALUE_CHANGED` handlers by parameter name.
+    pub(crate) param_handlers: Vec<(Rc<str>, ParamFn<M>)>,
+    /// The slot of the parent widget this element goes into; `None` is the first slot.
+    pub(crate) slot: Option<Rc<str>>,
 }
 
 impl<M> fmt::Debug for Element<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Element")
             .field("kind", &self.kind)
+            .field("widget", &self.widget)
             .field("key", &self.key)
+            .field("slot", &self.slot)
             .field("props", &self.props)
+            .field("params", &self.params)
             .field(
                 "handlers",
                 &self.handlers.iter().map(|(e, _)| *e).collect::<Vec<_>>(),
+            )
+            .field(
+                "param_handlers",
+                &self
+                    .param_handlers
+                    .iter()
+                    .map(|(p, _)| p)
+                    .collect::<Vec<_>>(),
             )
             .field("events", &self.events)
             .field("children", &self.children)
@@ -134,7 +100,21 @@ impl<M: 'static> Element<M> {
             handlers: Vec::new(),
             events: 0,
             children: Vec::new(),
+            widget: None,
+            params: Vec::new(),
+            param_handlers: Vec::new(),
+            slot: None,
         }
+    }
+
+    /// An instance of the template widget `name` (spec 21.2), e.g. `"Button"`: a Strata
+    /// Standard widget (spec 21.4) or one added with
+    /// [`App::add_template`](crate::App::add_template). The app registers the template the
+    /// first time a view uses it.
+    pub fn widget(name: &str) -> Self {
+        let mut e = Self::new(node_type::TEMPLATE_INSTANCE);
+        e.widget = Some(Rc::from(name));
+        e
     }
 
     /// The key that keeps this element's node when its siblings change.
@@ -161,6 +141,25 @@ impl<M: 'static> Element<M> {
             entry.2 = value;
         } else {
             self.props.push((id, state, value));
+        }
+        self
+    }
+
+    /// Sets the widget parameter `name` (spec 21.1). The value is checked against the type
+    /// the core reports when the view is rendered: an unknown name or another type fails
+    /// the render with [`Error::UnknownParam`](crate::Error::UnknownParam) or
+    /// [`Error::ParamType`](crate::Error::ParamType). Integers convert to `f32` and a number
+    /// to a `length` in px; `enum` parameters take the value (`ids::placement::TOP`).
+    ///
+    /// Like an `input`'s text (spec 23.4), a value a behavior changed (a toggled checkbox)
+    /// is written again only when the description changes it.
+    #[must_use]
+    pub fn param(mut self, name: &str, value: impl Into<PropValue>) -> Self {
+        let value = value.into();
+        if let Some(entry) = self.params.iter_mut().find(|(p, _)| &**p == name) {
+            entry.1 = value;
+        } else {
+            self.params.push((Rc::from(name), value));
         }
         self
     }
@@ -226,7 +225,57 @@ impl<M: 'static> Element<M> {
         self.on(event_type::ACTIVATE, move |_| Some(msg.clone()))
     }
 
-    /// Appends a child.
+    /// A handler for `VALUE_CHANGED` of widget parameter `name` (spec 21.2): a behavior
+    /// changed it, `f` gets the new value as `T`. A value of another type is ignored.
+    #[must_use]
+    pub fn on_param<T: FromParam>(mut self, name: &str, f: impl Fn(T) -> M + 'static) -> Self {
+        self.param_handlers.retain(|(p, _)| &**p != name);
+        let handler: ParamFn<M> = Rc::new(move |v: &PropValue| T::from_param(v).map(&f));
+        self.param_handlers.push((Rc::from(name), handler));
+        self
+    }
+
+    /// [`Element::on_param`] for `checked` (`Checkbox`, `Switch`, `ToggleButton`).
+    #[must_use]
+    pub fn on_toggle(self, f: impl Fn(bool) -> M + 'static) -> Self {
+        self.on_param("checked", f)
+    }
+
+    /// [`Element::on_param`] for `value` (`Slider`, `TextField`, `RadioGroup`, `Tabs`, ...).
+    #[must_use]
+    pub fn on_value<T: FromParam>(self, f: impl Fn(T) -> M + 'static) -> Self {
+        self.on_param("value", f)
+    }
+
+    /// `msg` on `DISMISS`: an overlay (Dialog, Popover, Toast) was closed by the user.
+    #[must_use]
+    pub fn on_dismiss(self, msg: M) -> Self
+    where
+        M: Clone,
+    {
+        self.on(event_type::DISMISS, move |_| Some(msg.clone()))
+    }
+
+    /// `msg` on `SUBMIT`: Enter in a text field.
+    #[must_use]
+    pub fn on_submit(self, msg: M) -> Self
+    where
+        M: Clone,
+    {
+        self.on(event_type::SUBMIT, move |_| Some(msg.clone()))
+    }
+
+    /// `f` with the new text on `TEXT_CHANGED` (an `input`, or the `input` of a text field
+    /// widget).
+    #[must_use]
+    pub fn on_text_changed(self, f: impl Fn(String) -> M + 'static) -> Self {
+        self.on(event_type::TEXT_CHANGED, move |e: &Event| {
+            let text = String::from_utf8_lossy(e.data.as_deref().unwrap_or_default());
+            Some(f(text.into_owned()))
+        })
+    }
+
+    /// Appends a child; in a widget it goes into the first slot.
     #[must_use]
     pub fn child(mut self, child: Self) -> Self {
         self.children.push(child);
@@ -237,6 +286,16 @@ impl<M: 'static> Element<M> {
     #[must_use]
     pub fn children(mut self, children: impl IntoIterator<Item = Self>) -> Self {
         self.children.extend(children);
+        self
+    }
+
+    /// Appends a child into the widget's slot `name` (spec 21.1, e.g. `"actions"` of a
+    /// Card). An unknown slot fails the render with
+    /// [`Error::UnknownSlot`](crate::Error::UnknownSlot).
+    #[must_use]
+    pub fn slot(mut self, name: &str, mut child: Self) -> Self {
+        child.slot = Some(Rc::from(name));
+        self.children.push(child);
         self
     }
 
@@ -255,6 +314,15 @@ impl<M: 'static> Element<M> {
                 (event, mapped)
             })
             .collect();
+        let param_handlers = self
+            .param_handlers
+            .into_iter()
+            .map(|(name, handler)| {
+                let f = Rc::clone(f);
+                let mapped: ParamFn<N> = Rc::new(move |v: &PropValue| handler(v).map(|m| f(m)));
+                (name, mapped)
+            })
+            .collect();
         Element {
             kind: self.kind,
             key: self.key,
@@ -262,6 +330,10 @@ impl<M: 'static> Element<M> {
             handlers,
             events: self.events,
             children: self.children.into_iter().map(|c| c.map_rc(f)).collect(),
+            widget: self.widget,
+            params: self.params,
+            param_handlers,
+            slot: self.slot,
         }
     }
 
@@ -293,7 +365,7 @@ fn mask_of(event: u16) -> u32 {
     }
 }
 
-// --- elements with accessibility defaults (spec 23.4: components set role and name) ------
+// --- primitives with accessibility defaults (spec 23.4: components set role and name) ----
 
 /// A window with a title; shown when it is mounted.
 pub fn window<M: 'static>(title: &str) -> Element<M> {
@@ -305,25 +377,10 @@ pub fn label<M: 'static>(text: &str) -> Element<M> {
     Element::new(node_type::TEXT).text(prop::TEXT, text)
 }
 
-/// An activatable, focusable box with a caption that sends `msg` when activated; role
-/// `button`, the caption as its name.
-pub fn button<M: Clone + 'static>(caption: &str, msg: M) -> Element<M> {
-    Element::new(node_type::BOX)
-        .u32(prop::ROLE, role::BUTTON)
-        .text(prop::LABEL, caption)
-        .flag(prop::ACTIVATABLE, true)
-        .u32(prop::FOCUSABLE, focusable::TAB)
-        .px(prop::PADDING_LEFT, 16.0)
-        .px(prop::PADDING_RIGHT, 16.0)
-        .px(prop::PADDING_TOP, 6.0)
-        .px(prop::PADDING_BOTTOM, 6.0)
-        .on_activate(msg)
-        .child(label(caption))
-}
-
-/// An `input`. Its value is written only when the description changes it, never mirrored
-/// back from `TEXT_CHANGED` (spec 23.4, 12.7).
-pub fn text_field<M: 'static>() -> Element<M> {
+/// A bare `input` (spec 12.7). Its value is written only when the description changes it,
+/// never mirrored back from `TEXT_CHANGED` (spec 23.4). The styled field is
+/// [`text_field`](crate::text_field).
+pub fn input<M: 'static>() -> Element<M> {
     Element::new(node_type::INPUT)
 }
 
@@ -339,15 +396,19 @@ pub fn row<M: 'static>() -> Element<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Element, PropValue, button, mask_of};
+    use super::{Element, PropValue, mask_of};
     use strata_binding::ids::{event_mask, event_type, node_type, prop};
 
     #[test]
     fn setting_a_property_twice_keeps_the_last_value() {
         let e: Element<()> = Element::new(node_type::BOX)
             .f32(prop::OPACITY, 0.5)
-            .f32(prop::OPACITY, 1.0);
+            .f32(prop::OPACITY, 1.0)
+            .param("label", "a")
+            .param("label", "b");
         assert_eq!(e.props, [(prop::OPACITY, 0, PropValue::F32(1.0))]);
+        assert_eq!(e.params.len(), 1);
+        assert_eq!(e.params[0].1, PropValue::Text("b".into()));
     }
 
     #[test]
@@ -357,7 +418,9 @@ mod tests {
             .events(event_mask::LAYOUT);
         assert_eq!(e.event_mask(), event_mask::CLICK | event_mask::LAYOUT);
         assert_eq!(mask_of(event_type::ACTIVATE), 0);
-        let mapped = button("ok", 7u8).map(|m| u32::from(m) * 2);
+        let mapped = crate::button("ok", 7u8)
+            .on_toggle(u8::from)
+            .map(|m| u32::from(m) * 2);
         let event = strata_binding::Event {
             ty: event_type::ACTIVATE,
             sub: 0,
@@ -368,5 +431,20 @@ mod tests {
             data: None,
         };
         assert_eq!((mapped.handlers[0].1)(&event), Some(14));
+        assert_eq!(
+            (mapped.param_handlers[0].1)(&PropValue::Bool(true)),
+            Some(2)
+        );
+        assert_eq!((mapped.param_handlers[0].1)(&PropValue::F32(1.0)), None);
+    }
+
+    #[test]
+    fn slots_mark_their_children() {
+        let e: Element<()> = Element::widget("Card")
+            .child(super::label("body"))
+            .slot("actions", super::label("ok"));
+        assert_eq!(e.kind, node_type::TEMPLATE_INSTANCE);
+        assert_eq!(e.children[0].slot, None);
+        assert_eq!(e.children[1].slot.as_deref(), Some("actions"));
     }
 }

@@ -9,10 +9,16 @@ use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
 
 use strata::{Config, Context};
-use strata_binding::ids::{event_type, node_type, window_action};
-use strata_binding::{Batch, Event, ReadError, WrongType, read_events};
+use strata_binding::ids::{event_type, node_type};
+use strata_binding::{Batch, Event, read_events};
 
-use crate::element::{Element, HandlerFn, Key, PropValue};
+mod resources;
+
+use crate::diff::{Handlers, Mounted, Reconciler, widgets_of};
+use crate::element::{Element, Key};
+use crate::error::Error;
+use crate::style::{Style, ThemeMode};
+use crate::widget::{Templates, WidgetInfo};
 
 /// `StrataInitFlags` (spec 02.1) are not in the schema yet; this mirrors the spec.
 const HEADLESS: u32 = 1 << 1;
@@ -21,8 +27,6 @@ const MORE: u16 = 1;
 const EVENT_BUFFER: usize = 1 << 20;
 /// The event buffer grows up to this size for events that do not fit.
 const MAX_EVENT_BUFFER: usize = 256 << 20;
-/// Spec 05.2: app node IDs.
-const LAST_ID: u32 = 0x7FFF_FFFF;
 /// `wait` gives up after this many frames without the answer.
 const MAX_WAIT_FRAMES: u32 = 10_000;
 
@@ -36,52 +40,16 @@ pub trait Application {
 
     /// The windows as elements (window nodes at the top).
     fn view(&self) -> Vec<Element<Self::Msg>>;
-}
 
-/// What went wrong.
-#[derive(Debug)]
-pub enum Error {
-    /// A core function failed (spec 24.1).
-    Core(strata::Error),
-    /// The core wrote an event buffer layer 1 cannot read.
-    Read(ReadError),
-    /// A property got a value of another type.
-    WrongType(WrongType),
-    /// [`App::wait`] saw no answer within its frame budget.
-    NoAnswer,
-    /// The node ID range is used up (spec 05.2).
-    IdsExhausted,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Core(e) => write!(f, "core error {e:?}"),
-            Self::Read(e) => write!(f, "unreadable event buffer: {}", e.0),
-            Self::WrongType(e) => write!(f, "wrong value type: {e:?}"),
-            Self::NoAnswer => f.write_str("no answer to the query"),
-            Self::IdsExhausted => f.write_str("the node ID range is used up"),
-        }
+    /// The style the model wants (spec 22.6); `None` keeps what [`App::set_style`] set.
+    fn style(&self) -> Option<Style> {
+        None
     }
-}
 
-impl std::error::Error for Error {}
-
-impl From<strata::Error> for Error {
-    fn from(e: strata::Error) -> Self {
-        Self::Core(e)
-    }
-}
-
-impl From<ReadError> for Error {
-    fn from(e: ReadError) -> Self {
-        Self::Read(e)
-    }
-}
-
-impl From<WrongType> for Error {
-    fn from(e: WrongType) -> Self {
-        Self::WrongType(e)
+    /// The theme mode the model wants (spec 22.2); `None` keeps what
+    /// [`App::set_theme_mode`] set.
+    fn theme_mode(&self) -> Option<ThemeMode> {
+        None
     }
 }
 
@@ -116,216 +84,6 @@ impl Future for Query {
     }
 }
 
-/// What the core shows for one element.
-#[derive(Clone, Debug)]
-struct Mounted {
-    node: u32,
-    kind: u32,
-    key: Option<Key>,
-    props: Vec<(u16, u32, PropValue)>,
-    events: u32,
-    children: Vec<Mounted>,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum MatchKey {
-    Key(Key),
-    Position(usize, u32),
-}
-
-fn match_key(key: Option<&Key>, kind: u32, index: usize) -> MatchKey {
-    key.map_or(MatchKey::Position(index, kind), |k| {
-        MatchKey::Key(k.clone())
-    })
-}
-
-type Handlers<M> = HashMap<u32, Vec<(u16, HandlerFn<M>)>>;
-
-/// Writes the difference between the mounted tree and a new view into one batch.
-struct Reconciler<'a, M> {
-    batch: Batch,
-    next_id: &'a mut u32,
-    handlers: &'a mut Handlers<M>,
-    destroyed: Vec<u32>,
-}
-
-impl<M: 'static> Reconciler<'_, M> {
-    fn allocate(&mut self) -> Result<u32, Error> {
-        let node = *self.next_id;
-        if node > LAST_ID {
-            return Err(Error::IdsExhausted);
-        }
-        *self.next_id += 1;
-        Ok(node)
-    }
-
-    fn mount(&mut self, element: Element<M>) -> Result<Mounted, Error> {
-        let node = self.allocate()?;
-        self.batch.create(node, element.kind);
-        for (id, state, value) in &element.props {
-            self.batch
-                .set_property(node, *id, value.as_value(), *state)?;
-        }
-        let events = element.event_mask();
-        if events != 0 {
-            self.batch.set_events(node, events, 0);
-        }
-        self.set_handlers(node, element.handlers);
-        let mut children = Vec::with_capacity(element.children.len());
-        for child in element.children {
-            let mounted = self.mount(child)?;
-            self.batch.append(node, mounted.node, 0);
-            children.push(mounted);
-        }
-        if element.kind == node_type::WINDOW {
-            self.batch.window_action(node, window_action::SHOW);
-        }
-        Ok(Mounted {
-            node,
-            kind: element.kind,
-            key: element.key,
-            props: element.props,
-            events,
-            children,
-        })
-    }
-
-    fn set_handlers(&mut self, node: u32, handlers: Vec<(u16, HandlerFn<M>)>) {
-        if handlers.is_empty() {
-            self.handlers.remove(&node);
-        } else {
-            self.handlers.insert(node, handlers);
-        }
-    }
-
-    /// `element` where `mounted` was; the caller made sure the kinds match.
-    fn patch(&mut self, mut mounted: Mounted, element: Element<M>) -> Result<Mounted, Error> {
-        let node = mounted.node;
-        for (id, state, value) in &element.props {
-            let before = mounted
-                .props
-                .iter()
-                .find(|(p, s, _)| p == id && s == state)
-                .map(|(_, _, v)| v);
-            if !before.is_some_and(|b| b.same(value)) {
-                self.batch
-                    .set_property(node, *id, value.as_value(), *state)?;
-            }
-        }
-        for (id, state, _) in &mounted.props {
-            if !element.props.iter().any(|(p, s, _)| p == id && s == state) {
-                self.batch.reset(node, *id, *state);
-            }
-        }
-        let events = element.event_mask();
-        if events != mounted.events {
-            self.batch.set_events(node, events, 0);
-        }
-        self.set_handlers(node, element.handlers);
-        let old = std::mem::take(&mut mounted.children);
-        mounted.children = self.children(node, old, element.children)?;
-        mounted.props = element.props;
-        mounted.events = events;
-        mounted.key = element.key;
-        Ok(mounted)
-    }
-
-    /// Keyed diffing of a child list (spec 23.4); `parent` 0 for the top-level windows.
-    fn children(
-        &mut self,
-        parent: u32,
-        old: Vec<Mounted>,
-        new: Vec<Element<M>>,
-    ) -> Result<Vec<Mounted>, Error> {
-        let by_key: HashMap<MatchKey, usize> = old
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (match_key(m.key.as_ref(), m.kind, i), i))
-            .collect();
-        let mut old: Vec<Option<Mounted>> = old.into_iter().map(Some).collect();
-        let mut result = Vec::with_capacity(new.len());
-        // per new child the index it had, or None for a new node
-        let mut previous: Vec<Option<usize>> = Vec::with_capacity(new.len());
-        for (i, element) in new.into_iter().enumerate() {
-            let found = by_key
-                .get(&match_key(element.key.as_ref(), element.kind, i))
-                .copied()
-                .filter(|&j| old[j].as_ref().is_some_and(|m| m.kind == element.kind));
-            if let Some(j) = found
-                && let Some(before) = old[j].take()
-            {
-                result.push(self.patch(before, element)?);
-                previous.push(Some(j));
-            } else {
-                result.push(self.mount(element)?);
-                previous.push(None);
-            }
-        }
-        for mounted in old.into_iter().flatten() {
-            self.unmount(&mounted);
-        }
-        if parent != 0 {
-            let kept: Vec<usize> = (0..result.len())
-                .filter(|&i| previous[i].is_some())
-                .collect();
-            let order: Vec<usize> = kept.iter().filter_map(|&i| previous[i]).collect();
-            let stay: HashSet<usize> = longest_increasing(&order)
-                .into_iter()
-                .map(|k| kept[k])
-                .collect();
-            // from the end: each child that is new or moved goes before the one after it
-            let mut following = 0;
-            for i in (0..result.len()).rev() {
-                if !stay.contains(&i) {
-                    // reference 0 appends at the end (spec 06: INSERT_BEFORE)
-                    self.batch.insert_before(parent, result[i].node, following);
-                }
-                following = result[i].node;
-            }
-        }
-        Ok(result)
-    }
-
-    /// One `DESTROY` for the subtree; its handlers go too.
-    fn unmount(&mut self, mounted: &Mounted) {
-        self.batch.destroy(mounted.node);
-        self.forget(mounted);
-    }
-
-    fn forget(&mut self, mounted: &Mounted) {
-        self.handlers.remove(&mounted.node);
-        self.destroyed.push(mounted.node);
-        for child in &mounted.children {
-            self.forget(child);
-        }
-    }
-}
-
-/// Positions (into `values`) of one longest strictly increasing subsequence.
-fn longest_increasing(values: &[usize]) -> Vec<usize> {
-    let mut tails: Vec<usize> = Vec::new();
-    let mut previous = vec![usize::MAX; values.len()];
-    for (i, &value) in values.iter().enumerate() {
-        let at = tails.partition_point(|&t| values[t] < value);
-        if at > 0 {
-            previous[i] = tails[at - 1];
-        }
-        if at == tails.len() {
-            tails.push(i);
-        } else {
-            tails[at] = i;
-        }
-    }
-    let mut out = Vec::with_capacity(tails.len());
-    let mut i = tails.last().copied().unwrap_or(usize::MAX);
-    while i != usize::MAX {
-        out.push(i);
-        i = previous[i];
-    }
-    out.reverse();
-    out
-}
-
 /// Runs an [`Application`] in a Strata context (spec 23.4).
 pub struct App<A: Application> {
     context: Context,
@@ -344,6 +102,17 @@ pub struct App<A: Application> {
     dirty: bool,
     /// [`App::quit`] was called or every window is gone; [`App::run`] returns at once.
     stopped: bool,
+    templates: Templates,
+    /// The widget of every mounted instance.
+    instances: HashMap<u32, Rc<WidgetInfo>>,
+    next_resource: u32,
+    /// What [`App::set_style`] and [`App::set_theme_mode`] chose.
+    chosen_style: Style,
+    chosen_mode: ThemeMode,
+    /// What the core shows.
+    style: Style,
+    theme_mode: ThemeMode,
+    style_resources: HashMap<Style, u32>,
 }
 
 impl<A: Application> fmt::Debug for App<A> {
@@ -393,6 +162,14 @@ impl<A: Application> App<A> {
             had_windows: false,
             dirty: false,
             stopped: false,
+            templates: Templates::default(),
+            instances: HashMap::new(),
+            next_resource: 1,
+            chosen_style: Style::default(),
+            chosen_mode: ThemeMode::default(),
+            style: Style::default(),
+            theme_mode: ThemeMode::default(),
+            style_resources: HashMap::new(),
         };
         app.render()?;
         Ok(app)
@@ -435,24 +212,34 @@ impl<A: Application> App<A> {
     }
 
     /// Renders the view now and submits the difference as one batch (nothing if unchanged).
+    /// Templates the view uses for the first time are registered before; the frames that
+    /// takes keep their events for the next [`App::step`].
     ///
     /// # Errors
     ///
-    /// [`Error::WrongType`] for a property with a value of another type, [`Error::Core`]
-    /// when the submit fails, [`Error::IdsExhausted`]. After an error nothing changed: the
-    /// core shows what it showed, and the app still knows it.
+    /// [`Error::WrongType`] for a property with a value of another type, the widget errors
+    /// ([`Error::UnknownWidget`], [`Error::UnknownParam`], [`Error::ParamType`],
+    /// [`Error::UnknownSlot`], [`Error::Template`]), [`Error::Core`] when the submit fails,
+    /// [`Error::IdsExhausted`]. After an error nothing changed: the core shows what it
+    /// showed, and the app still knows it.
     pub fn render(&mut self) -> Result<(), Error> {
         let view = self.model.view();
+        let mut names = Vec::new();
+        widgets_of(&view, &mut names);
+        self.register(&names)?;
         // the diff works on copies; only a submitted batch makes them the app's state
         let mut handlers = self.handlers.clone();
+        let mut instances = self.instances.clone();
         let mut next_id = self.next_id;
         let mut reconciler = Reconciler {
             batch: Batch::new(0, 0),
             next_id: &mut next_id,
             handlers: &mut handlers,
+            instances: &mut instances,
+            templates: &self.templates,
             destroyed: Vec::new(),
         };
-        let mounted = reconciler.children(0, self.mounted.clone(), view);
+        let mounted = reconciler.children(0, None, self.mounted.clone(), view);
         let Reconciler {
             mut batch,
             destroyed,
@@ -461,6 +248,12 @@ impl<A: Application> App<A> {
         // IDs stay monotonic even when this render fails (spec 05.2)
         self.next_id = next_id;
         let mounted = mounted?;
+        let style = self.model.style().unwrap_or(self.chosen_style);
+        let mode = self
+            .model
+            .theme_mode()
+            .unwrap_or_else(|| self.chosen_mode.clone());
+        let created = self.appearance(&mut batch, style, &mode)?;
         let bytes = batch.finish();
         // header word 2: the record count
         if bytes.get(8..12).is_some_and(|count| count != [0; 4]) {
@@ -471,6 +264,12 @@ impl<A: Application> App<A> {
         self.dirty = false;
         self.mounted = mounted;
         self.handlers = handlers;
+        self.instances = instances;
+        if let Some((style, id)) = created {
+            self.style_resources.insert(style, id);
+        }
+        self.style = style;
+        self.theme_mode = mode;
         for node in destroyed {
             self.windows.remove(&node);
             self.closed.remove(&node);
@@ -556,7 +355,7 @@ impl<A: Application> App<A> {
         query.result().ok_or(Error::NoAnswer)
     }
 
-    fn frame(&mut self, timeout_ms: i32) -> Result<Vec<Event>, Error> {
+    pub(super) fn frame(&mut self, timeout_ms: i32) -> Result<Vec<Event>, Error> {
         let mut out = Vec::new();
         let mut timeout = timeout_ms;
         loop {
@@ -575,7 +374,9 @@ impl<A: Application> App<A> {
                     return Err(error.into());
                 }
             };
-            let (flags, events) = read_events(self.buffer.get(..written).unwrap_or(&[]))?;
+            let buf = self.buffer.get(..written).unwrap_or(&[]);
+            let (flags, mut events) = read_events(buf)?;
+            self.param_data(buf, &mut events);
             out.extend(events);
             if flags & MORE == 0 {
                 return Ok(out);
@@ -584,7 +385,7 @@ impl<A: Application> App<A> {
         }
     }
 
-    fn answer(&mut self, event: &Event) -> bool {
+    pub(super) fn answer(&mut self, event: &Event) -> bool {
         if event.ty != event_type::QUERY_RESULT {
             return false;
         }
@@ -677,18 +478,5 @@ impl<A: Application> Drop for App<A> {
     fn drop(&mut self) {
         // a failed shutdown leaves nothing the app could still do
         let _ = self.context.shutdown();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::longest_increasing;
-
-    #[test]
-    fn the_longest_increasing_subsequence_keeps_the_most_nodes_in_place() {
-        assert_eq!(longest_increasing(&[]), Vec::<usize>::new());
-        assert_eq!(longest_increasing(&[2, 0, 1]), [1, 2]);
-        assert_eq!(longest_increasing(&[0, 1, 2]), [0, 1, 2]);
-        assert_eq!(longest_increasing(&[3, 2, 1, 0]).len(), 1);
     }
 }
