@@ -28,6 +28,9 @@ pub(super) struct Overlays {
     open: Vec<u32>,
     /// The window each open overlay was opened in.
     owners: IdMap<u32, u32>,
+    /// Overlays the app set `open` on that are not open yet (no more than [`MAX_OPEN`]), so
+    /// that the limit check never walks every overlay.
+    wanted: IdSet<u32>,
     /// Where focus goes back when an overlay closes: the node focused before it opened.
     returns: IdMap<u32, Option<u32>>,
     /// The pointer position at opening, for `placement cursor`.
@@ -86,6 +89,7 @@ impl Kernel {
         self.overlays.tips.remove(&id);
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
+        self.overlays.wanted.remove(&id);
         self.overlays.returns.remove(&id);
         self.overlays.cursor.remove(&id);
         self.overlays.focused.remove(&id);
@@ -194,14 +198,32 @@ impl Kernel {
     }
 
     /// `LIMIT_EXCEEDED` when `open` on `id` would make more overlays open than spec 05.7
-    /// allows; an overlay that is already open may be set again.
-    pub(super) fn overlay_room(&self, id: u32) -> Result<(), Diagnostic> {
-        let open = |o: u32| {
-            self.nodes
+    /// allows; an overlay that is already open may be set again. Counts the open overlays and
+    /// those the app opened since, each list held to [`MAX_OPEN`] entries (rule N6).
+    pub(super) fn overlay_room(&mut self, id: u32) -> Result<(), Diagnostic> {
+        let open = |k: &Self, o: u32| {
+            k.nodes
                 .slot(NodeId(o))
-                .is_some_and(|s| self.words(s, prop::OPEN)[0] != 0)
+                .is_some_and(|s| k.words(s, prop::OPEN)[0] != 0)
         };
-        if open(id) || self.overlays.all.iter().filter(|&&o| open(o)).count() < MAX_OPEN {
+        if open(self, id) {
+            return Ok(());
+        }
+        let mut wanted = std::mem::take(&mut self.overlays.wanted);
+        wanted.retain(|&o| open(self, o) && !self.overlays.owners.contains_key(&o));
+        let shown = self
+            .overlays
+            .open
+            .iter()
+            .filter(|&&o| open(self, o))
+            .take(MAX_OPEN)
+            .count();
+        let room = shown + wanted.len() < MAX_OPEN;
+        if room {
+            wanted.insert(id);
+        }
+        self.overlays.wanted = wanted;
+        if room {
             return Ok(());
         }
         Err(diag(

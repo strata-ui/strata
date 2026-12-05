@@ -1,0 +1,181 @@
+{
+  "id": "interaction/template-property-states",
+  "spec": "07-properties.md#72-state-variants",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/locked.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "path": "templates/toggle.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 2,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 3,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2147483648,
+          "kind": "node_state",
+          "request": 1
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 2,
+          "id": 32769,
+          "value": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 2147483648,
+          "kind": "node_state",
+          "request": 2
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 3,
+          "id": 32769,
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "checked",
+          "value": "false"
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_state",
+          "request": 3
+        },
+        {
+          "op": "RESET",
+          "node": 3,
+          "prop": "checked"
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_state",
+          "request": 4
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 2304
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        {
+          "u32": 64
+        },
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

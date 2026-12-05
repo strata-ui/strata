@@ -1,0 +1,10 @@
+strata-template version=1
+
+template "Locked" {
+    param "locked" type="bool" default=#true id=0x8001
+    root {
+        node "input" part="field" {
+            set read_only=#true invalid=#true when="locked"
+        }
+    }
+}

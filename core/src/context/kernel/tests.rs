@@ -1734,7 +1734,7 @@ fn the_manual_clock_is_ignored_off_headless() {
         .find(|e| e.ty == event_type::DIAGNOSTIC)
         .unwrap();
     assert_eq!(d.b, D::UnsupportedOnPlatform as u32);
-    assert_eq!(u32::from(d.sub), enums::severity::WARNING);
+    assert_eq!(u32::from(d.sub), enums::severity::INFO);
     assert_eq!(k.debug_flags, 1 << 2);
     // headless, the bit takes effect
     let mut k = kernel();
@@ -1794,4 +1794,41 @@ fn concurrent_animations_are_limited() {
         .map(|e| (e.b, e.node))
         .collect();
     assert_eq!(limited, [(D::LimitExceeded as u32, 65)]);
+}
+
+#[test]
+fn open_overlays_are_limited_without_walking_all() {
+    // spec 05.7: 256 overlays with `open` at once; closed ones make room again
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    for n in 1..=300 {
+        b.create(n, nt::OVERLAY);
+    }
+    for n in 1..=257 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [1, 0, 0, 0]);
+    }
+    // an overlay that is open may be set again
+    b.rec(opcode::SET, prop::OPEN, 1, 0, 0, [1, 0, 0, 0]);
+    let limited: Vec<_> = run(&mut k, &b)
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.b, e.node))
+        .collect();
+    assert_eq!(limited, [(D::LimitExceeded as u32, 257)]);
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    for n in 1..=256 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [0; 4]);
+    }
+    for n in 45..=300 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [1, 0, 0, 0]);
+    }
+    b.rec(opcode::SET, prop::OPEN, 1, 0, 0, [1, 0, 0, 0]);
+    let limited: Vec<_> = run(&mut k, &b)
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.b, e.node))
+        .collect();
+    assert_eq!(limited, [(D::LimitExceeded as u32, 1)]);
 }

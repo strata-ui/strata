@@ -287,7 +287,6 @@ impl Kernel {
         self.layout_dirty.windows.push(id);
     }
 
-    /// Defers a query that needs the layout of this frame; false if `kind` does not.
     /// `LIMIT_EXCEEDED` when a query would wait for layout while the limit of spec 05.7 is
     /// reached; queries answered at once always pass.
     pub(super) fn query_room(&self, r: Record) -> Result<(), Diagnostic> {
@@ -304,6 +303,7 @@ impl Kernel {
         ))
     }
 
+    /// Defers a query that needs the layout of this frame; false if `kind` does not.
     pub(super) fn defer_query(
         &mut self,
         kind: u32,
