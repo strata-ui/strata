@@ -265,6 +265,9 @@ pub fn self_contained(
         .ok_or(DataError::Malformed)?;
     let mut out = entry.get(..fixed).ok_or(DataError::Malformed)?.to_vec();
     let mut relocs = Vec::new();
+    // spec 26.2: entries may point at the same bytes; the copy never outgrows what the
+    // command sent (the list and its whole data area)
+    let limit = entry.len().saturating_add(area.len());
     for i in 0..count {
         let mut at = 4 + i * size + 4;
         while at + 8 <= 4 + (i + 1) * size {
@@ -283,6 +286,9 @@ pub fn self_contained(
             } else {
                 u32::try_from(out.len()).map_err(|_| DataError::Limit)?
             };
+            if out.len().saturating_add(bytes.len()) > limit {
+                return Err(DataError::Limit);
+            }
             out.extend_from_slice(bytes);
             out.resize(out.len().next_multiple_of(4), 0);
             out.get_mut(at..at + 4)
@@ -484,6 +490,16 @@ mod tests {
         // a reference outside the area is refused
         assert!(self_contained(&words(&[1, 6, 64, 3]), &area, 12).is_err());
         assert!(self_contained(&words(&[2, 6, 16, 3]), &area, 12).is_err());
+        // many entries on the same large bytes would copy them each time: refused
+        let big = vec![0u8; 4096];
+        let mut many = words(&[64]);
+        for _ in 0..64 {
+            many.extend(words(&[6, 0, 4096]));
+        }
+        assert_eq!(
+            self_contained(&many, &big, 12).map(|_| ()),
+            Err(DataError::Limit)
+        );
     }
 
     #[test]

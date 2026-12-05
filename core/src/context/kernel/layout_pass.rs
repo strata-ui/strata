@@ -336,6 +336,8 @@ impl Kernel {
             self.run_layout();
             self.cursor_dirty = true;
         }
+        // spec 13.5: content that scrolled under a resting drag may bring another target
+        self.dnd_after_layout();
         // TEXT_CHANGED, SELECTION_CHANGED and SUBMIT of this frame (spec 12.7)
         self.input_events();
         // spec 19.2: the caret for the host's IME window

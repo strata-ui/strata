@@ -206,7 +206,7 @@ impl Kernel {
                 scene.items.extend(layer.items);
             }
             // spec 13.5: the dragged node follows the pointer, translucent, above it all
-            if let Some((source, shift)) = self.drag_preview(id) {
+            if let Some((source, shift)) = self.drag_preview(id, &layout) {
                 let preview = scene::build(
                     &Source {
                         kernel: self,
