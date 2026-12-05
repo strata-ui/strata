@@ -8,6 +8,7 @@ struct Tree {
     children: HashMap<u32, Vec<u32>>,
     props: HashMap<(u32, u16), [u32; 4]>,
     rects: HashMap<u32, Rect>,
+    data: HashMap<(u32, u16), Vec<u8>>,
 }
 
 impl Tree {
@@ -33,6 +34,14 @@ impl Tree {
 
     fn set_u(&mut self, id: u32, p: u16, v: u32) -> &mut Self {
         self.props.insert((id, p), [v, 0, 0, 0]);
+        self
+    }
+
+    fn set_data(&mut self, id: u32, p: u16, words: &[u32]) -> &mut Self {
+        self.data.insert(
+            (id, p),
+            words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        );
         self
     }
 }
@@ -65,6 +74,10 @@ impl Source for Tree {
 
     fn image(&self, _: u32) -> Option<Image> {
         None
+    }
+
+    fn bytes(&self, id: u32, p: u16) -> Vec<u8> {
+        self.data.get(&(id, p)).cloned().unwrap_or_default()
     }
 }
 
@@ -99,6 +112,9 @@ fn background_border_and_paint_order() {
             Item::PopTransform => "pop-transform",
             Item::Path(_) => "path",
             Item::Shadow { .. } => "shadow",
+            Item::InsetShadow { .. } => "inset-shadow",
+            Item::Paint { .. } => "paint",
+            Item::StyledBorder { .. } => "styled-border",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);
@@ -285,4 +301,144 @@ fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
     assert_eq!(widths.map(f32::to_bits), [2.0f32.to_bits(); 4]);
     assert_eq!(ring.radii[0].map(f32::to_bits), [0.0f32.to_bits(); 2]);
     assert_eq!(ring.radii[1].map(f32::to_bits), [6.0f32.to_bits(); 2]);
+}
+
+/// A `PaintList` entry: kind, size, opacity and the body words.
+fn entry(kind: u32, opacity: f32, body: &[u32]) -> Vec<u32> {
+    let size = u32::try_from(12 + body.len() * 4).unwrap_or(0);
+    let mut out = vec![kind, size, opacity.to_bits()];
+    out.extend(body);
+    out
+}
+
+/// Gradient stops as words: count, then position and color each.
+fn stops(list: &[(f32, [f32; 4])]) -> Vec<u32> {
+    let mut out = vec![u32::try_from(list.len()).unwrap_or(0)];
+    for (at, c) in list {
+        out.push(at.to_bits());
+        out.extend(c.map(f32::to_bits));
+    }
+    out
+}
+
+fn paint_list(entries: &[Vec<u32>]) -> Vec<u32> {
+    let mut out = vec![u32::try_from(entries.len()).unwrap_or(0)];
+    for e in entries {
+        out.extend(e);
+    }
+    out
+}
+
+#[test]
+fn paint_lists_draw_bottom_to_top_with_css_geometry() {
+    let mut t = Tree::default();
+    t.node(1, [10.0, 20.0, 40.0, 20.0], &[]);
+    let mut linear = vec![90.0f32.to_bits()];
+    linear.extend(stops(&[(0.0, RED), (1.0, BLUE)]));
+    // radius 0: the last color everywhere
+    let mut radial = [0.5f32, 0.5, 0.0, 0.5].map(f32::to_bits).to_vec();
+    radial.extend(stops(&[(0.0, RED), (1.0, BLUE)]));
+    // one stop: that color, positions held to 0..1
+    let mut conic = [0.5f32, 0.5, 0.0].map(f32::to_bits).to_vec();
+    conic.extend(stops(&[(2.0, RED)]));
+    let list = paint_list(&[
+        entry(0, 0.5, &BLUE.map(f32::to_bits)),
+        entry(1, 1.0, &linear),
+        entry(2, 1.0, &radial),
+        entry(3, 1.0, &conic),
+        // an image that is not ready and a transparent entry draw nothing
+        entry(4, 1.0, &[7, 0, 0, 0, 0]),
+        entry(0, 0.0, &RED.map(f32::to_bits)),
+    ]);
+    t.set(1, prop::BACKGROUND_COLOR, RED)
+        .set_data(1, prop::BACKGROUND, &list);
+    let s = build(&t, 1);
+    let paints: Vec<(&Paint, f32)> = s
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Paint { paint, opacity, .. } => Some((paint.as_ref(), *opacity)),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(s.items[0], Item::Fill(_, c) if c == RED));
+    assert_eq!(paints.len(), 4);
+    assert_eq!(paints[0], (&Paint::Solid(BLUE), 0.5));
+    // 90 degrees: across the width through the center
+    let Paint::Linear { start, end, .. } = paints[1].0 else {
+        panic!("not linear: {:?}", paints[1]);
+    };
+    assert_eq!((*start, *end), ([10.0, 30.0], [50.0, 30.0]));
+    assert_eq!(paints[2].0, &Paint::Solid(BLUE));
+    let Paint::Conic { transform, stops } = paints[3].0 else {
+        panic!("not conic: {:?}", paints[3]);
+    };
+    assert_eq!(stops, &vec![(0.0, RED), (1.0, RED)]);
+    // 0 degrees is the top: the turn from the right is rotated back a quarter
+    let want = [0.0, -1.0, 1.0, 0.0, 30.0, 30.0];
+    assert!(
+        transform
+            .iter()
+            .zip(want)
+            .all(|(v, w)| (v - w).abs() < 1e-9),
+        "{transform:?}"
+    );
+}
+
+#[test]
+fn inner_shadows_lie_between_paints_and_border() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 20.0, 20.0], &[]);
+    let mut shadows = vec![2];
+    for (dx, inset) in [(1.0f32, 1u32), (2.0, 0)] {
+        shadows.extend([dx, 0.0, 4.0, 1.0].map(f32::to_bits));
+        shadows.extend(RED.map(f32::to_bits));
+        shadows.extend([inset, 0]);
+    }
+    t.set(1, prop::BORDER_WIDTH, [2.0; 4])
+        .set(1, prop::BORDER_COLOR, BLUE)
+        .set_u(1, prop::BORDER_STYLE, border_style::DOTTED)
+        .set_data(1, prop::BOX_SHADOW, &shadows)
+        .set_data(
+            1,
+            prop::BACKGROUND,
+            &paint_list(&[entry(0, 1.0, &BLUE.map(f32::to_bits))]),
+        );
+    let s = build(&t, 1);
+    assert!(matches!(s.items[0], Item::Shadow { .. }));
+    assert!(matches!(s.items[1], Item::Paint { .. }));
+    let Item::InsetShadow {
+        clip,
+        rect,
+        std_dev,
+        ..
+    } = &s.items[2]
+    else {
+        panic!("no inner shadow: {:?}", s.items);
+    };
+    // inside the border, the hole moved by the offset and shrunk by the spread
+    assert_eq!(
+        clip.rect,
+        Rect {
+            x: 2.0,
+            y: 2.0,
+            width: 16.0,
+            height: 16.0
+        }
+    );
+    assert_eq!(
+        *rect,
+        Rect {
+            x: 4.0,
+            y: 3.0,
+            width: 14.0,
+            height: 14.0
+        }
+    );
+    assert!((std_dev - 2.0).abs() < f32::EPSILON);
+    assert!(matches!(
+        s.items[3],
+        Item::StyledBorder { dotted: true, .. }
+    ));
+    assert_eq!(s.items.len(), 4);
 }

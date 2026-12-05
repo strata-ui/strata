@@ -130,6 +130,10 @@ impl scene::Source for Source<'_> {
         Some((std::sync::Arc::from(data), dash))
     }
 
+    fn resource_image(&self, id: u32) -> Option<Image> {
+        self.kernel.resource_image(id).cloned()
+    }
+
     fn image(&self, id: u32) -> Option<Image> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;

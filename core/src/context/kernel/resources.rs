@@ -310,6 +310,11 @@ impl Kernel {
                 self.layout_touch(slot, Some(prop::IMAGE));
             }
         }
+        // image fills of `background` (spec 04.4) are not tracked per node: an image that
+        // became ready or changed draws every window again
+        if self.resource_image(id).is_some() {
+            self.repaint.extend(self.windows.keys().copied());
+        }
     }
 
     /// Load jobs since the last call, for the context's loader.

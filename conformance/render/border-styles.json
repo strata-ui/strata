@@ -1,0 +1,414 @@
+{
+  "id": "render/border-styles",
+  "spec": "07-properties.md#appearance-0x0100-to-0x01ff",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            50
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_width",
+          "value": [
+            2,
+            2,
+            2,
+            2
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_style",
+          "value": "dashed"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "border_width",
+          "value": [
+            4,
+            4,
+            4,
+            4
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "border_color",
+          "value": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "border_style",
+          "value": "dotted"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 26
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "border_width",
+          "value": [
+            3,
+            3,
+            3,
+            3
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "border_color",
+          "value": [
+            1,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "border_style",
+          "value": "dashed"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "corner_radius",
+          "value": [
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_left",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_top",
+          "value": 26
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "border_width",
+          "value": [
+            4,
+            1,
+            4,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "border_color",
+          "value": [
+            0,
+            0.5,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "border_style",
+          "value": "dotted"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "corner_radius",
+          "value": [
+            6,
+            6,
+            6,
+            6
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "border-styles.png",
+    "pixels": [
+      [
+        2,
+        2,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        9,
+        2,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        14,
+        2,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        2,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        51,
+        3,
+        [
+          0,
+          0,
+          255,
+          255
+        ]
+      ],
+      [
+        55,
+        3,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        20,
+        12,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}
