@@ -282,6 +282,8 @@ pub(crate) struct Templates {
     /// Templates added by the app, by name.
     custom: HashMap<String, Rc<[u8]>>,
     registered: HashMap<String, Rc<WidgetInfo>>,
+    /// Templates the core rejected: name, message.
+    failed: HashMap<String, String>,
 }
 
 impl Templates {
@@ -305,11 +307,14 @@ impl Templates {
             .map(|(_, _, bytes)| Rc::from(*bytes))
     }
 
-    /// Adds an app template; false when `name` is registered already.
+    /// Adds an app template (an alias names its widget); false when it is registered
+    /// already. A template that failed may be added again.
     pub(crate) fn add(&mut self, name: &str, source: Vec<u8>) -> bool {
+        let name = Self::canonical(name);
         if self.registered.contains_key(name) {
             return false;
         }
+        self.failed.remove(name);
         self.custom.insert(name.to_owned(), Rc::from(source));
         true
     }
@@ -319,7 +324,19 @@ impl Templates {
     }
 
     pub(crate) fn insert(&mut self, info: WidgetInfo) {
+        self.failed.remove(&info.name);
         self.registered.insert(info.name.clone(), Rc::new(info));
+    }
+
+    /// Why the core rejected the template of `name`, if it did.
+    pub(crate) fn failure(&self, name: &str) -> Option<&str> {
+        self.failed.get(Self::canonical(name)).map(String::as_str)
+    }
+
+    /// Remembers that the core rejected the template `name` (canonical), so later renders
+    /// fail at once instead of registering it again.
+    pub(crate) fn fail(&mut self, name: &str, message: &str) {
+        self.failed.insert(name.to_owned(), message.to_owned());
     }
 }
 
@@ -353,9 +370,12 @@ mod tests {
         let table: Vec<(&str, &str)> = STANDARD.iter().map(|(n, f, _)| (*n, *f)).collect();
         assert_eq!(table, widgets);
         assert_eq!(ALIASES, aliases.as_slice());
-        let t = Templates::default();
+        let mut t = Templates::default();
         assert!(t.source("Accordion").is_some());
         assert!(t.source("Nope").is_none());
+        // an alias replaces the widget it names
+        assert!(t.add("Accordion", b"own".to_vec()));
+        assert_eq!(t.source("Collapsible").as_deref(), Some(&b"own"[..]));
     }
 
     #[test]

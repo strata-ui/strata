@@ -85,7 +85,7 @@ pub use style::{Style, ThemeMode};
 pub use value::{FromParam, PropValue};
 pub use widget::{ParamInfo, ParamKind, WidgetInfo, standard_widgets};
 pub use widgets::{
-    avatar, badge, button, card, checkbox, collapsible, dialog, divider, icon_button, link,
+    avatar, badge, button, card, checkbox, collapsible, dialog, divider, icon_button, image, link,
     navigation_list, number_field, popover, progress_bar, radio, radio_group, search_field, slider,
     spinner, splitter, status_bar, switch, tab, tabs, tag, text_area, text_field, toast,
     toggle_button, toolbar, tooltip, virtual_list,

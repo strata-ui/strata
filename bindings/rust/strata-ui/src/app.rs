@@ -29,6 +29,8 @@ const EVENT_BUFFER: usize = 1 << 20;
 const MAX_EVENT_BUFFER: usize = 256 << 20;
 /// `wait` gives up after this many frames without the answer.
 const MAX_WAIT_FRAMES: u32 = 10_000;
+/// The diagnostics kept until [`App::take_diagnostics`]; later ones are dropped.
+const MAX_DIAGNOSTICS: usize = 1024;
 
 /// A model with messages: the app's state and how it looks.
 pub trait Application {
@@ -113,6 +115,8 @@ pub struct App<A: Application> {
     style: Style,
     theme_mode: ThemeMode,
     style_resources: HashMap<Style, u32>,
+    /// `DIAGNOSTIC` and `RESOURCE_FAILED` events not taken yet.
+    diagnostics: Vec<Event>,
 }
 
 impl<A: Application> fmt::Debug for App<A> {
@@ -170,6 +174,7 @@ impl<A: Application> App<A> {
             style: Style::default(),
             theme_mode: ThemeMode::default(),
             style_resources: HashMap::new(),
+            diagnostics: Vec::new(),
         };
         app.render()?;
         Ok(app)
@@ -419,6 +424,13 @@ impl<A: Application> App<A> {
             if event.ty == event_type::WINDOW_CLOSED && self.windows.contains(&event.node) {
                 self.closed.insert(event.node);
             }
+            if matches!(
+                event.ty,
+                event_type::DIAGNOSTIC | event_type::RESOURCE_FAILED
+            ) && self.diagnostics.len() < MAX_DIAGNOSTICS
+            {
+                self.diagnostics.push(event.clone());
+            }
             let handler = self
                 .handlers
                 .get(&event.node)
@@ -466,6 +478,13 @@ impl<A: Application> App<A> {
             self.step(-1)?;
         }
         Ok(())
+    }
+
+    /// The `DIAGNOSTIC` events (spec 24.2: `sub` is the severity, `data` the message) and
+    /// `RESOURCE_FAILED` events (a style, spec 22.6) dispatched since the last call; the
+    /// first 1,024 are kept. A command the core rejected changes nothing but shows here.
+    pub fn take_diagnostics(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.diagnostics)
     }
 
     /// Ends [`App::run`] after the current frame, or makes a later `run` return at once.

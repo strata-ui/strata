@@ -7,7 +7,9 @@
 use std::sync::Mutex;
 
 use strata_binding::Batch;
-use strata_ui::ids::{host_pointer_kind, mouse_button, prop, query_kind, query_status};
+use strata_ui::ids::{
+    event_type, host_pointer_kind, mouse_button, prop, query_kind, query_status, severity,
+};
 use strata_ui::widgets::{
     avatar, badge, button, card, checkbox, collapsible, dialog, divider, link, navigation_list,
     number_field, popover, progress_bar, radio, radio_group, search_field, slider, spinner,
@@ -37,6 +39,19 @@ fn settle<A: Application>(app: &mut App<A>) {
     for _ in 0..20 {
         app.step(0).unwrap();
     }
+}
+
+/// Asserts that the core rejected no command (an error `DIAGNOSTIC`, spec 24.2) and failed
+/// no resource since the last check.
+fn no_errors<A: Application>(app: &mut App<A>) {
+    app.step(0).unwrap();
+    let errors: Vec<String> = app
+        .take_diagnostics()
+        .into_iter()
+        .filter(|e| e.ty == event_type::RESOURCE_FAILED || u32::from(e.sub) == severity::ERROR)
+        .map(|e| String::from_utf8_lossy(e.data.as_deref().unwrap_or_default()).into_owned())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 fn click<A: Application>(app: &mut App<A>, window: u32, node: u32) {
@@ -199,6 +214,7 @@ fn every_standard_widget_registers_and_the_constructors_mount() {
     for role in ["\"checkbox\"", "\"switch\"", "\"slider\"", "\"radio\""] {
         assert!(tree.contains(role), "role {role} missing");
     }
+    no_errors(&mut app);
 }
 
 #[test]
@@ -218,6 +234,7 @@ fn parameters_change_in_place_and_another_widget_is_a_new_instance() {
     assert_ne!(link, swap);
     let state = app.query(query_kind::NODE_STATE, swap, [0; 4]).unwrap();
     assert_ne!(app.wait(&state).unwrap().a, query_status::OK);
+    no_errors(&mut app);
 }
 
 #[test]
@@ -248,6 +265,7 @@ fn pointer_and_keys_send_activate_and_value_changed() {
     );
     // the core keeps the toggled value; the app need not write it back (spec 21.2)
     assert!(snapshot(&mut app, backup).contains("\"checked\":\"true\""));
+    no_errors(&mut app);
 }
 
 #[test]
@@ -283,6 +301,10 @@ impl Application for Broken {
             2 => checkbox("x", false).param("checked", "yes"),
             3 => checkbox("x", false).slot("footer", label("z")),
             4 => Element::widget("Nope"),
+            // a widget without slots takes no child (spec 21.1)
+            5 => checkbox("x", false).child(label("z")),
+            // the handler's type does not take the parameter's
+            6 => checkbox("x", false).on_param("checked", |_: f32| ()),
             _ => checkbox("x", false),
         };
         vec![window("Broken").key("window").child(w.key("w"))]
@@ -308,13 +330,108 @@ fn wrong_names_and_types_fail_the_render_and_change_nothing() {
     assert!(matches!(app.render(), Err(Error::UnknownSlot { .. })));
     app.model_mut().0 = 4;
     assert!(matches!(app.render(), Err(Error::UnknownWidget(n)) if n == "Nope"));
+    app.model_mut().0 = 5;
+    let e = app.render().unwrap_err();
+    assert_eq!(e.to_string(), "widget `Checkbox` has no slot for children");
+    app.model_mut().0 = 6;
+    let e = app.render().unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "parameter `checked` of widget `Checkbox` takes bool, not f32"
+    );
     app.model_mut().0 = 0;
     app.render().unwrap();
     assert_eq!(app.find(&Key::from("w")), Some(w));
+    no_errors(&mut app);
+    // a command the core rejects shows up as an error diagnostic (spec 24.2)
+    let mut batch = Batch::new(0, 0);
+    batch.destroy(0x7000_0000);
+    app.context().submit(&batch.finish()).unwrap();
+    settle(&mut app);
+    assert!(
+        app.take_diagnostics()
+            .iter()
+            .any(|e| e.ty == event_type::DIAGNOSTIC && u32::from(e.sub) == severity::ERROR)
+    );
+}
+
+struct Custom(&'static str);
+
+impl Application for Custom {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self) -> Vec<Element<()>> {
+        let mut w = window("Custom").key("window");
+        if !self.0.is_empty() {
+            w = w.child(Element::widget(self.0).key("w").param("name", "Ada"));
+        }
+        vec![w]
+    }
+}
+
+const GREETING: &str = r#"strata-template version=1
+
+template "Greeting" {
+    role "label"
+    param "name" type="string" default="" id=0x8100
+
+    root {
+        bind label="name"
+        node "text" {
+            bind text="name"
+        }
+    }
+}
+"#;
+
+#[test]
+fn app_templates_register_and_a_broken_one_fails_every_render() {
+    let _core = lock();
+    let mut app = App::new("dev.strata.tests.widgets", "Widgets", true, Custom("")).unwrap();
+    assert!(app.add_template("Greeting", GREETING));
+    // an alias replaces the widget it names (spec 21.4)
+    assert!(app.add_template("Accordion", GREETING.replace("Greeting", "Collapsible")));
+    app.model_mut().0 = "Greeting";
+    app.render().unwrap();
+    assert!(!app.add_template("Greeting", GREETING));
+    let info = app.widget_info("Greeting").unwrap();
+    assert_eq!(info.param("name").map(|p| p.kind), Some(ParamKind::String));
+    let window = app.find(&Key::from("window")).unwrap();
+    assert!(snapshot(&mut app, window).contains("Ada"));
+    app.model_mut().0 = "Collapsible";
+    app.render().unwrap();
+    assert!(
+        app.widget_info("Accordion")
+            .unwrap()
+            .param("name")
+            .is_some()
+    );
+    no_errors(&mut app);
+
+    assert!(app.add_template(
+        "Bad",
+        "strata-template version=1\ntemplate \"Bad\" { root {"
+    ));
+    app.model_mut().0 = "Bad";
+    let e = app.render().unwrap_err();
+    assert!(
+        matches!(&e, Error::Template { widget, .. } if widget == "Bad"),
+        "{e}"
+    );
+    // remembered: the next render fails at once with the same error
+    let again = app.render().unwrap_err();
+    assert_eq!(again.to_string(), e.to_string());
+    // a fixed template may be added again
+    assert!(app.add_template("Bad", GREETING.replace("Greeting", "Bad")));
+    app.render().unwrap();
+    no_errors(&mut app);
 }
 
 struct Themed {
     style: Option<Style>,
+    primary: bool,
 }
 
 impl Application for Themed {
@@ -328,7 +445,11 @@ impl Application for Themed {
                 .key("window")
                 .px(prop::WIDTH, 200.0)
                 .px(prop::HEIGHT, 120.0)
-                .child(button("Primary", ()).param("variant", "primary"))
+                .child(if self.primary {
+                    button("Primary", ()).param("variant", "primary")
+                } else {
+                    button("Primary", ())
+                })
                 .child(checkbox("Check", true)),
         ]
     }
@@ -351,7 +472,10 @@ fn styles_and_theme_modes_switch() {
         "dev.strata.tests.widgets",
         "Widgets",
         true,
-        Themed { style: None },
+        Themed {
+            style: None,
+            primary: true,
+        },
     )
     .unwrap();
     let window = app.find(&Key::from("window")).unwrap();
@@ -368,14 +492,48 @@ fn styles_and_theme_modes_switch() {
     assert_eq!(app.style(), Style::Material3);
     let material = pixels(&mut app, window);
     assert_ne!(light, material);
-    app.set_style(Style::Fluent2).unwrap();
-    app.set_style(Style::Fusion).unwrap();
-    app.set_style(Style::System).unwrap();
+    let mut seen = vec![light.clone()];
+    for style in Style::ALL {
+        app.set_style(style).unwrap();
+        let shown = pixels(&mut app, window);
+        no_errors(&mut app);
+        // System is one of the others (spec 22.6)
+        if !matches!(style, Style::StrataStandard | Style::System) {
+            assert!(
+                !seen.contains(&shown),
+                "{} looks like another style",
+                style.name()
+            );
+            seen.push(shown);
+        }
+    }
     // the model's choice wins over the app's
     app.model_mut().style = Some(Style::StrataStandard);
     app.render().unwrap();
     assert_eq!(app.style(), Style::StrataStandard);
     assert_eq!(pixels(&mut app, window), light);
+    no_errors(&mut app);
+}
+
+#[test]
+fn a_removed_parameter_returns_to_its_default() {
+    let _core = lock();
+    let model = Themed {
+        style: None,
+        primary: false,
+    };
+    let mut app = App::new("dev.strata.tests.widgets", "Widgets", true, model).unwrap();
+    app.set_theme_mode(ThemeMode::Light).unwrap();
+    let window = app.find(&Key::from("window")).unwrap();
+    let secondary = pixels(&mut app, window);
+    app.model_mut().primary = true;
+    app.render().unwrap();
+    assert_ne!(pixels(&mut app, window), secondary);
+    // no `variant`: the template default `secondary` again (spec 21.2)
+    app.model_mut().primary = false;
+    app.render().unwrap();
+    assert_eq!(pixels(&mut app, window), secondary);
+    no_errors(&mut app);
 }
 
 struct Order(Vec<&'static str>);
@@ -415,4 +573,5 @@ fn keyed_children_move_within_their_slot() {
     assert!(at("item b") < at("item c"), "{tree}");
     assert!(at("item c") < at("item a"), "{tree}");
     assert!(at("item a") < at("action"), "{tree}");
+    no_errors(&mut app);
 }

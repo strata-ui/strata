@@ -56,6 +56,8 @@ pub enum Error {
         /// The slot as the view named it.
         slot: String,
     },
+    /// A child for a widget that declares no slot (spec 21.1), e.g. a `Checkbox`.
+    NoSlots(String),
     /// Parameters or parameter handlers on an element that is no widget.
     NotAWidget,
 }
@@ -90,6 +92,7 @@ impl fmt::Display for Error {
             Self::UnknownSlot { widget, slot } => {
                 write!(f, "widget `{widget}` has no slot `{slot}`")
             }
+            Self::NoSlots(w) => write!(f, "widget `{w}` has no slot for children"),
             Self::NotAWidget => f.write_str("parameters on an element that is no widget"),
         }
     }

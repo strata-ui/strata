@@ -7,7 +7,7 @@ use std::rc::Rc;
 use strata_binding::Batch;
 use strata_binding::ids::{event_type, node_type, window_action};
 
-use crate::element::{Element, HandlerFn, Key, ParamFn};
+use crate::element::{Element, HandlerFn, Key, ParamFn, ParamHandler};
 use crate::error::Error;
 use crate::value::PropValue;
 use crate::widget::{ParamInfo, Templates, WidgetInfo};
@@ -128,18 +128,26 @@ impl<M: 'static> Reconciler<'_, M> {
     fn handlers(
         info: Option<&Rc<WidgetInfo>>,
         mut handlers: Vec<(u16, HandlerFn<M>)>,
-        params: Vec<(Rc<str>, ParamFn<M>)>,
+        params: Vec<ParamHandler<M>>,
     ) -> Result<Vec<(u16, HandlerFn<M>)>, Error> {
         let Some(info) = info.filter(|_| !params.is_empty()) else {
             return Ok(handlers);
         };
         let mut by_id: Vec<(u32, ParamInfo, ParamFn<M>)> = Vec::with_capacity(params.len());
-        for (name, f) in params {
-            let p = info.param(&name).ok_or_else(|| Error::UnknownParam {
+        for h in params {
+            let p = info.param(&h.name).ok_or_else(|| Error::UnknownParam {
                 widget: info.name.clone(),
-                param: name.to_string(),
+                param: h.name.to_string(),
             })?;
-            by_id.push((u32::from(p.id), p.clone(), f));
+            if !(h.accepts)(p.kind) {
+                return Err(Error::ParamType {
+                    widget: info.name.clone(),
+                    param: p.name.clone(),
+                    expected: p.kind,
+                    got: h.ty,
+                });
+            }
+            by_id.push((u32::from(p.id), p.clone(), h.f));
         }
         let other = handlers
             .iter()
@@ -208,6 +216,10 @@ impl<M: 'static> Reconciler<'_, M> {
         children
             .iter()
             .map(|c| match (&c.slot, info) {
+                // spec 21.2: APPEND b selects a slot; a widget without slots takes no child
+                (None, Some(info)) if info.slots.is_empty() => {
+                    Err(Error::NoSlots(info.name.clone()))
+                }
                 (None, _) => Ok(0),
                 (Some(name), Some(info)) => info.slot(name).ok_or_else(|| Error::UnknownSlot {
                     widget: info.name.clone(),

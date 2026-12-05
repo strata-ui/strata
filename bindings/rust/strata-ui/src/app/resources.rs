@@ -88,7 +88,8 @@ impl<A: Application> App<A> {
 
     /// Adds a template widget of the app's own (spec 21.1: a KDL `strata-template`, whose
     /// first template is the widget); views use it as `Element::widget(name)`. A name a
-    /// standard widget has is replaced. False when `name` is registered already.
+    /// standard widget has (or its alias, spec 21.4) is replaced. False when `name` is
+    /// registered already; a template the core rejected may be added again.
     pub fn add_template(&mut self, name: &str, source: impl Into<Vec<u8>>) -> bool {
         self.templates.add(name, source.into())
     }
@@ -99,12 +100,20 @@ impl<A: Application> App<A> {
     }
 
     /// Registers the templates of `names` the core does not know yet (spec 21.1) and waits
-    /// for `TEMPLATE_REGISTERED`; other events are kept for the next [`App::step`].
+    /// for `TEMPLATE_REGISTERED`; other events are kept for the next [`App::step`]. Every
+    /// answer of the batch is awaited, so one failure does not lose the others; a rejected
+    /// template is remembered and fails later renders without being registered again.
     pub(super) fn register(&mut self, names: &[Rc<str>]) -> Result<(), Error> {
         let mut batch = Batch::new(0, 0);
         let mut waiting: HashMap<u32, String> = HashMap::new();
         for name in names {
             let canonical = Templates::canonical(name);
+            if let Some(message) = self.templates.failure(name) {
+                return Err(Error::Template {
+                    widget: canonical.to_owned(),
+                    message: message.to_owned(),
+                });
+            }
             if self.templates.get(name).is_some() || waiting.values().any(|w| w == canonical) {
                 continue;
             }
@@ -126,38 +135,38 @@ impl<A: Application> App<A> {
         self.context.submit(&batch.finish())?;
         let deadline = Instant::now() + TEMPLATE_TIMEOUT;
         let mut failed = None;
-        while !waiting.is_empty() && failed.is_none() {
+        while !waiting.is_empty() {
             if Instant::now() > deadline {
-                return Err(Error::NoAnswer);
+                return Err(failed.unwrap_or(Error::NoAnswer));
             }
             for event in self.frame(10)? {
                 let ours = waiting.get(&event.node).cloned();
-                match (event.ty, ours) {
+                let failure = match (event.ty, ours) {
                     (event_type::TEMPLATE_REGISTERED, Some(widget)) => {
                         waiting.remove(&event.node);
                         match widget_info(&widget, &event) {
-                            Some(info) => self.templates.insert(info),
-                            None => {
-                                failed = Some(Error::Template {
-                                    widget,
-                                    message: "unreadable ParamList".into(),
-                                });
+                            Some(info) => {
+                                self.templates.insert(info);
+                                None
                             }
+                            None => Some((widget, "unreadable ParamList".to_owned())),
                         }
                     }
                     (event_type::RESOURCE_FAILED, Some(widget)) => {
                         waiting.remove(&event.node);
                         let message = event.data.as_deref().unwrap_or_default();
-                        failed = Some(Error::Template {
-                            widget,
-                            message: String::from_utf8_lossy(message).into_owned(),
-                        });
+                        Some((widget, String::from_utf8_lossy(message).into_owned()))
                     }
                     _ => {
                         if !self.answer(&event) {
                             self.pending.push(event);
                         }
+                        None
                     }
+                };
+                if let Some((widget, message)) = failure {
+                    self.templates.fail(&widget, &message);
+                    failed.get_or_insert(Error::Template { widget, message });
                 }
             }
         }

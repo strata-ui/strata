@@ -7,6 +7,7 @@ use strata_binding::Event;
 use strata_binding::ids::{event_mask, event_type, flex_direction, node_type, prop, unit};
 
 use crate::value::{FromParam, PropValue};
+use crate::widget::ParamKind;
 
 /// A stable key: siblings with the same key keep their node across views (spec 23.4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -44,6 +45,15 @@ impl From<String> for Key {
 pub(crate) type HandlerFn<M> = Rc<dyn Fn(&Event) -> Option<M>>;
 pub(crate) type ParamFn<M> = Rc<dyn Fn(&PropValue) -> Option<M>>;
 
+/// A `VALUE_CHANGED` handler of one parameter, with the parameter types its Rust type takes.
+pub(crate) struct ParamHandler<M> {
+    pub(crate) name: Rc<str>,
+    pub(crate) f: ParamFn<M>,
+    pub(crate) accepts: fn(ParamKind) -> bool,
+    /// The Rust type, for the error.
+    pub(crate) ty: &'static str,
+}
+
 /// One node of a description. `M` is the message type its handlers produce.
 pub struct Element<M> {
     pub(crate) kind: u32,
@@ -58,7 +68,7 @@ pub struct Element<M> {
     /// Template parameters by name, typed when the template is known.
     pub(crate) params: Vec<(Rc<str>, PropValue)>,
     /// `VALUE_CHANGED` handlers by parameter name.
-    pub(crate) param_handlers: Vec<(Rc<str>, ParamFn<M>)>,
+    pub(crate) param_handlers: Vec<ParamHandler<M>>,
     /// The slot of the parent widget this element goes into; `None` is the first slot.
     pub(crate) slot: Option<Rc<str>>,
 }
@@ -81,7 +91,7 @@ impl<M> fmt::Debug for Element<M> {
                 &self
                     .param_handlers
                     .iter()
-                    .map(|(p, _)| p)
+                    .map(|h| &h.name)
                     .collect::<Vec<_>>(),
             )
             .field("events", &self.events)
@@ -226,12 +236,21 @@ impl<M: 'static> Element<M> {
     }
 
     /// A handler for `VALUE_CHANGED` of widget parameter `name` (spec 21.2): a behavior
-    /// changed it, `f` gets the new value as `T`. A value of another type is ignored.
+    /// changed it, `f` gets the new value as `T`. A `T` the parameter's type does not
+    /// convert into ([`FromParam::accepts`]) fails the render with
+    /// [`Error::ParamType`](crate::Error::ParamType).
     #[must_use]
     pub fn on_param<T: FromParam>(mut self, name: &str, f: impl Fn(T) -> M + 'static) -> Self {
-        self.param_handlers.retain(|(p, _)| &**p != name);
+        self.param_handlers.retain(|h| &*h.name != name);
         let handler: ParamFn<M> = Rc::new(move |v: &PropValue| T::from_param(v).map(&f));
-        self.param_handlers.push((Rc::from(name), handler));
+        let ty = std::any::type_name::<T>();
+        self.param_handlers.push(ParamHandler {
+            name: Rc::from(name),
+            f: handler,
+            accepts: T::accepts,
+            // `alloc::string::String` reads `String`
+            ty: ty.rsplit("::").next().unwrap_or(ty),
+        });
         self
     }
 
@@ -317,10 +336,16 @@ impl<M: 'static> Element<M> {
         let param_handlers = self
             .param_handlers
             .into_iter()
-            .map(|(name, handler)| {
+            .map(|h: ParamHandler<M>| {
                 let f = Rc::clone(f);
+                let handler = h.f;
                 let mapped: ParamFn<N> = Rc::new(move |v: &PropValue| handler(v).map(|m| f(m)));
-                (name, mapped)
+                ParamHandler {
+                    name: h.name,
+                    f: mapped,
+                    accepts: h.accepts,
+                    ty: h.ty,
+                }
             })
             .collect();
         Element {
@@ -432,10 +457,10 @@ mod tests {
         };
         assert_eq!((mapped.handlers[0].1)(&event), Some(14));
         assert_eq!(
-            (mapped.param_handlers[0].1)(&PropValue::Bool(true)),
+            (mapped.param_handlers[0].f)(&PropValue::Bool(true)),
             Some(2)
         );
-        assert_eq!((mapped.param_handlers[0].1)(&PropValue::F32(1.0)), None);
+        assert_eq!((mapped.param_handlers[0].f)(&PropValue::F32(1.0)), None);
     }
 
     #[test]

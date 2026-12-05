@@ -2,6 +2,8 @@
 
 use strata_binding::Value;
 
+use crate::widget::ParamKind;
+
 /// A property value owned by an element (the owned form of layer 1's [`Value`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PropValue {
@@ -131,19 +133,31 @@ impl From<&str> for PropValue {
 /// A Rust type the value of a `VALUE_CHANGED` converts into, for
 /// [`Element::on_param`](crate::Element::on_param).
 pub trait FromParam: Sized {
+    /// Whether a parameter of type `kind` converts into `Self`; a handler for a parameter
+    /// it does not fails the render with [`Error::ParamType`](crate::Error::ParamType).
+    fn accepts(kind: ParamKind) -> bool;
+
     /// The value as `Self`; `None` when it has another type.
     fn from_param(value: &PropValue) -> Option<Self>;
 }
 
 impl FromParam for PropValue {
+    fn accepts(_: ParamKind) -> bool {
+        true
+    }
+
     fn from_param(value: &PropValue) -> Option<Self> {
         Some(value.clone())
     }
 }
 
 macro_rules! from_param {
-    ($($ty:ty => $variant:ident),* $(,)?) => {$(
+    ($($ty:ty => $variant:ident ($($kind:ident)|+)),* $(,)?) => {$(
         impl FromParam for $ty {
+            fn accepts(kind: ParamKind) -> bool {
+                matches!(kind, $(ParamKind::$kind)|+)
+            }
+
             fn from_param(value: &PropValue) -> Option<Self> {
                 match value {
                     PropValue::$variant(v) => Some(*v),
@@ -155,14 +169,18 @@ macro_rules! from_param {
 }
 
 from_param! {
-    i32 => I32,
-    u32 => U32,
-    bool => Bool,
-    [f32; 4] => F32x4,
-    [f32; 2] => F32x2,
+    i32 => I32(I32),
+    u32 => U32(U32 | Resource | Node | Enum),
+    bool => Bool(Bool),
+    [f32; 4] => F32x4(Color | Vec4),
+    [f32; 2] => F32x2(Vec2),
 }
 
 impl FromParam for String {
+    fn accepts(kind: ParamKind) -> bool {
+        kind == ParamKind::String
+    }
+
     fn from_param(value: &PropValue) -> Option<Self> {
         match value {
             PropValue::Text(v) => Some(v.clone()),
@@ -172,6 +190,10 @@ impl FromParam for String {
 }
 
 impl FromParam for Vec<u8> {
+    fn accepts(kind: ParamKind) -> bool {
+        kind == ParamKind::Data
+    }
+
     fn from_param(value: &PropValue) -> Option<Self> {
         match value {
             PropValue::Bytes(v) => Some(v.clone()),
@@ -181,6 +203,10 @@ impl FromParam for Vec<u8> {
 }
 
 impl FromParam for f32 {
+    fn accepts(kind: ParamKind) -> bool {
+        matches!(kind, ParamKind::F32 | ParamKind::Length)
+    }
+
     fn from_param(value: &PropValue) -> Option<Self> {
         match value {
             PropValue::F32(v) | PropValue::Length(v, _) => Some(*v),
@@ -192,6 +218,7 @@ impl FromParam for f32 {
 #[cfg(test)]
 mod tests {
     use super::{FromParam, PropValue};
+    use crate::widget::ParamKind;
 
     #[test]
     fn values_convert_both_ways() {
@@ -201,6 +228,11 @@ mod tests {
         assert_eq!(PropValue::Text("x".into()).words(), None);
         assert_eq!(bool::from_param(&PropValue::Bool(true)), Some(true));
         assert_eq!(f32::from_param(&PropValue::Bool(true)), None);
+        assert!(f32::accepts(ParamKind::Length));
+        assert!(!f32::accepts(ParamKind::U32));
+        assert!(u32::accepts(ParamKind::Enum));
+        assert!(!String::accepts(ParamKind::Bool));
+        assert!(PropValue::accepts(ParamKind::Data));
         assert_eq!(
             String::from_param(&PropValue::Text("hi".into())).as_deref(),
             Some("hi")
