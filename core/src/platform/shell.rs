@@ -73,13 +73,11 @@ pub fn badge_label(count: u32, text: &str) -> Option<String> {
 pub const TASK_ARGUMENT: &str = "--strata-task=";
 
 /// Most tasks of the jump list.
-#[cfg(any(target_os = "windows", test))]
 const MAX_TASKS: usize = 32;
 
 /// One task of the jump list.
-#[cfg(any(target_os = "windows", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Task {
+pub enum Task {
     /// A line between groups of tasks.
     Separator,
     /// Starts the app with [`TASK_ARGUMENT`] and `item`.
@@ -94,9 +92,10 @@ enum Task {
 /// The jump list's tasks for `entries` (spec 17.5): enabled commands with a label, in
 /// order, at most [`MAX_TASKS`]; a separator stands between two of them only. Headers,
 /// submenus and disabled entries have no task: a jump list has neither nesting nor a
-/// disabled state.
-#[cfg(any(target_os = "windows", test))]
-fn jump_tasks(entries: &[MenuEntry]) -> Vec<Task> {
+/// disabled state. The kernel compares these, not the menu entries, so a change the jump
+/// list cannot show (a check mark, a header, a submenu) does not rewrite it.
+#[must_use]
+pub fn jump_tasks(entries: &[MenuEntry]) -> Vec<Task> {
     use crate::schema::enums::menu_item_kind;
     let mut tasks = Vec::new();
     let mut commands = 0;
@@ -130,7 +129,6 @@ fn jump_tasks(entries: &[MenuEntry]) -> Vec<Task> {
 
 /// `label` without the `&` that marks an access key (`&&` is a literal `&`), at most 260
 /// characters.
-#[cfg(any(target_os = "windows", test))]
 fn without_access_keys(label: &str) -> String {
     let mut out = String::new();
     let mut chars = label.chars();
@@ -180,7 +178,7 @@ pub(super) fn recent(_paths: &[String]) {}
 
 /// Sets the jump list's tasks (no platform code here).
 #[cfg(not(target_os = "windows"))]
-pub(super) fn jump_list(_entries: &[MenuEntry]) {}
+pub(super) fn jump_list(_tasks: &[Task]) {}
 
 /// Watches a window for its taskbar button (no platform code here).
 #[cfg(not(target_os = "windows"))]
@@ -200,8 +198,7 @@ pub(super) fn take_new_buttons() -> Vec<isize> {
 mod windows_impl {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
     use windows::Win32::Foundation::{
         E_FAIL, HWND, LPARAM, LRESULT, POINT, PROPERTYKEY, RECT, VARIANT_TRUE, WPARAM,
@@ -219,7 +216,6 @@ mod windows_impl {
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoUninitialize,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Variant::{VARENUM, VT_BOOL, VT_LPWSTR};
@@ -1000,33 +996,66 @@ mod windows_impl {
         pid: 6,
     };
 
-    /// Held while a jump list is written, so two updates never interleave.
-    static JUMP_LIST: Mutex<()> = Mutex::new(());
-    /// The number of the latest update; an older one that comes late is dropped.
-    static JUMP_LIST_LATEST: AtomicU64 = AtomicU64::new(0);
+    /// The jump list's writer: the newest list not yet written, and whether the thread runs.
+    struct JumpListSlot {
+        pending: Option<Vec<Task>>,
+        running: bool,
+    }
 
-    /// Makes `entries` the tasks of the app's jump list (spec 17.5); none removes the app's
-    /// own list. The shell writes the list to disk, so this runs on a thread of its own;
-    /// the latest update wins.
-    pub(in crate::platform) fn jump_list(entries: &[MenuEntry]) {
-        let tasks = super::jump_tasks(entries);
-        let number = JUMP_LIST_LATEST.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = std::thread::Builder::new()
+    /// Shared with the writer thread; at most one list waits, a newer one replaces it.
+    static JUMP_LIST: Mutex<JumpListSlot> = Mutex::new(JumpListSlot {
+        pending: None,
+        running: false,
+    });
+    /// Wakes the writer thread when a list waits.
+    static JUMP_LIST_READY: Condvar = Condvar::new();
+
+    /// Makes `tasks` the tasks of the app's jump list (spec 17.5); none removes the app's own
+    /// list. The shell writes the list to disk, so one writer thread, started at the first
+    /// update, does it; while it writes, only the newest update waits, so one thread and at
+    /// most one waiting list exist however often the tasks change.
+    pub(in crate::platform) fn jump_list(tasks: &[Task]) {
+        let mut slot = JUMP_LIST.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.pending = Some(tasks.to_vec());
+        if slot.running {
+            JUMP_LIST_READY.notify_one();
+            return;
+        }
+        slot.running = true;
+        drop(slot);
+        let spawned = std::thread::Builder::new()
             .name("strata-jump-list".into())
-            .spawn(move || {
-                let _held = JUMP_LIST.lock().unwrap_or_else(PoisonError::into_inner);
-                if JUMP_LIST_LATEST.load(Ordering::SeqCst) != number {
-                    return;
+            .spawn(jump_list_writer);
+        if spawned.is_err() {
+            // the next update tries again; the waiting list stays the newest one
+            JUMP_LIST
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .running = false;
+        }
+    }
+
+    /// The writer thread: writes the newest waiting list, then waits for the next one.
+    fn jump_list_writer() {
+        // SAFETY: this thread gets its own apartment for its whole life.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        loop {
+            let tasks = {
+                let mut slot = JUMP_LIST.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    if let Some(tasks) = slot.pending.take() {
+                        break tasks;
+                    }
+                    slot = JUMP_LIST_READY
+                        .wait(slot)
+                        .unwrap_or_else(PoisonError::into_inner);
                 }
-                // SAFETY: a fresh thread gets its own apartment, undone below.
-                if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
-                    return;
-                }
+            };
+            if com {
                 // every COM object of the list is released when this returns
                 let _ = commit_jump_list(&tasks);
-                // SAFETY: balances the CoInitializeEx above on the same thread.
-                unsafe { CoUninitialize() };
-            });
+            }
+        }
     }
 
     /// Writes the app's jump list: `tasks` and the recent documents.

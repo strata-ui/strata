@@ -203,9 +203,10 @@ impl Backend for Desktop {
         // feature bits: 0 multiple windows, 1 position (not Wayland), 26 full screen,
         // 27 always on top, 28 transparent windows
         let position = if wayland { 0 } else { 1 << 1 };
-        // bits 6 tray, 9 app badge and 10 jump list: Windows has the code (spec 17.5)
+        // bits 6 tray and 9 app badge: Windows has the code (spec 17.5). Bit 10 waits: the
+        // jump list's tasks are written, but a chosen task does not reach the app yet
         let shell = if cfg!(target_os = "windows") {
-            (1 << 6) | (1 << 9) | (1 << 10)
+            (1 << 6) | (1 << 9)
         } else {
             0
         };

@@ -65,8 +65,8 @@ pub enum ServiceOp {
     Badge(u32, String),
     /// Local documents newly in `app_recent_documents`.
     RecentDocuments(Vec<String>),
-    /// The entries of `app_dock_menu` as the jump list's tasks; empty removes them.
-    JumpList(Vec<super::shell::MenuEntry>),
+    /// The jump list's tasks made from `app_dock_menu`; empty removes them.
+    JumpList(Vec<super::shell::Task>),
 }
 
 /// Results of dialogs finished on their threads, for the next pump.
@@ -199,7 +199,7 @@ pub(super) fn run(
             }
         }
         ServiceOp::RecentDocuments(paths) => super::shell::recent(&paths),
-        ServiceOp::JumpList(entries) => super::shell::jump_list(&entries),
+        ServiceOp::JumpList(tasks) => super::shell::jump_list(&tasks),
     }
 }
 

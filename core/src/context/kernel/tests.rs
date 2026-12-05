@@ -1670,6 +1670,7 @@ fn tray_menus_carry_only_commands_back() {
 fn the_dock_menu_becomes_jump_list_tasks_on_windows() {
     use crate::platform::PlatformInfo;
     use crate::platform::services::ServiceOp;
+    use crate::platform::shell::Task;
     let app = NodeId::APP.0;
     let mut k = Kernel::new(
         PlatformInfo {
@@ -1691,24 +1692,35 @@ fn the_dock_menu_becomes_jump_list_tasks_on_windows() {
     let events = run(&mut k, &b);
     assert!(diag_codes(&events).is_empty());
     let ops = shell_ops(&mut k);
-    let [ServiceOp::JumpList(entries)] = ops.as_slice() else {
+    let [ServiceOp::JumpList(tasks)] = ops.as_slice() else {
         panic!("one jump list operation, got {ops:?}");
     };
-    let items: Vec<(u32, &str)> = entries.iter().map(|e| (e.item, e.label.as_str())).collect();
-    assert_eq!(items, [(6, "New window"), (7, "New document")]);
+    let command = |item: u32, title: &str| Task::Command {
+        item,
+        title: title.to_owned(),
+    };
+    assert_eq!(
+        tasks.as_slice(),
+        [command(6, "New window"), command(7, "New document")]
+    );
     // nothing changed: nothing goes out
     let mut b = Buf::new(2);
     b.set(app, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(shell_ops(&mut k).is_empty());
+    // what the jump list does not show (a check mark) rewrites nothing
+    let mut b = Buf::new(5);
+    b.set(6, prop::ITEM_CHECKED, 0, [1, 0, 0, 0]);
     run(&mut k, &b);
     assert!(shell_ops(&mut k).is_empty());
     // an entry of the dock menu changes, without a tray: the tasks follow
     let mut b = Buf::new(3);
     b.rec(opcode::DESTROY, 0, 7, 0, 0, [0; 4]);
     run(&mut k, &b);
-    assert!(matches!(
-        shell_ops(&mut k).as_slice(),
-        [ServiceOp::JumpList(e)] if e.len() == 1 && e[0].item == 6
-    ));
+    assert_eq!(
+        shell_ops(&mut k),
+        [ServiceOp::JumpList(vec![command(6, "New window")])]
+    );
     // 0 takes the tasks away
     let mut b = Buf::new(4);
     b.set(app, prop::APP_DOCK_MENU, 0, [0, 0, 0, 0]);

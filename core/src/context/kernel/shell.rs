@@ -10,7 +10,7 @@ use crate::context::events::Event;
 use crate::parser::formats::{Cursor, string_list};
 use crate::platform::WindowOp;
 use crate::platform::services::ServiceOp;
-use crate::platform::shell::{Icon, MenuEntry, TraySpec};
+use crate::platform::shell::{Icon, MenuEntry, Task, TraySpec, jump_tasks};
 use crate::schema::enums::{menu_item_kind, platform};
 use crate::schema::{NodeId, NodeType, event_type, prop};
 
@@ -32,8 +32,10 @@ pub(super) struct Shell {
     /// `app_badge_count` and `app_badge_text` as sent last (nothing before the first).
     badge: (u32, String),
     recent: Vec<String>,
-    /// The entries of `app_dock_menu` as sent last (empty before the first).
-    dock: Vec<MenuEntry>,
+    /// `app_dock_menu` at the last sync, so that the apply loop needs no property lookup.
+    dock_menu: u32,
+    /// The jump list's tasks as sent last (empty before the first).
+    dock: Vec<Task>,
     /// A command or a load may have changed what the shell shows.
     dirty: bool,
     /// What was reported once already.
@@ -134,12 +136,9 @@ impl Kernel {
         if node == NodeId::APP.0 {
             return true;
         }
-        // the dock menu's entries are menu nodes too
-        let dock = self
-            .nodes
-            .slot(NodeId::APP)
-            .is_some_and(|app| self.words(app, prop::APP_DOCK_MENU)[0] != 0);
-        if self.shell.known.is_empty() && !dock {
+        // the dock menu's entries are menu nodes too; a command that sets the dock menu is
+        // one on the app node, so the value of the last sync is current enough
+        if self.shell.known.is_empty() && self.shell.dock_menu == 0 {
             return false;
         }
         match opcode {
@@ -231,13 +230,15 @@ impl Kernel {
             }
             self.shell.recent = recent;
             let menu = self.words(app, prop::APP_DOCK_MENU)[0];
+            self.shell.dock_menu = menu;
             if matches!(self.info.platform, platform::WINDOWS | platform::HEADLESS) {
                 // Windows: the jump list's tasks; 0 takes them away again
                 let mut budget = MAX_MENU_ENTRIES;
+                // only what the jump list shows counts: a check mark does not rewrite it
                 let dock = if menu == 0 {
                     Vec::new()
                 } else {
-                    self.native_menu(menu, 0, &mut budget)
+                    jump_tasks(&self.native_menu(menu, 0, &mut budget))
                 };
                 if dock != self.shell.dock {
                     ops.push(ServiceOp::JumpList(dock.clone()));
