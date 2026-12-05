@@ -1,6 +1,7 @@
 {
   "id": "interaction/wheel-delta-mode",
   "spec": "08-events.md#86-catalog",
+  "note": "HOST_POINTER carries no WheelDeltaMode, so this case covers only pixel deltas (sub 0) and that two pixel wheels in one frame add up (spec 08.3). Line and page mode are covered by a kernel unit test until a schema or HOST_POINTER decision lets a case send them.",
   "batches": [
     {
       "batch_id": 1,
@@ -77,6 +78,16 @@
           "pointer": "mouse",
           "dx": 0,
           "dy": 30
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 10,
+          "y": 20,
+          "pointer": "mouse",
+          "dx": 0,
+          "dy": 12
         }
       ]
     }
@@ -88,7 +99,7 @@
       "sub": 0,
       "v": [
         0.0,
-        30.0,
+        42.0,
         10.0,
         20.0
       ]

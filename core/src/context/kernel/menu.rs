@@ -139,8 +139,9 @@ fn plain_label(label: &str) -> String {
     out
 }
 
-/// Names of the named keys of spec 04.5 as a menu row shows them, by index.
-const KEY_NAMES: [&str; 25] = [
+/// Names of the named keys of spec 04.5 as a menu row shows them, by index. Shorter than
+/// the spec names `key_named` in `agent.rs` parses, so the two tables differ on purpose.
+const KEY_NAMES: [&str; 36] = [
     "Enter",
     "Tab",
     "Backspace",
@@ -166,6 +167,17 @@ const KEY_NAMES: [&str; 25] = [
     "BrowserForward",
     "Help",
     "Menu",
+    "Shift",
+    "Ctrl",
+    "Alt",
+    "Meta",
+    "Play/Pause",
+    "Stop",
+    "Next Track",
+    "Previous Track",
+    "Volume Up",
+    "Volume Down",
+    "Mute",
 ];
 
 /// The first named key and the first function key of spec 04.5.
@@ -174,8 +186,8 @@ const F1: u32 = 0x0011_0100;
 
 /// A shortcut as a menu row shows it (spec 07 `item_shortcut`): `primary` resolved for the
 /// platform, modifier symbols on Apple platforms (Ctrl, Option, Shift, Cmd), names joined
-/// with `+` elsewhere.
-fn chord_label(key: u32, mods: u32, apple: bool) -> String {
+/// with `+` elsewhere. `None` for a key without a name (spec 04.5 unknown key `0x0011FFFF`).
+fn chord_label(key: u32, mods: u32, apple: bool) -> Option<String> {
     let mut mods = mods;
     if mods & modifiers::PRIMARY != 0 {
         mods = (mods & !modifiers::PRIMARY)
@@ -185,14 +197,17 @@ fn chord_label(key: u32, mods: u32, apple: bool) -> String {
                 modifiers::CTRL
             };
     }
-    let key_name = match key {
+    let key_name: String = match key {
         k if (F1..F1 + 24).contains(&k) => format!("F{}", k - F1 + 1),
-        k if k >= NAMED_FIRST => usize::try_from(k - NAMED_FIRST)
+        k if k >= NAMED_FIRST => (*usize::try_from(k - NAMED_FIRST)
             .ok()
-            .and_then(|i| KEY_NAMES.get(i))
-            .map_or_else(String::new, |n| (*n).to_owned()),
+            .and_then(|i| KEY_NAMES.get(i))?)
+        .to_owned(),
         0x20 => "Space".to_owned(),
-        k => char::from_u32(k).map_or_else(String::new, |c| c.to_uppercase().collect()),
+        k => char::from_u32(k)
+            .filter(|c| !c.is_control())?
+            .to_uppercase()
+            .collect(),
     };
     let names: [(u32, &str, &str); 4] = [
         (modifiers::CTRL, "\u{2303}", "Ctrl"),
@@ -201,7 +216,7 @@ fn chord_label(key: u32, mods: u32, apple: bool) -> String {
         (modifiers::META, "\u{2318}", "Meta"),
     ];
     let held = names.iter().filter(|(bit, _, _)| mods & bit != 0);
-    if apple {
+    Some(if apple {
         held.map(|(_, symbol, _)| *symbol)
             .chain([key_name.as_str()])
             .collect()
@@ -210,7 +225,7 @@ fn chord_label(key: u32, mods: u32, apple: bool) -> String {
             .chain([key_name.as_str()])
             .collect::<Vec<_>>()
             .join("+")
-    }
+    })
 }
 
 impl Kernel {
@@ -424,13 +439,15 @@ impl Kernel {
                     }
                 }
             }
-            // spec 07 `item_shortcut`: the first chord, at the end of the row
+            // spec 07 `item_shortcut`: the first chord, at the end of the row; a submenu
+            // entry does not answer to it (`item_choosable`), so it shows none
+            let apple = matches!(self.info.platform, platform::MACOS | platform::IOS);
             if let Some(&(key, mods)) = self.chords(item).first()
                 && !header
+                && kind != menu_item_kind::SUBMENU
+                && let Some(shown) = chord_label(key, mods, apple)
                 && let Some((_, keys)) = self.menu_node(NodeType::Text, Some(row))
             {
-                let apple = matches!(self.info.platform, platform::MACOS | platform::IOS);
-                let shown = chord_label(key, mods, apple);
                 self.menu_data(keys, prop::TEXT, shown.as_bytes());
                 let ink = if enabled {
                     color("text/secondary")
@@ -974,23 +991,36 @@ mod tests {
         assert_eq!(standard_labels("xx")[5], "Select All");
     }
 
+    fn chord_label_or_empty(key: u32, mods: u32, apple: bool) -> String {
+        chord_label(key, mods, apple).unwrap_or_default()
+    }
+
     #[test]
     fn shortcuts_read_like_the_platform_writes_them() {
         let s = u32::from(b's');
-        assert_eq!(chord_label(s, modifiers::PRIMARY, false), "Ctrl+S");
+        assert_eq!(chord_label_or_empty(s, modifiers::PRIMARY, false), "Ctrl+S");
         assert_eq!(
-            chord_label(s, modifiers::PRIMARY | modifiers::SHIFT, true),
+            chord_label_or_empty(s, modifiers::PRIMARY | modifiers::SHIFT, true),
             "\u{21E7}\u{2318}S"
         );
-        assert_eq!(chord_label(0x0011_0104, 0, false), "F5");
-        assert_eq!(chord_label(0x0011_0004, modifiers::ALT, false), "Alt+Del");
+        assert_eq!(chord_label_or_empty(0x0011_0104, 0, false), "F5");
         assert_eq!(
-            chord_label(0x0011_000E, modifiers::CTRL, true),
+            chord_label_or_empty(0x0011_0004, modifiers::ALT, false),
+            "Alt+Del"
+        );
+        assert_eq!(
+            chord_label_or_empty(0x0011_000E, modifiers::CTRL, true),
             "\u{2303}\u{2191}"
         );
         assert_eq!(
-            chord_label(u32::from(b'+'), modifiers::PRIMARY, false),
+            chord_label_or_empty(u32::from(b'+'), modifiers::PRIMARY, false),
             "Ctrl++"
         );
+        assert_eq!(
+            chord_label_or_empty(0x0011_0021, modifiers::PRIMARY, false),
+            "Ctrl+Volume Up"
+        );
+        // a key without a name shows no shortcut at all, not a bare "Ctrl+"
+        assert_eq!(chord_label(0x0011_FFFF, modifiers::PRIMARY, false), None);
     }
 }

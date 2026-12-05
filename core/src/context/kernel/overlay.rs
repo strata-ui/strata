@@ -410,7 +410,7 @@ impl Kernel {
                         .is_some_and(|s| self.window_of_slot(s) == Some(owner))
             });
             match back {
-                Some(b) => self.focus_programmatic(owner, b, focus_reason::PROGRAMMATIC),
+                Some(b) => self.focus_programmatic(owner, b, focus_reason::RESTORE),
                 None => self.blur_window(owner, true),
             }
         }
