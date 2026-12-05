@@ -1,10 +1,13 @@
 //! A check app for a Windows test VM (evidence for the spec 27.3 items, never a replacement for
 //! the check on real hardware): a draggable box and a drop target (spec 13.5), a tray icon with
-//! a menu, the badge (spec 17.5), and window geometry (spec 09.3 `window_geometry`).
+//! a menu, the badge and notifications (spec 17.5), and window geometry (spec 09.3
+//! `window_geometry`).
 //!
 //! Every event goes to stdout and to `vm_check.log` in the working directory.
 //! `vm_check` runs until the tray menu's "Quit" is chosen, the window is closed or 300 s pass.
 //! `vm_check --geometry` maximizes, asks for the geometry, restores, asks again and closes.
+//! `vm_check --notify` shows notification 1, replaces it with 2, withdraws 2 and shows 3,
+//! which stays for a click; the tray menu's "Notify" shows one more.
 #![expect(clippy::print_stdout, reason = "an example reports what it sees")]
 
 use std::fmt::Write as _;
@@ -73,6 +76,26 @@ impl Writer {
         self.data(node, prop, text.as_bytes())
     }
 
+    /// `NOTIFY` (spec 04.4 `NotificationSpec`) with a title, a body and two actions.
+    fn notify(&mut self, id: u32, title: &str) -> &mut Self {
+        let head = self.bytes(title.as_bytes());
+        let body = self.bytes(b"Sent by the Strata VM check.");
+        let mut list = Vec::new();
+        for label in ["Open", "Later"] {
+            list.extend(u32::try_from(label.len()).unwrap_or(0).to_le_bytes());
+            list.extend(label.as_bytes());
+            list.resize(list.len().next_multiple_of(4), 0);
+        }
+        let mut actions = 2u32.to_le_bytes().to_vec();
+        actions.extend(list);
+        let acts = self.bytes(&actions);
+        let spec = words(&[
+            head[0], head[1], body[0], body[1], 0, 0, acts[0], acts[1], 0, 0,
+        ]);
+        let [offset, len] = self.bytes(&spec);
+        self.rec(opcode::NOTIFY, 0, id, 0, 0, [offset, len, 0, 0])
+    }
+
     fn action(&mut self, window: u32, action: u32) -> &mut Self {
         self.rec(opcode::WINDOW_ACTION, 0, window, action, 0, [0; 4])
     }
@@ -138,6 +161,9 @@ fn scene(w: &mut Writer) {
         .create(13, node_type::MENU_ITEM)
         .text(13, prop::ITEM_LABEL, "&Quit")
         .append(11, 13)
+        .create(14, node_type::MENU_ITEM)
+        .text(14, prop::ITEM_LABEL, "&Notify")
+        .append(11, 14)
         .set(10, prop::TRAY_MENU, [11, 0, 0, 0]);
     // the badge on the taskbar button
     w.set(APP_NODE_ID, prop::APP_BADGE_COUNT, [5, 0, 0, 0]);
@@ -166,6 +192,7 @@ fn word(buf: &[u8], at: usize) -> u32 {
 
 fn main() -> Result<(), String> {
     let geometry = std::env::args().any(|a| a == "--geometry");
+    let notify = std::env::args().any(|a| a == "--notify");
     let mut log = Log {
         file: std::fs::File::create("vm_check.log").map_err(|e| e.to_string())?,
         start: Instant::now(),
@@ -181,9 +208,20 @@ fn main() -> Result<(), String> {
     ctx.submit(&first.finish(1)).map_err(|e| format!("{e:?}"))?;
     log.line(if geometry {
         "mode: geometry"
+    } else if notify {
+        "mode: notify"
     } else {
         "mode: interactive"
     });
+    // notify mode: (time, notification to show, or to withdraw)
+    let notes: [(u64, u32, bool); 4] = [
+        (1000, 1, true),
+        (4000, 2, true),
+        (8000, 2, false),
+        (10000, 3, true),
+    ];
+    let mut next_note = 0;
+    let mut extra = 10u32;
 
     // geometry mode: (time, action or query)
     let script: [(u64, Option<u32>); 5] = [
@@ -234,6 +272,14 @@ fn main() -> Result<(), String> {
             if ty == event_type::MENU_ACTIVATED && node == 13 {
                 done = true;
             }
+            if ty == event_type::MENU_ACTIVATED && node == 14 {
+                extra += 1;
+                let mut next_batch = Writer::default();
+                next_batch.notify(extra, &format!("Notification {extra}"));
+                ctx.submit(&next_batch.finish(batch))
+                    .map_err(|e| format!("{e:?}"))?;
+                batch += 1;
+            }
             if ty == event_type::MENU_ACTIVATED && node == 12 {
                 badge += 1;
                 let mut next_batch = Writer::default();
@@ -242,6 +288,26 @@ fn main() -> Result<(), String> {
                     .map_err(|e| format!("{e:?}"))?;
                 batch += 1;
             }
+        }
+        if notify
+            && next_note < notes.len()
+            && log.start.elapsed().as_millis() >= u128::from(notes[next_note].0)
+        {
+            let (_, id, show) = notes[next_note];
+            let mut next_batch = Writer::default();
+            if show {
+                next_batch.notify(id, &format!("Notification {id}"));
+            } else {
+                next_batch.rec(opcode::NOTIFY_WITHDRAW, 0, id, 0, 0, [0; 4]);
+            }
+            ctx.submit(&next_batch.finish(batch))
+                .map_err(|e| format!("{e:?}"))?;
+            log.line(&format!(
+                "{} notification {id}",
+                if show { "show" } else { "withdraw" }
+            ));
+            batch += 1;
+            next_note += 1;
         }
         if geometry
             && next < script.len()

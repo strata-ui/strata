@@ -284,6 +284,8 @@ impl Context {
             .filter(|p| !p.is_empty())
             .and_then(|p| trace::Tracer::create(&p));
         let mut kernel = Kernel::new(backend.info(), renderer);
+        // spec 28: the AppUserModelID of the app's notifications
+        kernel.set_app_id(&config.app_id);
         // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
         // spec 27.4: in debug mode templates and styles loaded by path reload on change

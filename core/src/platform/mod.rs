@@ -17,6 +17,8 @@ mod a11y_bridge;
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
 mod host_surface;
+#[cfg(target_os = "windows")]
+mod notifications;
 
 use std::sync::Arc;
 
@@ -244,6 +246,16 @@ pub enum PlatformEvent {
         /// The `menu_item` node.
         item: u32,
     },
+    /// The user clicked a notification (spec 08 `NOTIFICATION_ACTIVATED`).
+    NotificationActivated {
+        /// The app's notification ID.
+        id: u32,
+        /// The action's index, or `u32::MAX` for the notification itself.
+        action: u32,
+    },
+    /// A notification showed as a shell balloon: the app's `app_id` is not registered as an
+    /// `AppUserModelID` (spec 28), so the system shows no toast for it.
+    NotificationFallback,
 }
 
 /// What the IME reports.

@@ -1,7 +1,8 @@
 //! Platform services in the kernel (spec 06.9, 17.5): `OPEN_URI`, `REVEAL_IN_FILE_MANAGER`,
 //! `TASKBAR_PROGRESS`, `MESSAGE_BOX` and `FILE_DIALOG` become platform requests; their
-//! answers come back as `DIALOG_RESULT`. Services the platform does not offer (`NOTIFY`,
-//! `HAPTIC` on the desktop, dialogs off Windows) report `UNSUPPORTED_ON_PLATFORM` (info).
+//! answers come back as `DIALOG_RESULT`. Services the platform does not offer (`HAPTIC` on
+//! the desktop, dialogs and notifications off Windows) report `UNSUPPORTED_ON_PLATFORM`
+//! (info).
 //! `BLUR` lives here too.
 
 use super::{D, Diagnostic, Kernel, diag};
@@ -9,7 +10,7 @@ use crate::context::events::{Event, Payload};
 use crate::parser::formats::{Cursor, string_list};
 use crate::parser::{Batch, DataRef, Record, resolve, utf8};
 use crate::platform::WindowOp;
-use crate::platform::services::{FileDialogSpec, MessageBoxSpec, ServiceOp};
+use crate::platform::services::{FileDialogSpec, MessageBoxSpec, NotificationSpec, ServiceOp};
 use crate::schema::enums::{file_dialog_kind, message_box_kind, platform, taskbar_state};
 use crate::schema::{NodeType, event_type};
 
@@ -142,6 +143,45 @@ pub(super) fn file_dialog_spec(entry: &[u8], area: &[u8]) -> Result<FileDialogSp
         default_name,
         filters,
     })
+}
+
+/// Most actions a notification takes (spec 04.4).
+const MAX_ACTIONS: usize = 3;
+
+/// Decodes a `NotificationSpec` (spec 04.4) and its `icon` resource ID; the icon's image is
+/// for the caller to add. Flag bits other than silent (0) and sticky (1) are ignored.
+///
+/// # Errors
+///
+/// As [`message_box_spec`], and for more than three actions.
+pub(super) fn notification_spec(
+    entry: &[u8],
+    area: &[u8],
+) -> Result<(NotificationSpec, u32), Refusal> {
+    let mut c = Cursor::new(entry);
+    let mut budget = MAX_SPEC;
+    let title = text_at(&mut c, area, &mut budget)?;
+    let body = text_at(&mut c, area, &mut budget)?;
+    let icon = c.u32().map_err(|_| short())?;
+    let flags = c.u32().map_err(|_| short())?;
+    let actions = list_at(&mut c, area, &mut budget)?;
+    if actions.len() > MAX_ACTIONS {
+        return Err((
+            D::LimitExceeded,
+            format!("at most {MAX_ACTIONS} actions (spec 04.4)"),
+        ));
+    }
+    let tag = text_at(&mut c, area, &mut budget)?;
+    let spec = NotificationSpec {
+        title,
+        body,
+        icon: None,
+        silent: flags & 1 != 0,
+        sticky: flags & 2 != 0,
+        actions,
+        tag,
+    };
+    Ok((spec, icon))
 }
 
 /// The scheme of `uri` (`scheme:` per RFC 3986); a drive letter is a path, not a scheme.
@@ -370,8 +410,8 @@ impl Kernel {
         Ok((!self.dialogs_supported()).then(|| Self::service_unsupported(&r, "FILE_DIALOG")))
     }
 
-    /// `NOTIFY`, `NOTIFY_WITHDRAW` and `HAPTIC`, which this desktop core does not offer
-    /// (spec 06.9: `UNSUPPORTED_ON_PLATFORM` as info, no effect).
+    /// A service this platform does not offer, such as `HAPTIC` on the desktop (spec 06.9:
+    /// `UNSUPPORTED_ON_PLATFORM` as info, no effect).
     pub(super) fn service_unsupported(r: &Record, name: &str) -> Diagnostic {
         diag(
             D::UnsupportedOnPlatform,

@@ -447,6 +447,14 @@ impl Kernel {
                 self.tray_menu_chosen(tray, item);
                 return;
             }
+            PlatformEvent::NotificationActivated { id, action } => {
+                self.notification_activated(id, action);
+                return;
+            }
+            PlatformEvent::NotificationFallback => {
+                self.notification_fallback();
+                return;
+            }
             PlatformEvent::DialogResult {
                 request,
                 status,
@@ -523,7 +531,9 @@ impl Kernel {
             | PlatformEvent::DialogResult { .. }
             | PlatformEvent::Monitors(_)
             | PlatformEvent::Tray { .. }
-            | PlatformEvent::TrayMenu { .. } => {
+            | PlatformEvent::TrayMenu { .. }
+            | PlatformEvent::NotificationActivated { .. }
+            | PlatformEvent::NotificationFallback => {
                 return;
             }
         };

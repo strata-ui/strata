@@ -1,5 +1,6 @@
-//! Shell integration (spec 17.5): tray icons, the badge on the app's taskbar button and
-//! recently used documents. Windows has platform code; elsewhere these do nothing yet.
+//! Shell integration (spec 17.5): tray icons, the badge on the app's taskbar button,
+//! recently used documents and notification balloons. Windows has platform code; elsewhere
+//! these do nothing yet.
 
 use std::sync::Arc;
 
@@ -68,7 +69,8 @@ pub fn badge_label(count: u32, text: &str) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 pub(super) use windows_impl::{
-    badge, clear, recent, remove_tray, set_tray, take_new_buttons, watch_taskbar_button,
+    badge, balloon, clear, recent, remove_tray, set_tray, take_new_buttons, watch_taskbar_button,
+    withdraw_balloon,
 };
 
 /// Wakes the frame loop; usable from the thread that shows a tray menu.
@@ -128,10 +130,11 @@ mod windows_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Shell::{
-        DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP, NIM_ADD,
-        NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NINF_KEY, NIS_HIDDEN,
-        NOTIFYICON_VERSION_4, NOTIFYICONDATAW, RemoveWindowSubclass, SHARD_PATHW,
-        SHAddToRecentDocs, SetWindowSubclass, Shell_NotifyIconW,
+        DefSubclassProc, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_STATE, NIF_TIP,
+        NIIF_INFO, NIIF_LARGE_ICON, NIIF_NOSOUND, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+        NIM_SETVERSION, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NIN_SELECT,
+        NINF_KEY, NIS_HIDDEN, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, RemoveWindowSubclass,
+        SHARD_PATHW, SHAddToRecentDocs, SetWindowSubclass, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -145,7 +148,7 @@ mod windows_impl {
 
     use super::{Icon, MenuEntry, TraySpec, Wake};
     use crate::platform::PlatformEvent;
-    use crate::platform::services::Results;
+    use crate::platform::services::{NotificationSpec, Results};
     use crate::schema::enums::{menu_item_kind, tray_event_kind};
 
     /// The message tray icons send to the shell window.
@@ -155,6 +158,9 @@ mod windows_impl {
     const MAX_TRAYS: usize = 1024;
     /// Deepest submenu a native menu shows.
     const MAX_MENU_DEPTH: usize = 8;
+    /// The first number of a balloon's icon; tray icons stay below it. Each balloon's icon gets
+    /// the next number, so a late message of the one before is told apart.
+    const BALLOON_FIRST: u16 = 0x8000;
 
     /// One tray icon of this thread.
     struct Tray {
@@ -173,7 +179,24 @@ mod windows_impl {
         wake: Wake,
     }
 
+    /// The notification balloon shown now, on an icon of its own (spec 17.5: notifications
+    /// without a registered `AppUserModelID`).
+    struct Balloon {
+        /// The app's notification ID.
+        id: u32,
+        /// The shell's number of its icon.
+        number: u16,
+        /// The app's icon in the balloon, owned.
+        icon: Option<HICON>,
+        results: Results,
+        wake: Wake,
+    }
+
     thread_local! {
+        /// The balloon of this thread, if one shows.
+        static BALLOON: RefCell<Option<Balloon>> = const { RefCell::new(None) };
+        /// The number the next balloon's icon gets.
+        static BALLOON_NEXT: Cell<u16> = const { Cell::new(BALLOON_FIRST) };
         /// The context's tray state. Never borrowed across a Win32 call: the shell's calls
         /// wait for explorer and meanwhile deliver sent messages to `window_proc`.
         static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
@@ -444,9 +467,125 @@ mod windows_impl {
         }
     }
 
+    /// The icon data of a balloon's icon.
+    fn balloon_data(hwnd: HWND, number: u16) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: u32::try_from(size_of::<NOTIFYICONDATAW>()).unwrap_or(0),
+            hWnd: hwnd,
+            uID: u32::from(number),
+            ..NOTIFYICONDATAW::default()
+        }
+    }
+
+    /// Shows notification `id` as a balloon of an icon of its own (spec 17.5); the balloon
+    /// before goes away. A click comes back through `results`.
+    pub(in crate::platform) fn balloon(
+        id: u32,
+        spec: &NotificationSpec,
+        results: &Results,
+        wake: Wake,
+    ) {
+        let Some((hwnd, _)) = shell_window() else {
+            return;
+        };
+        remove_balloon(None);
+        let icon = spec.icon.as_ref().and_then(icon_from);
+        let number = BALLOON_NEXT.get();
+        BALLOON_NEXT.set(number.checked_add(1).unwrap_or(BALLOON_FIRST));
+        let mut data = balloon_data(hwnd, number);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+        data.uCallbackMessage = WM_TRAY;
+        // SAFETY: a system icon, shared and never destroyed.
+        data.hIcon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+        data.dwInfoFlags = if icon.is_some() {
+            NIIF_USER | NIIF_LARGE_ICON
+        } else {
+            NIIF_INFO
+        };
+        if spec.silent {
+            data.dwInfoFlags |= NIIF_NOSOUND;
+        }
+        data.hBalloonIcon = icon.unwrap_or_default();
+        wide_into(&mut data.szTip, &spec.title);
+        wide_into(&mut data.szInfoTitle, &spec.title);
+        // the shell shows no balloon without text
+        let body = if spec.body.is_empty() {
+            " "
+        } else {
+            &spec.body
+        };
+        wide_into(&mut data.szInfo, body);
+        BALLOON.with_borrow_mut(|b| {
+            *b = Some(Balloon {
+                id,
+                number,
+                icon,
+                results: results.clone(),
+                wake,
+            });
+        });
+        add_icon(data);
+    }
+
+    /// Removes the balloon of notification `id`, if it shows.
+    pub(in crate::platform) fn withdraw_balloon(id: u32) {
+        let shows = BALLOON.with(|b| {
+            b.try_borrow()
+                .is_ok_and(|b| b.as_ref().is_some_and(|b| b.id == id))
+        });
+        if shows {
+            remove_balloon(None);
+        }
+    }
+
+    /// Removes the balloon and its icon: any (`None`), or only the one whose icon has
+    /// `number`. The balloon it was, if any.
+    fn remove_balloon(number: Option<u16>) -> Option<Balloon> {
+        let (hwnd, _) = WINDOW.get()?;
+        let gone = BALLOON.with(|b| {
+            let mut b = b.try_borrow_mut().ok()?;
+            if number.is_some_and(|n| b.as_ref().is_none_or(|b| b.number != n)) {
+                return None;
+            }
+            b.take()
+        })?;
+        let mut data = balloon_data(hwnd, gone.number);
+        // an empty text takes the balloon off the screen (documented for NOTIFYICONDATAW)
+        data.uFlags = NIF_INFO;
+        // SAFETY: changes an icon this window added.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) };
+        // SAFETY: removes an icon this window added.
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const data) };
+        if let Some(icon) = gone.icon {
+            free_icon(icon);
+        }
+        Some(gone)
+    }
+
+    /// A message of the balloon's icon: a click activates the notification; once the
+    /// balloon is clicked, closed or timed out its icon goes away.
+    fn balloon_message(number: u16, event: u32) {
+        match event {
+            NIN_BALLOONUSERCLICK => {
+                if let Some(b) = remove_balloon(Some(number)) {
+                    b.results.push(PlatformEvent::NotificationActivated {
+                        id: b.id,
+                        action: u32::MAX,
+                    });
+                    (b.wake)();
+                }
+            }
+            NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => {
+                remove_balloon(Some(number));
+            }
+            _ => {}
+        }
+    }
+
     /// Removes every tray icon of this thread and forgets where their events went (the
     /// context ends).
     pub(in crate::platform) fn clear() {
+        remove_balloon(None);
         let ids: Vec<u32> = SHELL.with_borrow(|cell| {
             cell.as_ref()
                 .map_or_else(Vec::new, |s| s.trays.keys().copied().collect())
@@ -597,6 +736,10 @@ mod windows_impl {
             word(lparam.0.cast_unsigned(), 0),
             word(lparam.0.cast_unsigned(), 16),
         );
+        if number >= BALLOON_FIRST {
+            balloon_message(number, u32::from(event));
+            return;
+        }
         // signed 16-bit screen coordinates
         let at = POINT {
             x: i32::from(word(wparam.0, 0).cast_signed()),

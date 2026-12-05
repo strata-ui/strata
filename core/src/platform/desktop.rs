@@ -173,8 +173,10 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
-        // tray icons go with the context
+        // tray icons go with the context; toasts stay, but nobody listens to them any more
         super::shell::clear();
+        #[cfg(target_os = "windows")]
+        super::notifications::clear();
         // windows close before the event loop goes back for the next context
         self.state.windows.clear();
         self.state.ids.clear();
@@ -203,9 +205,9 @@ impl Backend for Desktop {
         // feature bits: 0 multiple windows, 1 position (not Wayland), 26 full screen,
         // 27 always on top, 28 transparent windows
         let position = if wayland { 0 } else { 1 << 1 };
-        // bits 6 tray and 9 app badge: Windows has the code (spec 17.5)
+        // bits 6 tray, 7 notifications and 9 app badge: Windows has the code (spec 17.5)
         let shell = if cfg!(target_os = "windows") {
-            (1 << 6) | (1 << 9)
+            (1 << 6) | (1 << 7) | (1 << 9)
         } else {
             0
         };
@@ -983,7 +985,9 @@ impl State {
             | ServiceOp::Tray(..)
             | ServiceOp::TrayRemove(_)
             | ServiceOp::Badge(..)
-            | ServiceOp::RecentDocuments(_) => 0,
+            | ServiceOp::RecentDocuments(_)
+            | ServiceOp::Notify(..)
+            | ServiceOp::NotifyWithdraw(_) => 0,
         };
         let hwnd = self.windows.get(&window).and_then(|native| {
             use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};

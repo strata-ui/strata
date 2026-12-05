@@ -73,8 +73,9 @@ accesskit_winit = "0.34.2"
 # version accesskit_winit already uses
 accesskit_windows = "0.35.2"
 # only for the checks before AccessKit subclasses a host window (owner thread, visibility, an
-# adapter already there); the version accesskit_windows already pulls in
-windows = { version = "0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+# adapter already there), and WinRT toasts (spec 17.5 notifications); the version
+# accesskit_windows already pulls in
+windows = { version = "0.62.2", default-features = false, features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 # spec 17.5: the system clipboard (platform module only); spec 01.3 names arboard. Without
 # `image-data`, which would pull a second copy of the image crate
 arboard = { version = "3.7.0", default-features = false }

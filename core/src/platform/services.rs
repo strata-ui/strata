@@ -1,5 +1,5 @@
 //! Platform services (spec 17.5): opening URIs, revealing files, message boxes, file
-//! dialogs and taskbar progress. Dialogs run on a thread of their own, so the frame loop
+//! dialogs, taskbar progress and notifications. Dialogs run on a thread of their own, so the frame loop
 //! keeps going; their result comes back as [`PlatformEvent::DialogResult`].
 //!
 //! Windows has native implementations; elsewhere URIs and files open through the desktop's
@@ -43,6 +43,25 @@ pub struct FileDialogSpec {
     pub filters: Vec<(String, Vec<String>)>,
 }
 
+/// What a notification shows (spec 04.4 `NotificationSpec`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotificationSpec {
+    /// Title.
+    pub title: String,
+    /// The text below it.
+    pub body: String,
+    /// The image of the `icon` resource, if it is one and decoded.
+    pub icon: Option<super::shell::Icon>,
+    /// Flag bit 0: no sound.
+    pub silent: bool,
+    /// Flag bit 1: stays until the user reacts.
+    pub sticky: bool,
+    /// Action labels, at most three.
+    pub actions: Vec<String>,
+    /// The grouping key; empty for none.
+    pub tag: String,
+}
+
 /// A service request from the kernel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceOp {
@@ -65,6 +84,11 @@ pub enum ServiceOp {
     Badge(u32, String),
     /// Local documents newly in `app_recent_documents`.
     RecentDocuments(Vec<String>),
+    /// `NOTIFY`: notification ID, the app's `app_id` (the `AppUserModelID` on Windows, spec
+    /// 28) and what it shows.
+    Notify(u32, String, NotificationSpec),
+    /// `NOTIFY_WITHDRAW`: notification ID.
+    NotifyWithdraw(u32),
 }
 
 /// Results of dialogs finished on their threads, for the next pump.
@@ -197,6 +221,16 @@ pub(super) fn run(
             }
         }
         ServiceOp::RecentDocuments(paths) => super::shell::recent(&paths),
+        ServiceOp::Notify(id, app_id, spec) => {
+            let wake = Mutex::new(wake);
+            let wake: super::shell::Wake = Arc::new(move || {
+                if let Ok(wake) = wake.lock() {
+                    wake();
+                }
+            });
+            super::notifications::show(id, &app_id, &spec, results, wake);
+        }
+        ServiceOp::NotifyWithdraw(id) => super::notifications::withdraw(id),
     }
 }
 

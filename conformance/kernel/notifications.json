@@ -1,0 +1,177 @@
+{
+  "id": "kernel/notifications",
+  "spec": "06-commands.md#69-platform-services",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 7,
+          "a": 0,
+          "b": 0,
+          "data_hex": "280000000500000030000000130000000000000001000000440000000c000000500000000400000053617665640000005468652066696c65207761732073617665642e0001000000040000004f70656e6d61696c"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "280000000500000000000000000000000000000000000000000000000000000000000000000000005361766564000000"
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 8,
+          "a": 0,
+          "b": 0,
+          "data_hex": "280000000500000000000000000000000000000000000000300000002400000000000000000000005361766564000000040000000100000031000000010000003200000001000000330000000100000034000000"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 9,
+          "a": 0,
+          "b": 0,
+          "data_hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 10,
+          "a": 0,
+          "b": 0,
+          "data_hex": "001000000500000000000000000000000000000000000000000000000000000000000000000000005361766564000000"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 98,
+          "node": 7,
+          "a": 0,
+          "b": 0
+        },
+        {
+          "op": "RAW",
+          "opcode": 98,
+          "node": 0,
+          "a": 0,
+          "b": 0
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DIAGNOSTIC",
+      "node": 7,
+      "a": 0,
+      "code": "UNSUPPORTED_ON_PLATFORM"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 0,
+      "a": 0,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 2,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 8,
+      "a": 0,
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 3,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 9,
+      "a": 0,
+      "code": "MALFORMED_DATA"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 4,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 10,
+      "a": 0,
+      "code": "DATA_OUT_OF_RANGE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 5,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 7,
+      "a": 0,
+      "code": "UNSUPPORTED_ON_PLATFORM"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 0,
+      "a": 1,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 6,
+      "b": 1
+    }
+  ]
+}

@@ -199,6 +199,8 @@ pub struct Kernel {
     dnd: dnd::Dnd,
     /// Trays, badge and recent documents as the platform knows them (spec 17.5).
     shell: shell::Shell,
+    /// The app's notifications (spec 17.5).
+    notify: notify::Notifications,
     /// The displays the platform reported last (spec 09.3 `monitors`).
     monitors: Option<Vec<crate::platform::monitors::Monitor>>,
     /// `monitors` queries waiting for the platform's first report.
@@ -289,6 +291,7 @@ impl Kernel {
             renderer,
             dnd: dnd::Dnd::default(),
             shell: shell::Shell::default(),
+            notify: notify::Notifications::default(),
             monitors: None,
             monitor_waiting: Vec::new(),
             windows: BTreeMap::new(),
@@ -750,10 +753,16 @@ impl Kernel {
             opcode::BLUR => self.blur_command(r),
             opcode::OPEN_URI => self.open_uri(batch, r),
             opcode::REVEAL_IN_FILE_MANAGER => self.reveal(batch, r),
-            opcode::TASKBAR_PROGRESS | opcode::MESSAGE_BOX | opcode::FILE_DIALOG => {
+            opcode::TASKBAR_PROGRESS
+            | opcode::MESSAGE_BOX
+            | opcode::FILE_DIALOG
+            | opcode::NOTIFY
+            | opcode::NOTIFY_WITHDRAW => {
                 let info = match r.opcode {
                     opcode::TASKBAR_PROGRESS => self.taskbar_progress(r)?,
                     opcode::MESSAGE_BOX => self.message_box(batch, r)?,
+                    opcode::NOTIFY => self.notify(batch, r)?,
+                    opcode::NOTIFY_WITHDRAW => self.notify_withdraw(r)?,
                     _ => self.file_dialog(batch, r)?,
                 };
                 // spec 06.9: a service this platform lacks is an info diagnostic
@@ -762,9 +771,8 @@ impl Kernel {
                 }
                 Ok(())
             }
-            opcode::NOTIFY | opcode::NOTIFY_WITHDRAW | opcode::HAPTIC => {
-                let name = opcode::name(r.opcode).unwrap_or("service");
-                let d = Self::service_unsupported(&r, name);
+            opcode::HAPTIC => {
+                let d = Self::service_unsupported(&r, "HAPTIC");
                 self.report(st, index, r.opcode, &d);
                 Ok(())
             }
@@ -1448,6 +1456,7 @@ mod instance;
 mod layout_pass;
 mod lint_pass;
 mod menu;
+mod notify;
 mod overlay;
 mod render_pass;
 pub(super) mod resources;
