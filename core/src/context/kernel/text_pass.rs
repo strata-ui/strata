@@ -79,7 +79,8 @@ impl Kernel {
             }
             None => css_families(std::iter::empty()),
         };
-        let size = finite_or(f32_of(self.words(slot, prop::FONT_SIZE)), 14.0).clamp(0.0, 4096.0);
+        let size =
+            finite_or(f32_of(self.scaled_words(slot, prop::FONT_SIZE)), 14.0).clamp(0.0, 4096.0);
         let line_height = self.words(slot, prop::LINE_HEIGHT);
         let line_height = match line_height[1] {
             unit::PX => Some(f32::from_bits(line_height[0])),

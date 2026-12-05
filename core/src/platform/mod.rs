@@ -8,6 +8,7 @@ pub mod clipboard;
 mod headless;
 pub mod monitors;
 pub mod services;
+pub mod settings;
 pub mod shell;
 mod thread_bound;
 
@@ -244,6 +245,8 @@ pub enum PlatformEvent {
         /// The `menu_item` node.
         item: u32,
     },
+    /// The system settings changed (spec 17.1, 08 `SYSTEM_SETTINGS`): all of them, as now.
+    SystemSettings(Box<settings::SystemSettings>),
 }
 
 /// What the IME reports.
@@ -313,6 +316,11 @@ pub struct PlatformUnavailable;
 pub trait Backend: std::fmt::Debug {
     /// Facts for `CAPABILITIES`.
     fn info(&self) -> PlatformInfo;
+    /// The system settings at startup (spec 17.1); later changes arrive as
+    /// [`PlatformEvent::SystemSettings`]. Without platform code, the fixed headless values.
+    fn system_settings(&self) -> settings::SystemSettings {
+        settings::SystemSettings::default()
+    }
     /// A waker for other threads.
     fn waker(&self) -> Waker;
     /// Queues a window operation; it takes effect in the next [`Backend::pump`].

@@ -147,6 +147,10 @@ struct State {
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
     /// The badge (count and text), for windows opened later and buttons made again.
     badge: Option<(u32, String)>,
+    /// The system settings reported last (spec 17.1).
+    settings: super::settings::SystemSettings,
+    /// winit saw the theme change: read the settings again.
+    settings_dirty: bool,
 }
 
 /// Native windows on winit.
@@ -167,6 +171,9 @@ impl Desktop {
             state: State::default(),
         };
         desktop.state.proxy = Some(Arc::clone(&desktop.proxy));
+        // spec 17.1: the values at startup, then every change the system announces
+        desktop.state.settings = super::settings::read();
+        super::settings::watch(desktop.waker());
         Ok(desktop)
     }
 }
@@ -175,6 +182,7 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         // tray icons go with the context
         super::shell::clear();
+        super::settings::unwatch();
         // windows close before the event loop goes back for the next context
         self.state.windows.clear();
         self.state.ids.clear();
@@ -214,6 +222,10 @@ impl Backend for Desktop {
             features: 1 | position | shell | (1 << 26) | (1 << 27) | (1 << 28),
             monitors: true,
         }
+    }
+
+    fn system_settings(&self) -> super::settings::SystemSettings {
+        self.state.settings.clone()
     }
 
     fn waker(&self) -> Waker {
@@ -939,6 +951,22 @@ impl State {
         self.monitors = Some((list, now));
     }
 
+    /// Reports the system settings when the system announced a change and they differ from
+    /// the ones reported last (spec 17.1).
+    fn check_settings(&mut self) {
+        let announced = super::settings::take_changed();
+        if !announced && !std::mem::take(&mut self.settings_dirty) {
+            return;
+        }
+        self.settings_dirty = false;
+        let now = super::settings::read();
+        if now != self.settings {
+            self.settings = now.clone();
+            self.events
+                .push(PlatformEvent::SystemSettings(Box::new(now)));
+        }
+    }
+
     /// The native handle of window `id`.
     fn hwnd_of(&self, id: u32) -> Option<isize> {
         self.windows.get(&id).and_then(|native| {
@@ -1077,6 +1105,7 @@ impl ApplicationHandler for State {
             WindowEvent::Focused(active) => {
                 self.events.push(PlatformEvent::FocusChanged(id, active));
             }
+            WindowEvent::ThemeChanged(_) => self.settings_dirty = true,
             WindowEvent::Occluded(occluded) => self
                 .events
                 .push(PlatformEvent::OcclusionChanged(id, !occluded)),
@@ -1182,6 +1211,7 @@ impl ApplicationHandler for State {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_queued(el);
         self.check_monitors(el);
+        self.check_settings();
         // taskbar buttons made (or made again after explorer restarted) get the badge
         let made = super::shell::take_new_buttons();
         if self.badge.is_some() && !made.is_empty() {

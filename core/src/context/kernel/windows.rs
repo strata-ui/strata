@@ -435,6 +435,10 @@ impl Kernel {
                 self.monitors_reported(list);
                 return;
             }
+            PlatformEvent::SystemSettings(settings) => {
+                self.system_settings_reported(*settings);
+                return;
+            }
             PlatformEvent::Tray {
                 tray,
                 kind,
@@ -522,6 +526,7 @@ impl Kernel {
             | PlatformEvent::A11yAction(..)
             | PlatformEvent::DialogResult { .. }
             | PlatformEvent::Monitors(_)
+            | PlatformEvent::SystemSettings(_)
             | PlatformEvent::Tray { .. }
             | PlatformEvent::TrayMenu { .. } => {
                 return;

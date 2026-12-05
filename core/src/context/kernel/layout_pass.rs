@@ -166,7 +166,10 @@ impl layout::Source for Source<'_> {
 
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.0;
-        k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
+        // `em` lengths follow the scaled font size (spec 17.1)
+        k.nodes
+            .slot(NodeId(id))
+            .map_or([0; 4], |s| k.scaled_words(s, p))
     }
 
     fn scroll_offset(&self, id: u32) -> Option<[f32; 2]> {
@@ -181,6 +184,11 @@ impl layout::Source for Source<'_> {
 impl Kernel {
     /// A property of node `slot` changed (`None`: all of them).
     pub(super) fn layout_touch(&mut self, slot: Slot, p: Option<u16>) {
+        // spec 17.1: text scaling starts or stops for every `font_size`
+        if p == Some(prop::FOLLOW_SYSTEM_SETTINGS) {
+            self.layout_restyle_all();
+            return;
+        }
         // `transparent` picks the clear color of the window (render stage)
         if p == Some(prop::TRANSPARENT) {
             let id = self.nodes.id(slot).0;

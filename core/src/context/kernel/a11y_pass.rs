@@ -40,7 +40,10 @@ impl a11y::Source for Source<'_> {
 
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.kernel;
-        k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
+        // the large text of the contrast check is the size shown (spec 17.1)
+        k.nodes
+            .slot(NodeId(id))
+            .map_or([0; 4], |s| k.scaled_words(s, p))
     }
 
     fn text(&self, id: u32, p: u16) -> String {

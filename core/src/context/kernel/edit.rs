@@ -25,18 +25,8 @@ const UNDO_STEPS: usize = 100;
 /// Typing pauses longer than this end an undo step (spec 12.7).
 const TYPING_MS: f64 = 1000.0;
 
-/// Clicks this close in time and place count as double and triple clicks.
-const MULTI_CLICK_MS: f64 = 500.0;
-const MULTI_CLICK_PX: f32 = 4.0;
-
 /// The password mask (spec 12.7).
 const BULLET: char = '\u{2022}';
-
-/// The selection color of `selection_color system`: the one `SYSTEM_SETTINGS` reports.
-const SYSTEM_SELECTION: [f32; 4] = crate::context::platform_info::SELECTION;
-
-/// How long the caret shows and hides (spec 17.1 system settings).
-const CARET_BLINK_MS: f64 = crate::context::platform_info::CARET_BLINK_MS as f64;
 
 /// Logical keys below this are characters; above are named keys (spec 04.5).
 const NAMED_KEYS: u32 = 0x0011_0000;
@@ -146,7 +136,8 @@ impl Kernel {
 
     /// Whether the blinking caret is in its shown half at `now`.
     fn caret_visible(&self, now: f64) -> bool {
-        if CARET_BLINK_MS <= 0.0 {
+        let blink = self.caret_blink_ms();
+        if blink <= 0.0 {
             return true;
         }
         #[expect(
@@ -154,7 +145,7 @@ impl Kernel {
             clippy::cast_sign_loss,
             reason = "a count of blink intervals, non-negative"
         )]
-        let half = ((now - self.inputs.caret_since).max(0.0) / CARET_BLINK_MS) as u64;
+        let half = ((now - self.inputs.caret_since).max(0.0) / blink) as u64;
         half.is_multiple_of(2)
     }
 
@@ -167,7 +158,7 @@ impl Kernel {
 
     /// Whether a focused input's caret blinks.
     pub fn caret_blinking(&self) -> bool {
-        CARET_BLINK_MS > 0.0 && self.focused_input().is_some()
+        self.caret_blink_ms() > 0.0 && self.focused_input().is_some()
     }
 
     /// How many ms until the kernel needs a frame for a timer of its own: the caret's next
@@ -190,11 +181,12 @@ impl Kernel {
             return None;
         }
         let since = (self.now_ms() - self.inputs.caret_since).max(0.0);
-        Some(CARET_BLINK_MS - since % CARET_BLINK_MS)
+        let blink = self.caret_blink_ms();
+        Some(blink - since % blink)
     }
 
     /// The caret of an input that just got focus shows at once.
-    fn caret_restart(&mut self) {
+    pub(super) fn caret_restart(&mut self) {
         self.inputs.caret_since = self.now_ms();
         self.inputs.caret_shown = true;
     }
@@ -912,14 +904,16 @@ impl Kernel {
             at[1] - (content.y - rect.y),
         ];
         let now = self.now_ms();
+        // clicks this close in time and place count as double and triple clicks
+        let (multi_ms, multi_px) = self.double_click();
         match kind {
             host_pointer_kind::DOWN => {
                 let state = self.inputs.map.entry(node).or_default();
                 let count = match state.last_press {
                     Some((t, p, n))
-                        if now - t <= MULTI_CLICK_MS
-                            && (p[0] - at[0]).abs() <= MULTI_CLICK_PX
-                            && (p[1] - at[1]).abs() <= MULTI_CLICK_PX =>
+                        if now - t <= multi_ms
+                            && (p[0] - at[0]).abs() <= multi_px
+                            && (p[1] - at[1]).abs() <= multi_px =>
                     {
                         n % 3 + 1
                     }
@@ -1283,7 +1277,7 @@ impl Kernel {
             scroll_x,
             selection_color: self
                 .color_of(slot, prop::SELECTION_COLOR)
-                .unwrap_or(SYSTEM_SELECTION),
+                .unwrap_or(self.system.highlight),
             caret_color: self
                 .color_of(slot, prop::CARET_COLOR)
                 .unwrap_or(style.color),

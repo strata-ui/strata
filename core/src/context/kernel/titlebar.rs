@@ -28,10 +28,6 @@ const TRAFFIC_LIGHTS: f32 = 78.0;
 /// Resize borders inside a window without a system frame (spec 16.3).
 const RESIZE_BORDER: f32 = 8.0;
 
-/// Two presses on a drag area this close in time and place maximize (spec 16.4).
-const DOUBLE_CLICK_MS: f64 = 500.0;
-const DOUBLE_CLICK_PX: f32 = 4.0;
-
 /// The red of a hovered close button.
 const CLOSE_RED: Color = [0.769, 0.169, 0.110, 1.0];
 
@@ -415,11 +411,13 @@ impl Kernel {
         match (role, input.button) {
             (window_role::DRAG, mouse_button::PRIMARY) => {
                 let now = self.now_ms();
+                // two presses on a drag area this close in time and place maximize (16.4)
+                let (double_ms, double_px) = self.double_click();
                 let chrome = self.chrome.entry(window).or_default();
                 let double = chrome.last_drag.is_some_and(|(t, q)| {
-                    now - t <= DOUBLE_CLICK_MS
-                        && (q[0] - p[0]).abs() <= DOUBLE_CLICK_PX
-                        && (q[1] - p[1]).abs() <= DOUBLE_CLICK_PX
+                    now - t <= double_ms
+                        && (q[0] - p[0]).abs() <= double_px
+                        && (q[1] - p[1]).abs() <= double_px
                 });
                 if double {
                     chrome.last_drag = None;

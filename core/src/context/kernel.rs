@@ -225,8 +225,8 @@ pub struct Kernel {
     frames: HashMap<u32, crate::render::Frame>,
     /// Transitions and running animations (spec 15).
     animations: animation::Animations,
-    /// The system setting "reduce motion" (spec 15.6, 17.1); no platform reports it yet.
-    reduce_motion: bool,
+    /// The system settings as last reported (spec 17.1).
+    system: crate::platform::settings::SystemSettings,
     /// Focus per window and keyboard state (spec 13.3, 08.5).
     focus: focus::FocusState,
     /// The mouse cursor last shown per window (spec 13.6).
@@ -307,7 +307,7 @@ impl Kernel {
             repaint: BTreeSet::new(),
             frames: HashMap::new(),
             animations: animation::Animations::default(),
-            reduce_motion: false,
+            system: crate::platform::settings::SystemSettings::default(),
             focus: focus::FocusState::default(),
             cursors: crate::nodes::IdMap::default(),
             scroll: scroll::ScrollState::default(),
@@ -336,7 +336,7 @@ impl Kernel {
         caps.data = Some(platform_info::capabilities(self.info, self.renderer));
         self.events.push(caps);
         let mut settings = Event::new(event_type::SYSTEM_SETTINGS);
-        settings.data = Some(platform_info::system_settings());
+        settings.data = Some(platform_info::system_settings(&self.system));
         self.events.push(settings);
     }
 
@@ -1379,7 +1379,9 @@ impl Kernel {
             query_kind::CAPABILITIES => {
                 e.data = Some(platform_info::capabilities(self.info, self.renderer));
             }
-            query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
+            query_kind::SYSTEM_SETTINGS => {
+                e.data = Some(platform_info::system_settings(&self.system));
+            }
             query_kind::CLIPBOARD_READ => self.clipboard_read_query(batch, r, &mut e),
             query_kind::CLIPBOARD_FORMATS => self.clipboard_formats_query(&mut e),
             // spec 09.1: platform queries may take frames; this one waits for the first report
@@ -1455,6 +1457,7 @@ mod scroll;
 mod scroll_input;
 mod services;
 mod shell;
+mod system;
 mod text_pass;
 mod theme;
 mod titlebar;
