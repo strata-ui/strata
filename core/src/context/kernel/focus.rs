@@ -466,6 +466,10 @@ impl Kernel {
         {
             return;
         }
+        // selectable text: Shift+arrow keys and copying (spec 12.5)
+        if self.select_key(window, focused, logical, mods) {
+            return;
+        }
         // a focused template instance's behaviors take their keys like an input does
         if let Some(node) = focused.and_then(|f| self.owning_instance(f))
             && self.behavior_key(node, logical, mods)

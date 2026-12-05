@@ -601,6 +601,9 @@ impl Kernel {
                 // spec 13.3: a press focuses the deepest focusable node on its path
                 if !blocked && input.button == mouse_button::PRIMARY {
                     self.focus_on_press(input.window, &path);
+                    // spec 12.5: a press selects in selectable text and clears the others
+                    let shift = input.modifiers & crate::schema::enums::modifiers::SHIFT != 0;
+                    self.select_press(input.window, hit, input.position, shift);
                     // spec 12.7: a press in an input places the caret or selects
                     if let Some(h) = hit {
                         let at = self.local(h, input.position);

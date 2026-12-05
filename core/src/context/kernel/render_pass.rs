@@ -103,6 +103,10 @@ impl scene::Source for Source<'_> {
         self.kernel.input_view(id, width)
     }
 
+    fn selection(&self, id: u32, width: f32) -> Option<(Vec<[f32; 4]>, scene::Color)> {
+        self.kernel.select_view(id, width)
+    }
+
     fn bytes(&self, id: u32, p: u16) -> Vec<u8> {
         let k = self.kernel;
         let (Some(slot), Some(info)) = (

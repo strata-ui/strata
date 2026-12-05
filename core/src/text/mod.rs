@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 mod editor;
 mod lines;
+mod select;
 
 pub use editor::{Edit, EditView, Editors, Motion};
+pub use select::{Pick, TextSelection};
 
 use parley::editing::Cursor;
 use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};

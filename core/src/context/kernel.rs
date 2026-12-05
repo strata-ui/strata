@@ -1453,6 +1453,7 @@ mod render_pass;
 pub(super) mod resources;
 mod scroll;
 mod scroll_input;
+mod select;
 mod services;
 mod shell;
 mod text_pass;

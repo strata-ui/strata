@@ -1,0 +1,51 @@
+{
+  "id": "render/selectable-text",
+  "spec": "12-text.md#125-selectable-static-text",
+  "note": "Noto Sans at 20 px, content box at 4,8, as in render/text-decoration. A double click selects the word HH, drawn below the glyphs in the opaque red selection_color: x 19 lies between the two H, where no glyph covers. x 40 lies beyond the text and stays white; the second text is not selected.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [64, 72] },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": 4 },
+        { "op": "SET", "node": 1, "prop": "padding_top", "value": 8 },
+        { "op": "SET", "node": 1, "prop": "flex_direction", "value": "column" },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "color", "value": [0, 0, 0.6, 1] },
+        { "op": "SET", "node": 1, "prop": "font_size", "value": 20 },
+        { "op": "SET", "node": 1, "prop": "selection_color", "value": [1, 0, 0, 1] },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "HH" },
+        { "op": "SET", "node": 2, "prop": "selectable", "value": true },
+        { "op": "CREATE", "node": 3, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "SET_DATA", "node": 3, "prop": "text", "value": "HH" },
+        { "op": "SET", "node": 3, "prop": "selectable", "value": true },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 10, "y": 20 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 10, "y": 20 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 10, "y": 20 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 10, "y": 20 }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "selectable-text.png",
+    "pixels": [
+      [19, 12, [255, 0, 0, 255]],
+      [19, 27, [255, 0, 0, 255]],
+      [40, 20, [255, 255, 255, 255]],
+      [19, 48, [255, 255, 255, 255]]
+    ]
+  }
+}

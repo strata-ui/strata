@@ -33,7 +33,7 @@ const MULTI_CLICK_PX: f32 = 4.0;
 const BULLET: char = '\u{2022}';
 
 /// The selection color of `selection_color system`: the one `SYSTEM_SETTINGS` reports.
-const SYSTEM_SELECTION: [f32; 4] = crate::context::platform_info::SELECTION;
+pub(super) const SYSTEM_SELECTION: [f32; 4] = crate::context::platform_info::SELECTION;
 
 /// How long the caret shows and hides (spec 17.1 system settings).
 const CARET_BLINK_MS: f64 = crate::context::platform_info::CARET_BLINK_MS as f64;
@@ -92,6 +92,25 @@ pub(super) struct Inputs {
     caret_shown: bool,
     /// `SUBMIT` waiting for the frame's events.
     submits: Vec<u32>,
+    /// Selections of selectable `text` nodes (spec 12.5).
+    pub(super) texts: IdMap<u32, super::select::Selected>,
+}
+
+/// The click count of a press at `at` and `now` after the press `last`: double and triple
+/// clicks need the same place and a short time; a fourth click starts over.
+pub(super) fn click_count(last: &mut Option<(f64, [f32; 2], u32)>, now: f64, at: [f32; 2]) -> u32 {
+    let count = match *last {
+        Some((t, p, n))
+            if now - t <= MULTI_CLICK_MS
+                && (p[0] - at[0]).abs() <= MULTI_CLICK_PX
+                && (p[1] - at[1]).abs() <= MULTI_CLICK_PX =>
+        {
+            n % 3 + 1
+        }
+        _ => 1,
+    };
+    *last = Some((now, at, count));
+    count
 }
 
 /// Code points of `s`.
@@ -610,24 +629,7 @@ impl Kernel {
         let shift = mods & modifiers::SHIFT != 0;
         let has = |m: u32| mods & m != 0;
         let read_only = self.words(slot, prop::READ_ONLY)[0] != 0;
-        let mv = |m: Motion| Edit::Move(m, shift);
-        let op = match logical {
-            key::LEFT if apple && has(modifiers::META) => Some(mv(Motion::LineStart)),
-            key::RIGHT if apple && has(modifiers::META) => Some(mv(Motion::LineEnd)),
-            key::UP if apple && has(modifiers::META) => Some(mv(Motion::TextStart)),
-            key::DOWN if apple && has(modifiers::META) => Some(mv(Motion::TextEnd)),
-            key::LEFT if has(word) => Some(mv(Motion::WordLeft)),
-            key::RIGHT if has(word) => Some(mv(Motion::WordRight)),
-            key::LEFT => Some(mv(Motion::Left)),
-            key::RIGHT => Some(mv(Motion::Right)),
-            key::UP => Some(mv(Motion::Up)),
-            key::DOWN => Some(mv(Motion::Down)),
-            key::HOME if has(modifiers::CTRL) => Some(mv(Motion::TextStart)),
-            key::END if has(modifiers::CTRL) => Some(mv(Motion::TextEnd)),
-            key::HOME => Some(mv(Motion::LineStart)),
-            key::END => Some(mv(Motion::LineEnd)),
-            _ => None,
-        };
+        let op = self.key_motion(logical, mods).map(|m| Edit::Move(m, shift));
         if let Some(op) = op {
             self.input_apply(slot, op, Kind::Discrete, "");
             self.input_moved(node);
@@ -703,6 +705,34 @@ impl Kernel {
             }
             _ => false,
         }
+    }
+
+    /// The caret motion of a key with the usual platform modifiers (spec 12.7), if any.
+    pub(super) fn key_motion(&self, logical: u32, mods: u32) -> Option<Motion> {
+        let apple = matches!(self.info.platform, platform::MACOS | platform::IOS);
+        let word = if apple {
+            modifiers::ALT
+        } else {
+            modifiers::CTRL
+        };
+        let has = |m: u32| mods & m != 0;
+        Some(match logical {
+            key::LEFT if apple && has(modifiers::META) => Motion::LineStart,
+            key::RIGHT if apple && has(modifiers::META) => Motion::LineEnd,
+            key::UP if apple && has(modifiers::META) => Motion::TextStart,
+            key::DOWN if apple && has(modifiers::META) => Motion::TextEnd,
+            key::LEFT if has(word) => Motion::WordLeft,
+            key::RIGHT if has(word) => Motion::WordRight,
+            key::LEFT => Motion::Left,
+            key::RIGHT => Motion::Right,
+            key::UP => Motion::Up,
+            key::DOWN => Motion::Down,
+            key::HOME if has(modifiers::CTRL) => Motion::TextStart,
+            key::END if has(modifiers::CTRL) => Motion::TextEnd,
+            key::HOME => Motion::LineStart,
+            key::END => Motion::LineEnd,
+            _ => return None,
+        })
     }
 
     fn input_enter(&mut self, slot: Slot, node: u32, primary: bool) -> bool {
@@ -915,17 +945,7 @@ impl Kernel {
         match kind {
             host_pointer_kind::DOWN => {
                 let state = self.inputs.map.entry(node).or_default();
-                let count = match state.last_press {
-                    Some((t, p, n))
-                        if now - t <= MULTI_CLICK_MS
-                            && (p[0] - at[0]).abs() <= MULTI_CLICK_PX
-                            && (p[1] - at[1]).abs() <= MULTI_CLICK_PX =>
-                    {
-                        n % 3 + 1
-                    }
-                    _ => 1,
-                };
-                state.last_press = Some((now, at, count));
+                let count = click_count(&mut state.last_press, now, at);
                 state.dragging = true;
                 let op = match count {
                     2 => Edit::WordAt(point),
@@ -972,6 +992,8 @@ impl Kernel {
                 s.dragging = false;
             }
         }
+        // a selection of static text follows the same pointer (spec 12.5)
+        self.select_drag(window, position, kind);
     }
 
     /// Focus by keyboard selects everything with `select_on_focus` (spec 07, Input group).
@@ -1106,6 +1128,8 @@ impl Kernel {
     /// input (spec 12.7); also keeps the caret of single-line inputs in view.
     pub(super) fn input_events(&mut self) {
         self.input_changes();
+        // selectable text reports its selection the same way (spec 12.5)
+        self.select_events();
         // after the content it submits (spec 12.7)
         for node in std::mem::take(&mut self.inputs.submits) {
             let mut e = Event::new(event_type::SUBMIT);
@@ -1308,7 +1332,7 @@ impl Kernel {
     }
 
     /// A color property; `None` while it is `system` (spec 07).
-    fn color_of(&self, slot: Slot, id: u16) -> Option<[f32; 4]> {
+    pub(super) fn color_of(&self, slot: Slot, id: u16) -> Option<[f32; 4]> {
         let words = match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
             Some(Resolved::Set(Value::Fixed(w))) => *w,
             Some(Resolved::Default(DefaultValue::Fixed(w))) => w,
@@ -1327,6 +1351,7 @@ impl Kernel {
     /// Forgets a destroyed node.
     pub(super) fn input_removed(&mut self, id: u32) {
         self.inputs.map.remove(&id);
+        self.inputs.texts.remove(&id);
         self.inputs.submits.retain(|n| *n != id);
     }
 

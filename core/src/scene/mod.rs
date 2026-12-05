@@ -53,6 +53,12 @@ pub trait Source {
         let _ = (id, width);
         None
     }
+    /// The selection of a selectable `text` node laid out at `width` (spec 12.5): rectangles
+    /// relative to the content box and their color; `None` without one.
+    fn selection(&self, id: u32, width: f32) -> Option<(Vec<[f32; 4]>, Color)> {
+        let _ = (id, width);
+        None
+    }
     /// Debug outlines of a node (`DEBUG_SET` bits 0 and 4, spec 06): color and width each,
     /// drawn after its children within its transform and its parent's clip. `depth` counts
     /// from the scene's root.
@@ -774,6 +780,24 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         {
             items.extend(input_items(content, input));
         } else if let Some(content) = src.content(id) {
+            // spec 12.5: the selection lies below the text
+            if let Some((rects, fill)) = src.selection(id, content.width)
+                && fill[3] > 0.0
+            {
+                items.extend(rects.into_iter().map(|[x, y, width, height]| {
+                    let rect = Rect {
+                        x: content.x + x,
+                        y: content.y + y,
+                        width,
+                        height,
+                    };
+                    let shape = Shape {
+                        rect,
+                        radii: [[0.0; 2]; 4],
+                    };
+                    Item::Fill(shape, fill)
+                }));
+            }
             let runs = src.glyphs(id, content.width);
             // underline and overline lie below the glyphs, line-through above them (CSS)
             let (above, below): (Vec<_>, Vec<_>) = src
