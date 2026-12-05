@@ -1,0 +1,25 @@
+# Package metadata of `strata-ui-core` (spec 23.6, 28): the Python binding over the Strata core.
+# Not published yet: the wheels with the native library per platform (spec 28) and the split
+# of layer 2 into `strata-ui` are still open (docs/implementation-status.md).
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "strata-ui-core"
+version = "0.1.0"
+description = "Strata for Python: layers 0 and 1 generated from the schema, over the native core."
+requires-python = ">=3.10"
+license = "MIT OR Apache-2.0"
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Python :: Implementation :: PyPy",
+  "Typing :: Typed",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["strata"]

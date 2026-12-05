@@ -57,9 +57,10 @@ class Context:
         config.app_name = app_name.encode()
         self._handle = ctypes.c_void_p()
         code = self._lib.strata_init(ctypes.byref(config), ctypes.byref(self._handle))
+        if code == ffi.UNSUPPORTED_VERSION:
+            raise ffi.VersionError(ffi.error_text("strata_init", code))
         if code != 0:
-            msg = f"strata_init failed with {code}"
-            raise StrataError(msg)
+            raise StrataError(ffi.error_text("strata_init", code))
         self._events = ctypes.create_string_buffer(_EVENT_BUFFER)
         self._written = ctypes.c_size_t()
 
@@ -77,9 +78,10 @@ class Context:
         """Queues a batch (any thread)."""
         data = batch.finish()
         code = self._lib.strata_submit(self._handle, data, len(data))
+        if code == ffi.UNSUPPORTED_VERSION:
+            raise ffi.VersionError(ffi.error_text("strata_submit", code))
         if code != 0:
-            msg = f"strata_submit failed with {code}"
-            raise StrataError(msg)
+            raise StrataError(ffi.error_text("strata_submit", code))
 
     def frame(self, timeout_ms: int = -1) -> list[Event]:
         """Runs a frame and returns its events (`-1` waits for at least one).
@@ -98,8 +100,7 @@ class Context:
                 timeout_ms = 0
                 continue
             if code < 0:
-                msg = f"strata_frame failed with {code}"
-                raise StrataError(msg)
+                raise StrataError(ffi.error_text("strata_frame", code))
             flags, batch = read_events(ctypes.string_at(events, self._written.value))
             decoded += batch
             if not flags & _MORE:

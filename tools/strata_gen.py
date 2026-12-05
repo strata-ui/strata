@@ -20,10 +20,13 @@ import pathlib
 import sys
 import tomllib
 from dataclasses import dataclass
+from typing import cast
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import schema_tool
+import strata_gen_py
+import strata_gen_py_formats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "schema" / "strata.schema.toml"
@@ -88,6 +91,16 @@ class Model:
         ]
 
 
+def app_id_range(m: Model) -> tuple[int, int]:
+    """First and last ID the app may give nodes and resources (spec 05.2)."""
+    found = m.meta["app_id_range"]
+    words = [int(str(w)) for w in cast("list[object]", found)] if isinstance(found, list) else []
+    if len(words) != 2:  # noqa: PLR2004 - first and last
+        msg = "meta.app_id_range must be [first, last]"
+        raise schema_tool.SchemaError(msg)
+    return words[0], words[1]
+
+
 def load_model() -> Model:
     """Reads the schema and its meta table."""
     text = SCHEMA.read_text(encoding="utf-8")
@@ -144,12 +157,16 @@ import sys
 from array import array
 from typing import TYPE_CHECKING
 
-from strata._generated import ids
+from strata._generated import formats, ids
+from strata._generated.formats import string_list
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
+
+__all__ = ["Batch", "bulk_entries", "string_list"]
 
 _REC = struct.Struct("<HHIIIIIII")
+_HEADS = struct.Struct("<HH28x")
 _HEAD = struct.Struct("<4sHHIIIIII")
 _V = {
     "fIII": struct.Struct("<HHIIIfIII"),
@@ -167,17 +184,6 @@ _WORD = 4
 if array("I").itemsize != _WORD:  # pragma: no cover - every CPython platform in use
     msg = "array('I') must hold 32-bit words"
     raise ImportError(msg)
-
-
-def string_list(items: Iterable[str]) -> bytes:
-    \"\"\"Encodes a StringList (spec 04.4).\"\"\"
-    parts = list(items)
-    out = bytearray(struct.pack("<I", len(parts)))
-    for text in parts:
-        raw = text.encode()
-        out += struct.pack("<I", len(raw)) + raw
-        out += b"\\0" * (-len(out) % 4)
-    return bytes(out)
 
 
 def _bits(values: Sequence[float]) -> array[int]:
@@ -253,6 +259,10 @@ class Batch:
         self._data += raw
         self._data += b"\\0" * (-len(self._data) % 4)
         return offset, len(raw)
+
+    def commands(self) -> list[tuple[int, int]]:
+        \"\"\"Opcode and property ID of every record so far, in order (spec 24.2).\"\"\"
+        return list(_HEADS.iter_unpack(self._records))
 
     def set_bulk_raw(self, prop: int, count: int, entries: bytes, *, state: int = 0) -> Batch:
         \"\"\"`SET_BULK` with ready BulkEntries.\"\"\"
@@ -394,7 +404,10 @@ def py_ids(m: Model) -> str:
     out.append(f"EVENT_MAGIC = {str(meta['event_magic']).encode()!r}")
     out.append(f"HEADER_SIZE = {meta['header_size']}")
     out.append(f"RECORD_SIZE = {meta['record_size']}")
-    out.append(f"APP_NODE_ID = 0x{int(str(meta['app_node_id'])):08X}\n")
+    out.append(f"APP_NODE_ID = 0x{int(str(meta['app_node_id'])):08X}")
+    first, last = app_id_range(m)
+    out.append(f"APP_ID_FIRST = 0x{first:08X}")
+    out.append(f"APP_ID_LAST = 0x{last:08X}\n")
     for name, enum in sorted(m.schema.enums.items()):
         cls = ENUM_RENAMES.get(name, name)
         base = "IntFlag" if enum.flags else "IntEnum"
@@ -458,16 +471,20 @@ def py_writer(m: Model) -> str:
         doc = "\n".join(py_doc(f"`{name}`: {sentence(p.fields.get('doc', ''))}", f"set_{name}", p))
         if kind in ("string", "data"):
             hint = "str | bytes" if kind == "string" else "bytes"
-            if type_ == "data:StringList":
-                hint = "Iterable[str] | bytes"
+            encoder = strata_gen_py_formats.SETTER_FORMATS.get(type_)
+            if encoder is not None:
+                hint = f"{encoder[0]} | bytes"
             out.append(
                 f"\n    def set_{name}(self, node: int, value: {hint}, *, state: int = 0) -> Batch:"
             )
             out.append(doc)
-            if type_ == "data:StringList":
-                out.append("        if not isinstance(value, (bytes, bytearray)):")
-                out.append("            value = string_list(value)")
-            out.append("        offset, length = self.data(value)")
+            if encoder is not None:
+                out.append("        if isinstance(value, bytes):")
+                out.append("            offset, length = self.data(value)")
+                out.append("        else:")
+                out.append(f"            offset, length = formats.{encoder[1]}(self, value)")
+            else:
+                out.append("        offset, length = self.data(value)")
             out.append(
                 f"        return self.record(_SET_DATA, 0x{p.id:04X}, node, 0, state, "
                 "(offset, length, 0, 0))"
@@ -502,6 +519,8 @@ from strata._generated import ids
 _HEAD = struct.Struct("<4sHHIIIIII")
 _REC = struct.Struct("<HHIIIIIII")
 _F32 = struct.Struct("<4f")
+_F32_1 = struct.Struct("<f")
+_U32_1 = struct.Struct("<I")
 
 
 class ReadError(ValueError):
@@ -510,7 +529,11 @@ class ReadError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Event:
-    """An event; `data` holds the bytes its DataRef points to, copied from the buffer."""
+    """An event; `data` holds the bytes its DataRef points to, copied from the buffer.
+
+    `read_events` returns the subclass of the event type (`TextChanged`, spec 23.5) with
+    the named fields of the schema as properties; unknown types stay `Event`.
+    """
 
     type: int
     sub: int
@@ -543,7 +566,8 @@ def py_reader(m: Model) -> str:
     out.append(f"\n_DATA_ALWAYS = frozenset({{{', '.join(f'0x{t:04X}' for t in always)}}})")
     out.append(f"_DATA_QUERIES = frozenset({{{', '.join(str(q) for q in m.data_queries())}}})")
     query_result = next(e.id for e in m.schema.entries("events") if e.name == "QUERY_RESULT")
-    out.append(f"_QUERY_RESULT = 0x{query_result:04X}\n")
+    out.append(f"_QUERY_RESULT = 0x{query_result:04X}")
+    out.append(strata_gen_py.py_events(m.schema))
     out.append('''
 
 def read_events(buffer: bytes) -> tuple[int, list[Event]]:
@@ -574,7 +598,8 @@ def read_events(buffer: bytes) -> tuple[int, list[Event]]:
                 msg = f"event {i}: DataRef outside the data area"
                 raise ReadError(msg)
             data = bytes(area[start : start + size]) if size else b""
-        events.append(Event(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
+        cls = _CLASSES.get(ty, Event)
+        events.append(cls(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
     return flags, events
 ''')
     return "\n".join(out)
@@ -590,6 +615,59 @@ import os
 import sys
 
 from strata._generated import ids
+
+# spec 24.1: the return codes of the C functions (defined in the spec, not in the schema)
+RETURN_CODES = {
+    -1: "STRATA_E_INVALID_ARGUMENT",
+    -2: "STRATA_E_BAD_MAGIC",
+    -3: "STRATA_E_UNSUPPORTED_VERSION",
+    -4: "STRATA_E_MALFORMED_BUFFER",
+    -5: "STRATA_E_NOT_UI_THREAD",
+    -6: "STRATA_E_SHUT_DOWN",
+    -7: "STRATA_E_PLATFORM",
+    -8: "STRATA_E_OUT_OF_MEMORY",
+    -9: "STRATA_E_GPU_UNAVAILABLE",
+    -10: "STRATA_E_ALREADY_INITIALIZED",
+    -11: "STRATA_E_INTERNAL",
+}
+UNSUPPORTED_VERSION = -3
+
+
+class VersionError(RuntimeError):
+    """Core and binding do not fit together (spec 25.2, 25.4)."""
+
+
+def error_text(function: str, code: int) -> str:
+    """A message for a negative return code (spec 24.1)."""
+    name = RETURN_CODES.get(code, "an unknown error")
+    if code == UNSUPPORTED_VERSION:
+        return (
+            f"{function} returned {name} ({code}): the core does not support buffer format "
+            f"{ids.FORMAT_VERSION} or ABI {ids.ABI_VERSION} of this binding (schema "
+            f"{ids.SCHEMA_VERSION}); install matching versions of the core and the binding"
+        )
+    return f"{function} returned {name} ({code})"
+
+
+def _prerelease(version: str) -> bool:
+    return "-" in version or version.startswith("0.")
+
+
+def check_schema_version(found: str, where: str) -> None:
+    """Checks the schema version a core or host reports (spec 25.4).
+
+    Before 1.0 both sides need exactly the same schema version; from 1.0 on the major
+    versions must match.
+    """
+    ours = ids.SCHEMA_VERSION
+    if found == ours:
+        return
+    if _prerelease(ours) or _prerelease(found) or found.split(".", maxsplit=1)[0] != ours.split(".", maxsplit=1)[0]:
+        msg = (
+            f"{where} uses schema {found}, this binding schema {ours}; before 1.0 core and "
+            "binding need exactly the same schema version (spec 25.4)"
+        )
+        raise VersionError(msg)
 
 
 class StrataConfig(ctypes.Structure):
@@ -624,8 +702,13 @@ def load(path: str | None = None) -> ctypes.CDLL:
     lib.strata_abi_version.restype = ctypes.c_uint32
     found = lib.strata_abi_version()
     if found != ids.ABI_VERSION:
-        msg = f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
-        raise RuntimeError(msg)
+        msg = (
+            f"the Strata core {path or os.environ.get('STRATA_LIBRARY') or _default_name()} "
+            f"has ABI version {found}, but this binding (schema {ids.SCHEMA_VERSION}) needs "
+            f"ABI version {ids.ABI_VERSION}; install matching versions of the core and the "
+            "binding (spec 25.2)"
+        )
+        raise VersionError(msg)
     lib.strata_init.argtypes = [ctypes.POINTER(StrataConfig), ctypes.POINTER(ctypes.c_void_p)]
     lib.strata_init.restype = ctypes.c_int32
     lib.strata_submit.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
@@ -652,6 +735,7 @@ def py_files(m: Model) -> dict[str, str]:
         "writer.py": py_writer(m),
         "reader.py": py_reader(m),
         "ffi.py": m.header("#") + PY_FFI,
+        **strata_gen_py.files(m.header("#")),
     }
 
 

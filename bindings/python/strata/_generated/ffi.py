@@ -11,6 +11,59 @@ import sys
 
 from strata._generated import ids
 
+# spec 24.1: the return codes of the C functions (defined in the spec, not in the schema)
+RETURN_CODES = {
+    -1: "STRATA_E_INVALID_ARGUMENT",
+    -2: "STRATA_E_BAD_MAGIC",
+    -3: "STRATA_E_UNSUPPORTED_VERSION",
+    -4: "STRATA_E_MALFORMED_BUFFER",
+    -5: "STRATA_E_NOT_UI_THREAD",
+    -6: "STRATA_E_SHUT_DOWN",
+    -7: "STRATA_E_PLATFORM",
+    -8: "STRATA_E_OUT_OF_MEMORY",
+    -9: "STRATA_E_GPU_UNAVAILABLE",
+    -10: "STRATA_E_ALREADY_INITIALIZED",
+    -11: "STRATA_E_INTERNAL",
+}
+UNSUPPORTED_VERSION = -3
+
+
+class VersionError(RuntimeError):
+    """Core and binding do not fit together (spec 25.2, 25.4)."""
+
+
+def error_text(function: str, code: int) -> str:
+    """A message for a negative return code (spec 24.1)."""
+    name = RETURN_CODES.get(code, "an unknown error")
+    if code == UNSUPPORTED_VERSION:
+        return (
+            f"{function} returned {name} ({code}): the core does not support buffer format "
+            f"{ids.FORMAT_VERSION} or ABI {ids.ABI_VERSION} of this binding (schema "
+            f"{ids.SCHEMA_VERSION}); install matching versions of the core and the binding"
+        )
+    return f"{function} returned {name} ({code})"
+
+
+def _prerelease(version: str) -> bool:
+    return "-" in version or version.startswith("0.")
+
+
+def check_schema_version(found: str, where: str) -> None:
+    """Checks the schema version a core or host reports (spec 25.4).
+
+    Before 1.0 both sides need exactly the same schema version; from 1.0 on the major
+    versions must match.
+    """
+    ours = ids.SCHEMA_VERSION
+    if found == ours:
+        return
+    if _prerelease(ours) or _prerelease(found) or found.split(".", maxsplit=1)[0] != ours.split(".", maxsplit=1)[0]:
+        msg = (
+            f"{where} uses schema {found}, this binding schema {ours}; before 1.0 core and "
+            "binding need exactly the same schema version (spec 25.4)"
+        )
+        raise VersionError(msg)
+
 
 class StrataConfig(ctypes.Structure):
     """`StrataConfig` of spec 02.1."""
@@ -44,8 +97,13 @@ def load(path: str | None = None) -> ctypes.CDLL:
     lib.strata_abi_version.restype = ctypes.c_uint32
     found = lib.strata_abi_version()
     if found != ids.ABI_VERSION:
-        msg = f"the Strata core has ABI version {found}, this binding needs {ids.ABI_VERSION}"
-        raise RuntimeError(msg)
+        msg = (
+            f"the Strata core {path or os.environ.get('STRATA_LIBRARY') or _default_name()} "
+            f"has ABI version {found}, but this binding (schema {ids.SCHEMA_VERSION}) needs "
+            f"ABI version {ids.ABI_VERSION}; install matching versions of the core and the "
+            "binding (spec 25.2)"
+        )
+        raise VersionError(msg)
     lib.strata_init.argtypes = [ctypes.POINTER(StrataConfig), ctypes.POINTER(ctypes.c_void_p)]
     lib.strata_init.restype = ctypes.c_int32
     lib.strata_submit.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]

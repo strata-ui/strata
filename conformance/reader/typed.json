@@ -1,0 +1,134 @@
+{
+  "id": "reader/typed",
+  "spec": "23-bindings.md#233-requirements-for-layers-0-and-1",
+  "buffer": "typed.bin",
+  "flags": 0,
+  "events": [
+    {
+      "type": "POINTER_DOWN",
+      "sub": 513,
+      "node": 4,
+      "a": 7,
+      "b": 3,
+      "v": [1069547520, 1073741824, 1093140480, 1101004800],
+      "data": null,
+      "fields": {
+        "pointer_type": 2,
+        "button": 1,
+        "pointer_id": 7,
+        "modifiers": 3,
+        "local": [1.5, 2.0],
+        "window": [10.5, 20.0]
+      }
+    },
+    {
+      "type": "KEY_DOWN",
+      "sub": 1,
+      "node": 4,
+      "a": 97,
+      "b": 16,
+      "v": [30, 1, 0, 0],
+      "data": null,
+      "fields": {
+        "repeat": 1,
+        "logical_key": 97,
+        "modifiers": 16,
+        "physical_code": 30,
+        "location": 1
+      }
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "sub": 0,
+      "node": 9,
+      "a": 0,
+      "b": 0,
+      "v": [0, 0, 0, 7],
+      "data": "4772c3bcc39f65",
+      "fields": {
+        "text": "Grüße"
+      }
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "sub": 0,
+      "node": 1,
+      "a": 0,
+      "b": 0,
+      "v": [1145569280, 1142292480, 1069547520, 0],
+      "data": null,
+      "fields": {
+        "size": [800.0, 600.0],
+        "scale_factor": 1.5
+      }
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "sub": 1,
+      "node": 3,
+      "a": 4,
+      "b": 5,
+      "v": [12, 16, 8, 16],
+      "data": "756e6b6e6f776e2070726f7065727479",
+      "fields": {
+        "severity": 1,
+        "command_index": 4,
+        "diagnostic_code": 5,
+        "batch_id": 12,
+        "opcode": 16,
+        "message": "unknown property"
+      }
+    },
+    {
+      "type": "OPEN_URLS",
+      "sub": 0,
+      "node": 0,
+      "a": 0,
+      "b": 0,
+      "v": [0, 0, 24, 44],
+      "data": "020000000d00000066696c653a2f2f2f612e7478740000000d0000007374726174613a2f2f6f70656e000000",
+      "fields": {
+        "urls": ["file:///a.txt", "strata://open"]
+      }
+    },
+    {
+      "type": "FRAME",
+      "sub": 0,
+      "node": 1,
+      "a": 2,
+      "b": 1,
+      "v": [1099169792, 99, 0, 0],
+      "data": null,
+      "fields": {
+        "timestamp_us": 4294967298,
+        "frame_time_ms": 16.5,
+        "frame_number": 99
+      }
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "sub": 0,
+      "node": 9,
+      "a": 2,
+      "b": 5,
+      "v": [0, 0, 0, 0],
+      "data": null,
+      "fields": {
+        "start": 2,
+        "end": 5
+      }
+    },
+    {
+      "type": "LAYOUT",
+      "sub": 0,
+      "node": 4,
+      "a": 0,
+      "b": 0,
+      "v": [1065353216, 1073741824, 1077936128, 1082130432],
+      "data": null,
+      "fields": {
+        "rect": [1.0, 2.0, 3.0, 4.0]
+      }
+    }
+  ]
+}

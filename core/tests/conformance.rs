@@ -905,6 +905,11 @@ fn encode(batch: &Json) -> Vec<u8> {
 #[test]
 fn writer() {
     for (path, case) in cases("writer") {
+        // the neutral operations here encode no sub-format values; the bytes of such a case
+        // are checked by the bindings and against the kernel (`kernel/subformats-accepted`)
+        if case.get("requires").is_some() {
+            continue;
+        }
         let expected = std::fs::read(path.with_extension("bin")).unwrap();
         assert_eq!(encode(&case), expected, "{}", case["id"]);
     }
@@ -1095,10 +1100,7 @@ fn run(part: &str) {
         // every batch is applied in its own frame, so platform reports follow their batch
         let mut events = Vec::new();
         for batch in case["batches"].as_array().unwrap() {
-            let bytes = match batch.get("hex") {
-                Some(h) => hex(h.as_str().unwrap()),
-                None => encode(batch),
-            };
+            let bytes = batch_bytes(batch);
             let result = ctx.submit(&bytes).map_err(strata::Error::code);
             let want = batch.get("submit").and_then(Json::as_i64).unwrap_or(0);
             assert_eq!(
@@ -1194,6 +1196,18 @@ fn check_image(ctx: &Context, id: &str, image: &Json) {
     );
 }
 
+/// The bytes of one batch of a case: `hex`, a `bin` file of the suite (a path relative to
+/// `conformance/`, e.g. a buffer a binding's writer must produce) or neutral operations.
+fn batch_bytes(batch: &Json) -> Vec<u8> {
+    if let Some(h) = batch.get("hex") {
+        return hex(h.as_str().unwrap());
+    }
+    if let Some(file) = batch.get("bin") {
+        return std::fs::read(root().join(file.as_str().unwrap())).unwrap();
+    }
+    encode(batch)
+}
+
 fn hex(text: &str) -> Vec<u8> {
     let digits: Vec<u8> = text.bytes().filter(u8::is_ascii_hexdigit).collect();
     digits
@@ -1222,10 +1236,7 @@ fn fuzz_seeds() {
         for (path, case) in cases(part) {
             let mut bytes = Vec::new();
             for batch in case["batches"].as_array().unwrap() {
-                bytes.extend(match batch.get("hex") {
-                    Some(h) => hex(h.as_str().unwrap()),
-                    None => encode(batch),
-                });
+                bytes.extend(batch_bytes(batch));
             }
             let name = path.file_stem().unwrap().to_string_lossy();
             std::fs::write(buffer.join(format!("{part}-{name}.bin")), bytes).unwrap();

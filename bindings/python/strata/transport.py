@@ -17,9 +17,9 @@ import socket
 import struct
 import subprocess
 import threading
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, cast
 
-from strata._generated import ids
+from strata._generated import ffi, ids
 from strata._generated.reader import read_events
 from strata.app import HEADLESS, StrataError
 
@@ -127,6 +127,14 @@ class HostContext:
             reason = ack.get("error") if isinstance(ack, dict) else None
             msg = f"strata-host refused: {reason or 'no HELLO_ACK'}"
             raise StrataError(msg)
+        found = cast("dict[str, object]", ack).get("schema_version")
+        try:
+            # spec 20.3: the host connects anyway and warns; spec 25.4 refuses before 1.0
+            if isinstance(found, str):
+                ffi.check_schema_version(found, "strata-host")
+        except ffi.VersionError:
+            self.close()
+            raise
         if self._socket is not None:
             self._socket.settimeout(None)
         self.warning: str | None = ack.get("warning")

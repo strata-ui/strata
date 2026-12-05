@@ -13,6 +13,8 @@ from strata._generated import ids
 _HEAD = struct.Struct("<4sHHIIIIII")
 _REC = struct.Struct("<HHIIIIIII")
 _F32 = struct.Struct("<4f")
+_F32_1 = struct.Struct("<f")
+_U32_1 = struct.Struct("<I")
 
 
 class ReadError(ValueError):
@@ -21,7 +23,11 @@ class ReadError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Event:
-    """An event; `data` holds the bytes its DataRef points to, copied from the buffer."""
+    """An event; `data` holds the bytes its DataRef points to, copied from the buffer.
+
+    `read_events` returns the subclass of the event type (`TextChanged`, spec 23.5) with
+    the named fields of the schema as properties; unknown types stay `Event`.
+    """
 
     type: int
     sub: int
@@ -48,6 +54,1091 @@ class Event:
 _DATA_ALWAYS = frozenset({0x0002, 0x0003, 0x0008, 0x0009, 0x000A, 0x000C, 0x000D, 0x0016, 0x0032, 0x0048, 0x0050, 0x0053, 0x0061, 0x0064})
 _DATA_QUERIES = frozenset({9, 10, 11, 12, 13, 14, 15, 16, 17})
 _QUERY_RESULT = 0x0006
+
+
+def _f32(word: int) -> float:
+    return _F32_1.unpack(_U32_1.pack(word))[0]
+
+
+def _text(data: bytes | None) -> str:
+    return data.decode(errors="replace") if data else ""
+
+
+def _strings(data: bytes | None) -> list[str]:
+    """Decodes a StringList (spec 04.4); a malformed one raises ReadError."""
+    if not data:
+        return []
+    out: list[str] = []
+    try:
+        (count,) = _U32_1.unpack_from(data)
+        at = 4
+        for _ in range(count):
+            (size,) = _U32_1.unpack_from(data, at)
+            if at + 4 + size > len(data):
+                msg = "StringList entry outside its data"
+                raise ReadError(msg)
+            out.append(data[at + 4 : at + 4 + size].decode(errors="replace"))
+            at += 4 + size + (-size % 4)
+    except struct.error as error:
+        msg = "malformed StringList"
+        raise ReadError(msg) from error
+    return out
+
+
+class BatchApplied(Event):
+    """`BATCH_APPLIED`: A command buffer has been applied completely."""
+
+    __slots__ = ()
+
+    @property
+    def batch_id(self) -> int:
+        """Batch ID."""
+        return self.a
+
+    @property
+    def errors(self) -> int:
+        """Number of errors."""
+        return self.b
+
+
+class Diagnostic(Event):
+    """`DIAGNOSTIC`: Warning or error about a command."""
+
+    __slots__ = ()
+
+    @property
+    def severity(self) -> int:
+        """Severity."""
+        return self.sub
+
+    @property
+    def command_index(self) -> int:
+        """Command index in the buffer."""
+        return self.a
+
+    @property
+    def diagnostic_code(self) -> int:
+        """Diagnostic code."""
+        return self.b
+
+    @property
+    def batch_id(self) -> int:
+        """U32[0] batch ID."""
+        return self.v[0]
+
+    @property
+    def opcode(self) -> int:
+        """U32[1] opcode."""
+        return self.v[1]
+
+    @property
+    def message(self) -> str:
+        """U32[2..3] DataRef to message."""
+        return _text(self.data)
+
+
+class Capabilities(Event):
+    """`CAPABILITIES`: Capabilities of the platform. Sent as the first event after strata_init."""
+
+    __slots__ = ()
+
+
+class Frame(Event):
+    """`FRAME`: Display refresh (only with frame_events)."""
+
+    __slots__ = ()
+
+    @property
+    def timestamp_us(self) -> int:
+        """Timestamp in µs."""
+        return self.a | self.b << 32
+
+    @property
+    def frame_time_ms(self) -> float:
+        """F32[0] time since the last frame in ms."""
+        return _f32(self.v[0])
+
+    @property
+    def frame_number(self) -> int:
+        """U32[1] frame number."""
+        return self.v[1]
+
+
+class MarkReached(Event):
+    """`MARK_REACHED`: Answer to MARK."""
+
+    __slots__ = ()
+
+    @property
+    def marker(self) -> int:
+        """Marker."""
+        return self.a
+
+    @property
+    def batch_id(self) -> int:
+        """Batch ID."""
+        return self.b
+
+
+class QueryResult(Event):
+    """`QUERY_RESULT`: Answer to QUERY."""
+
+    __slots__ = ()
+
+    @property
+    def query_kind(self) -> int:
+        """QueryKind."""
+        return self.sub
+
+    @property
+    def query_status(self) -> int:
+        """QueryStatus."""
+        return self.a
+
+    @property
+    def request_id(self) -> int:
+        """Request ID."""
+        return self.b
+
+
+class ResourceReady(Event):
+    """`RESOURCE_READY`: Resource loaded and ready to use."""
+
+    __slots__ = ()
+
+    @property
+    def natural_size(self) -> tuple[float, float]:
+        """F32[0..1] natural size (images) or 0."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+
+class ResourceFailed(Event):
+    """`RESOURCE_FAILED`: Resource could not be loaded."""
+
+    __slots__ = ()
+
+    @property
+    def diagnostic_code(self) -> int:
+        """Diagnostic code."""
+        return self.b
+
+    @property
+    def message(self) -> str:
+        """U32[2..3] DataRef to message."""
+        return _text(self.data)
+
+
+class TemplateRegistered(Event):
+    """`TEMPLATE_REGISTERED`: Template compiled; parameters and their dynamic property IDs."""
+
+    __slots__ = ()
+
+
+class SystemSettings(Event):
+    """`SYSTEM_SETTINGS`: System settings (light/dark, accent color, contrast, motion, transparency, text size). After startup and on every change."""
+
+    __slots__ = ()
+
+
+class AppLifecycle(Event):
+    """`APP_LIFECYCLE`: Application lifecycle (mostly mobile)."""
+
+    __slots__ = ()
+
+    @property
+    def lifecycle_phase(self) -> int:
+        """LifecyclePhase."""
+        return self.sub
+
+
+class OpenUrls(Event):
+    """`OPEN_URLS`: The app should open files or URLs (double-click on a file, deep link)."""
+
+    __slots__ = ()
+
+    @property
+    def urls(self) -> list[str]:
+        """StringList."""
+        return _strings(self.data)
+
+
+class MonitorsChanged(Event):
+    """`MONITORS_CHANGED`: Displays added, removed or changed (resolution, scale, arrangement)."""
+
+    __slots__ = ()
+
+
+class RedrawRequested(Event):
+    """`REDRAW_REQUESTED`: Embedded mode only: the kernel needs another frame (animation running, changes pending). The host calls strata_frame at the next display refresh."""
+
+    __slots__ = ()
+
+
+class WindowCloseRequested(Event):
+    """`WINDOW_CLOSE_REQUESTED`: The user wants to close. Without prevent_close the kernel closes the window afterwards."""
+
+    __slots__ = ()
+
+
+class WindowClosed(Event):
+    """`WINDOW_CLOSED`: The window is closed; the node exists until DESTROY."""
+
+    __slots__ = ()
+
+
+class WindowResized(Event):
+    """`WINDOW_RESIZED`: Size or scale changed."""
+
+    __slots__ = ()
+
+    @property
+    def size(self) -> tuple[float, float]:
+        """F32[0..1] size."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def scale_factor(self) -> float:
+        """F32[2] scale factor."""
+        return _f32(self.v[2])
+
+
+class WindowMoved(Event):
+    """`WINDOW_MOVED`: Window moved (not on Wayland)."""
+
+    __slots__ = ()
+
+    @property
+    def position(self) -> tuple[float, float]:
+        """F32[0..1] position."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+
+class WindowStateChanged(Event):
+    """`WINDOW_STATE_CHANGED`: State changed."""
+
+    __slots__ = ()
+
+    @property
+    def window_state(self) -> int:
+        """WindowState."""
+        return self.a
+
+
+class WindowFocusChanged(Event):
+    """`WINDOW_FOCUS_CHANGED`: Window activated or deactivated."""
+
+    __slots__ = ()
+
+    @property
+    def active(self) -> int:
+        """1 = active, 0 = inactive."""
+        return self.a
+
+
+class WindowInsetsChanged(Event):
+    """`WINDOW_INSETS_CHANGED`: Title bar insets and safe areas changed."""
+
+    __slots__ = ()
+
+
+class WindowOcclusionChanged(Event):
+    """`WINDOW_OCCLUSION_CHANGED`: Visibility, for saving energy."""
+
+    __slots__ = ()
+
+    @property
+    def visible(self) -> int:
+        """1 = visible, 0 = occluded or minimized."""
+        return self.a
+
+
+class PointerDown(Event):
+    """`POINTER_DOWN`: Button or touch pressed (mask pointer_buttons)."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_type(self) -> int:
+        """PointerType."""
+        return (self.sub >> 8) & 0xFF
+
+    @property
+    def button(self) -> int:
+        """MouseButton."""
+        return (self.sub >> 0) & 0xFF
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """F32[2..3] window."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class PointerUp(Event):
+    """`POINTER_UP`: Button or touch released."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_type(self) -> int:
+        """PointerType."""
+        return (self.sub >> 8) & 0xFF
+
+    @property
+    def button(self) -> int:
+        """MouseButton."""
+        return (self.sub >> 0) & 0xFF
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """F32[2..3] window."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class PointerMove(Event):
+    """`POINTER_MOVE`: Pointer movement (mask pointer_move); coalesced per frame and node."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_type(self) -> int:
+        """PointerType."""
+        return (self.sub >> 8) & 0xFF
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """F32[2..3] window."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class PointerEnter(Event):
+    """`POINTER_ENTER`: The pointer enters the node (mask hover)."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+
+class PointerLeave(Event):
+    """`POINTER_LEAVE`: The pointer leaves the node."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+
+class PointerCancel(Event):
+    """`POINTER_CANCEL`: The system cancelled the pointer sequence (e.g. a gesture took over)."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+
+class Wheel(Event):
+    """`WHEEL`: Mouse wheel or touchpad (mask wheel), unless a scroll node consumes it."""
+
+    __slots__ = ()
+
+    @property
+    def wheel_delta_mode(self) -> int:
+        """WheelDeltaMode."""
+        return self.sub
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def delta(self) -> tuple[float, float]:
+        """F32[0..1] delta."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[2..3] local."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class Click(Event):
+    """`CLICK`: Complete click or tap (mask click)."""
+
+    __slots__ = ()
+
+    @property
+    def mouse_button(self) -> int:
+        """MouseButton."""
+        return self.sub
+
+    @property
+    def click_count(self) -> int:
+        """Click count."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """F32[2..3] window."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class ContextMenu(Event):
+    """`CONTEXT_MENU`: Context menu requested (mask context_menu)."""
+
+    __slots__ = ()
+
+    @property
+    def source(self) -> int:
+        """0 = pointer, 1 = keyboard, 2 = long press."""
+        return self.a
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def window(self) -> tuple[float, float]:
+        """F32[2..3] window."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class Pinch(Event):
+    """`PINCH`: Two-finger zoom (mask gestures)."""
+
+    __slots__ = ()
+
+    @property
+    def gesture_phase(self) -> int:
+        """GesturePhase."""
+        return self.sub
+
+    @property
+    def scale(self) -> float:
+        """F32[0] scale since the last event."""
+        return _f32(self.v[0])
+
+    @property
+    def center_local(self) -> tuple[float, float]:
+        """F32[1..2] center local."""
+        return (_f32(self.v[1]), _f32(self.v[2]))
+
+
+class Rotate(Event):
+    """`ROTATE`: Two-finger rotation (mask gestures)."""
+
+    __slots__ = ()
+
+    @property
+    def gesture_phase(self) -> int:
+        """GesturePhase."""
+        return self.sub
+
+    @property
+    def angle(self) -> float:
+        """F32[0] angle in degrees since the last event."""
+        return _f32(self.v[0])
+
+    @property
+    def center_local(self) -> tuple[float, float]:
+        """F32[1..2] center local."""
+        return (_f32(self.v[1]), _f32(self.v[2]))
+
+
+class Pen(Event):
+    """`PEN`: Pen data, directly after the matching pointer event."""
+
+    __slots__ = ()
+
+    @property
+    def pointer_id(self) -> int:
+        """Pointer ID."""
+        return self.a
+
+    @property
+    def pressure(self) -> float:
+        """F32[0] pressure 0..1."""
+        return _f32(self.v[0])
+
+    @property
+    def tilt(self) -> tuple[float, float]:
+        """F32[1..2] tilt in degrees."""
+        return (_f32(self.v[1]), _f32(self.v[2]))
+
+    @property
+    def twist(self) -> float:
+        """F32[3] twist."""
+        return _f32(self.v[3])
+
+
+class CursorChanged(Event):
+    """`CURSOR_CHANGED`: Embedded mode with forwarded input: the host should show this mouse cursor."""
+
+    __slots__ = ()
+
+    @property
+    def cursor(self) -> int:
+        """Cursor."""
+        return self.a
+
+    @property
+    def cursor_image(self) -> int:
+        """Cursor_image resource or 0."""
+        return self.b
+
+
+class KeyDown(Event):
+    """`KEY_DOWN`: Key pressed (mask keys), unless consumed by input, a shortcut or focus navigation."""
+
+    __slots__ = ()
+
+    @property
+    def repeat(self) -> int:
+        """1 = repeat."""
+        return self.sub
+
+    @property
+    def logical_key(self) -> int:
+        """Logical key."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def physical_code(self) -> int:
+        """U32[0] physical code."""
+        return self.v[0]
+
+    @property
+    def location(self) -> int:
+        """U32[1] location."""
+        return self.v[1]
+
+
+class KeyUp(Event):
+    """`KEY_UP`: Key released."""
+
+    __slots__ = ()
+
+    @property
+    def logical_key(self) -> int:
+        """Logical key."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def physical_code(self) -> int:
+        """U32[0] physical code."""
+        return self.v[0]
+
+    @property
+    def location(self) -> int:
+        """U32[1] location."""
+        return self.v[1]
+
+
+class TextInput(Event):
+    """`TEXT_INPUT`: Committed text for custom editors (mask text_input), not for input nodes."""
+
+    __slots__ = ()
+
+    @property
+    def text(self) -> str:
+        """UTF-8 text."""
+        return _text(self.data)
+
+
+class Focus(Event):
+    """`FOCUS`: The node receives focus (mask focus)."""
+
+    __slots__ = ()
+
+    @property
+    def focus_visible(self) -> int:
+        """1 = focus ring visible."""
+        return self.sub
+
+    @property
+    def focus_reason(self) -> int:
+        """FocusReason."""
+        return self.a
+
+
+class Blur(Event):
+    """`BLUR`: The node loses focus."""
+
+    __slots__ = ()
+
+
+class FocusExit(Event):
+    """`FOCUS_EXIT`: Tab leaves the embedded surface; the host should move focus on."""
+
+    __slots__ = ()
+
+    @property
+    def focus_exit_direction(self) -> int:
+        """FocusExitDirection."""
+        return self.a
+
+
+class KeyUnhandled(Event):
+    """`KEY_UNHANDLED`: Embedded mode: Strata did not consume a forwarded key press; the host should handle it itself (e.g. its shortcuts)."""
+
+    __slots__ = ()
+
+    @property
+    def logical_key(self) -> int:
+        """Logical key."""
+        return self.a
+
+    @property
+    def modifiers(self) -> int:
+        """Modifiers."""
+        return self.b
+
+    @property
+    def physical_code(self) -> int:
+        """U32[0] physical code."""
+        return self.v[0]
+
+    @property
+    def location(self) -> int:
+        """U32[1] location."""
+        return self.v[1]
+
+
+class Activate(Event):
+    """`ACTIVATE`: The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons."""
+
+    __slots__ = ()
+
+    @property
+    def activate_source(self) -> int:
+        """ActivateSource."""
+        return self.a
+
+    @property
+    def detail(self) -> int:
+        """Detail (span index for links, row index for DataGrid, otherwise 0)."""
+        return self.b
+
+
+class ValueChanged(Event):
+    """`VALUE_CHANGED`: A behavior (template) or assistive technology changed a value."""
+
+    __slots__ = ()
+
+    @property
+    def property_id(self) -> int:
+        """Property ID."""
+        return self.a
+
+
+class A11yAction(Event):
+    """`A11Y_ACTION`: Assistive technology or an agent requests an action that the kernel does not perform itself."""
+
+    __slots__ = ()
+
+    @property
+    def action(self) -> int:
+        """Bit index from A11yActions."""
+        return self.a
+
+
+class Back(Event):
+    """`BACK`: Back gesture or back key (Android predictive back, browser back on the web)."""
+
+    __slots__ = ()
+
+    @property
+    def back_phase(self) -> int:
+        """BackPhase."""
+        return self.sub
+
+
+class Dismiss(Event):
+    """`DISMISS`: The overlay was closed; open is false afterwards."""
+
+    __slots__ = ()
+
+    @property
+    def dismiss_reason(self) -> int:
+        """DismissReason."""
+        return self.a
+
+
+class MenuActivated(Event):
+    """`MENU_ACTIVATED`: Menu entry chosen (native or as an overlay)."""
+
+    __slots__ = ()
+
+
+class TrayEvent(Event):
+    """`TRAY_EVENT`: Interaction with the tray icon."""
+
+    __slots__ = ()
+
+    @property
+    def tray_event_kind(self) -> int:
+        """TrayEventKind."""
+        return self.a
+
+    @property
+    def screen_position(self) -> tuple[float, float]:
+        """F32[0..1] screen position."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+
+class NotificationActivated(Event):
+    """`NOTIFICATION_ACTIVATED`: The user reacted to a notification."""
+
+    __slots__ = ()
+
+    @property
+    def action(self) -> int:
+        """Action index, or 0xFFFFFFFF for the notification itself."""
+        return self.a
+
+
+class DialogResult(Event):
+    """`DIALOG_RESULT`: Result of FILE_DIALOG or MESSAGE_BOX."""
+
+    __slots__ = ()
+
+    @property
+    def query_status(self) -> int:
+        """QueryStatus."""
+        return self.a
+
+    @property
+    def request_id(self) -> int:
+        """Request ID."""
+        return self.b
+
+    @property
+    def button(self) -> int:
+        """U32[0] chosen button (MESSAGE_BOX)."""
+        return self.v[0]
+
+    @property
+    def paths(self) -> list[str]:
+        """StringList (paths for FILE_DIALOG)."""
+        return _strings(self.data)
+
+
+class TextChanged(Event):
+    """`TEXT_CHANGED`: Content changed by the user."""
+
+    __slots__ = ()
+
+    @property
+    def text(self) -> str:
+        """UTF-8 text (new content)."""
+        return _text(self.data)
+
+
+class SelectionChanged(Event):
+    """`SELECTION_CHANGED`: Selection or caret changed (code points)."""
+
+    __slots__ = ()
+
+    @property
+    def start(self) -> int:
+        """Start."""
+        return self.a
+
+    @property
+    def end(self) -> int:
+        """End."""
+        return self.b
+
+
+class Submit(Event):
+    """`SUBMIT`: Enter in an input (see submit_on_enter)."""
+
+    __slots__ = ()
+
+
+class Composition(Event):
+    """`COMPOSITION`: IME composition (informational; the kernel renders it itself)."""
+
+    __slots__ = ()
+
+    @property
+    def composition_phase(self) -> int:
+        """CompositionPhase."""
+        return self.sub
+
+    @property
+    def text(self) -> str:
+        """UTF-8 preedit text."""
+        return _text(self.data)
+
+
+class ImeCaretRect(Event):
+    """`IME_CARET_RECT`: Embedded mode with forwarded input: caret position, so the host can place the IME candidate window."""
+
+    __slots__ = ()
+
+    @property
+    def rect(self) -> tuple[float, float, float, float]:
+        """Rect in surface coordinates."""
+        return (_f32(self.v[0]), _f32(self.v[1]), _f32(self.v[2]), _f32(self.v[3]))
+
+
+class Scroll(Event):
+    """`SCROLL`: Scroll position changed (mask scroll), at most once per frame."""
+
+    __slots__ = ()
+
+    @property
+    def position(self) -> tuple[float, float]:
+        """F32[0..1] position."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+    @property
+    def maximum(self) -> tuple[float, float]:
+        """F32[2..3] maximum."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
+
+class VisibleRange(Event):
+    """`VISIBLE_RANGE`: The needed row range including overscan changed."""
+
+    __slots__ = ()
+
+    @property
+    def first(self) -> int:
+        """First index."""
+        return self.a
+
+    @property
+    def last(self) -> int:
+        """Last index (inclusive)."""
+        return self.b
+
+
+class Layout(Event):
+    """`LAYOUT`: Layout rectangle changed (mask layout), at most once per frame."""
+
+    __slots__ = ()
+
+    @property
+    def rect(self) -> tuple[float, float, float, float]:
+        """Rect in window coordinates."""
+        return (_f32(self.v[0]), _f32(self.v[1]), _f32(self.v[2]), _f32(self.v[3]))
+
+
+class DragStart(Event):
+    """`DRAG_START`: Dragging started (threshold exceeded)."""
+
+    __slots__ = ()
+
+
+class DragEnter(Event):
+    """`DRAG_ENTER`: Dragged data enters a matching target."""
+
+    __slots__ = ()
+
+
+class DragOver(Event):
+    """`DRAG_OVER`: Movement over the target, at most once per frame."""
+
+    __slots__ = ()
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+
+class DragLeave(Event):
+    """`DRAG_LEAVE`: Target left."""
+
+    __slots__ = ()
+
+
+class Drop(Event):
+    """`DROP`: Data dropped."""
+
+    __slots__ = ()
+
+    @property
+    def drop_effect(self) -> int:
+        """DropEffect."""
+        return self.a
+
+    @property
+    def local(self) -> tuple[float, float]:
+        """F32[0..1] local."""
+        return (_f32(self.v[0]), _f32(self.v[1]))
+
+
+class DragEnd(Event):
+    """`DRAG_END`: Dragging ended."""
+
+    __slots__ = ()
+
+    @property
+    def drag_result(self) -> int:
+        """DragResult."""
+        return self.a
+
+
+class AnimationEnd(Event):
+    """`ANIMATION_END`: The animation of a property has ended."""
+
+    __slots__ = ()
+
+    @property
+    def property_id(self) -> int:
+        """Property ID."""
+        return self.a
+
+    @property
+    def cancelled(self) -> int:
+        """0 = finished, 1 = cancelled."""
+        return self.b
+
+
+_CLASSES: dict[int, type[Event]] = {
+    0x0001: BatchApplied,
+    0x0002: Diagnostic,
+    0x0003: Capabilities,
+    0x0004: Frame,
+    0x0005: MarkReached,
+    0x0006: QueryResult,
+    0x0007: ResourceReady,
+    0x0008: ResourceFailed,
+    0x0009: TemplateRegistered,
+    0x000A: SystemSettings,
+    0x000B: AppLifecycle,
+    0x000C: OpenUrls,
+    0x000D: MonitorsChanged,
+    0x000E: RedrawRequested,
+    0x0010: WindowCloseRequested,
+    0x0011: WindowClosed,
+    0x0012: WindowResized,
+    0x0013: WindowMoved,
+    0x0014: WindowStateChanged,
+    0x0015: WindowFocusChanged,
+    0x0016: WindowInsetsChanged,
+    0x0017: WindowOcclusionChanged,
+    0x0020: PointerDown,
+    0x0021: PointerUp,
+    0x0022: PointerMove,
+    0x0023: PointerEnter,
+    0x0024: PointerLeave,
+    0x0025: PointerCancel,
+    0x0026: Wheel,
+    0x0027: Click,
+    0x0028: ContextMenu,
+    0x0029: Pinch,
+    0x002A: Rotate,
+    0x002B: Pen,
+    0x002C: CursorChanged,
+    0x0030: KeyDown,
+    0x0031: KeyUp,
+    0x0032: TextInput,
+    0x0038: Focus,
+    0x0039: Blur,
+    0x003A: FocusExit,
+    0x003B: KeyUnhandled,
+    0x0040: Activate,
+    0x0041: ValueChanged,
+    0x0042: A11yAction,
+    0x0043: Back,
+    0x0044: Dismiss,
+    0x0045: MenuActivated,
+    0x0046: TrayEvent,
+    0x0047: NotificationActivated,
+    0x0048: DialogResult,
+    0x0050: TextChanged,
+    0x0051: SelectionChanged,
+    0x0052: Submit,
+    0x0053: Composition,
+    0x0054: ImeCaretRect,
+    0x0058: Scroll,
+    0x0059: VisibleRange,
+    0x005A: Layout,
+    0x0060: DragStart,
+    0x0061: DragEnter,
+    0x0062: DragOver,
+    0x0063: DragLeave,
+    0x0064: Drop,
+    0x0065: DragEnd,
+    0x0068: AnimationEnd,
+}
 
 
 
@@ -79,5 +1170,6 @@ def read_events(buffer: bytes) -> tuple[int, list[Event]]:
                 msg = f"event {i}: DataRef outside the data area"
                 raise ReadError(msg)
             data = bytes(area[start : start + size]) if size else b""
-        events.append(Event(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
+        cls = _CLASSES.get(ty, Event)
+        events.append(cls(ty, sub, node, a, b, (v[0], v[1], v[2], v[3]), data))
     return flags, events

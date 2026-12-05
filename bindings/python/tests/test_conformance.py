@@ -10,7 +10,7 @@ import json
 import pathlib
 from typing import Any, cast
 
-from strata import Batch, ReadError, ids, read_events
+from strata import Batch, ReadError, formats, ids, read_events
 
 ROOT = pathlib.Path(__file__).resolve().parents[3] / "conformance"
 
@@ -25,6 +25,133 @@ def _cases(part: str) -> list[dict[str, Any]]:
 def _state(op: dict[str, Any]) -> int:
     name = cast("str | None", op.get("state"))
     return ids.State[name.upper()] if name else 0
+
+
+def _enum(name: str, value: Any) -> int:
+    """An enum value by number or name; flags as `a|b`."""
+    if isinstance(value, int):
+        return value
+    enum = getattr(ids, name)
+    out = 0
+    for part in cast("str", value).split("|"):
+        out |= enum[part.upper()]
+    return out
+
+
+def _unit(pair: list[Any]) -> tuple[float, int]:
+    return float(pair[0]), _enum("Unit", pair[1])
+
+
+def _color(value: list[float]) -> tuple[float, float, float, float]:
+    return (value[0], value[1], value[2], value[3])
+
+
+def _paint(p: dict[str, Any]) -> formats.Paint:
+    opacity = float(p.get("opacity", 1.0))
+    stops = [formats.Stop(s[0], _color(s[1])) for s in p.get("stops", [])]
+    kind = p["kind"]
+    if kind == "solid":
+        return formats.Solid(_color(p["color"]), opacity)
+    if kind == "linear":
+        return formats.Linear(p["angle"], stops, opacity)
+    if kind == "radial":
+        return formats.Radial(tuple(p["center"]), tuple(p["radius"]), stops, opacity)
+    if kind == "conic":
+        return formats.Conic(tuple(p["center"]), p["start_angle"], stops, opacity)
+    fit = _enum("ObjectFit", p["object_fit"])
+    return formats.ImagePaint(p["resource"], fit, tuple(p["position"]), p["repeat"], opacity)
+
+
+def _track(t: dict[str, Any]) -> formats.Track:
+    kind = t["kind"]
+    if kind == "single":
+        return formats.track(*_unit(t["value"]))
+    if kind == "fit_content":
+        return formats.fit_content(*_unit(t["limit"]))
+    build = {
+        "minmax": formats.minmax,
+        "repeat_fill": formats.repeat_fill,
+        "repeat_fit": formats.repeat_fit,
+    }[kind]
+    return build(*_unit(t["min"]), *_unit(t["max"]))
+
+
+def _key(key: Any) -> int:
+    return key if isinstance(key, int) else ord(cast("str", key))
+
+
+def _clipboard(item: dict[str, Any]) -> formats.ClipboardItem:
+    content = item["list"] if "list" in item else item["text"]
+    return formats.ClipboardItem(
+        _enum("ClipboardFormat", item["format"]), content, item.get("mime", "")
+    )
+
+
+def _draw_list(ops: list[list[Any]]) -> formats.DrawList:
+    draw = formats.DrawList()
+    for name, *args in ops:
+        if name == "fill":
+            draw.fill(_color(args[0]), _enum("FillRule", args[1]))
+        elif name == "fill_paint":
+            draw.fill_paint(_paint(args[0]), _enum("FillRule", args[1]))
+        elif name == "stroke":
+            cap, join = _enum("StrokeCap", args[2]), _enum("StrokeJoin", args[3])
+            draw.stroke(_color(args[0]), args[1], cap, join, args[4])
+        elif name == "transform":
+            draw.transform(tuple(args))
+        elif name == "text":
+            text, x, y, size, color, weight, family = args
+            draw.text(text, (x, y), size, _color(color), weight=weight, family=family)
+        else:
+            getattr(draw, name)(*args)
+    return draw
+
+
+def _subformat(type_: str, value: Any) -> Any:
+    """The typed layer 1 value of a sub-format in neutral JSON (spec 04.4)."""
+    if type_ == "data:PaintList":
+        return [_paint(p) for p in value]
+    if type_ == "data:ShadowList":
+        return [
+            formats.Shadow(
+                tuple(s["offset"]),
+                s["blur"],
+                s["spread"],
+                _color(s["color"]),
+                s.get("inset", False),
+            )
+            for s in value
+        ]
+    if type_ == "data:TrackList":
+        return [_track(t) for t in value]
+    if type_ == "data:KeyChordList":
+        return [(_key(k), _enum("Modifiers", m)) for k, m in value]
+    if type_ == "data:ClipboardData":
+        return [_clipboard(item) for item in value]
+    if type_ == "data:FormatList":
+        out: list[int | tuple[int, str]] = []
+        for item in value:
+            fmt = _enum("ClipboardFormat", item["format"])
+            out.append((fmt, item["mime"]) if "mime" in item else fmt)
+        return out
+    if type_ == "data:RichText":
+        spans = [formats.Span(s["start"], s["end"], s["props"]) for s in value["spans"]]
+        for span in spans:
+            props = cast("dict[str, Any]", span.props)
+            for name, v in props.items():
+                if isinstance(v, list) and ids.PROPERTIES[name][1] != "data:StringList":
+                    props[name] = tuple(cast("list[Any]", v))
+        return formats.RichText(value["text"], spans)
+    if type_ == "data:DashArray":
+        return formats.Dashes(value["lengths"], value.get("offset", 0.0))
+    if type_ == "data:SurfaceHandle":
+        kind = _enum("SurfaceKind", value["kind"])
+        return formats.SurfaceHandle(
+            kind, value.get("handle0", 0), value.get("handle1", 0), value.get("direct_input", False)
+        )
+    if type_ == "data:DrawList":
+        return _draw_list(value)
+    return value
 
 
 def _set(batch: Batch, op: dict[str, Any]) -> None:
@@ -45,6 +172,8 @@ def _set(batch: Batch, op: dict[str, Any]) -> None:
     elif type_.startswith("enum:"):
         enum = getattr(ids, type_.removeprefix("enum:"))
         setter(op["node"], enum[cast("str", value).upper()], state=state)
+    elif type_.startswith("data:"):
+        setter(op["node"], _subformat(type_, value), state=state)
     else:
         setter(op["node"], value, state=state)
 
@@ -117,6 +246,15 @@ def test_reader() -> None:
             assert list(got.v) == expected["v"], case_id
             data = got.data.hex() if got.data is not None else None
             assert data == expected["data"], case_id
+            # spec 23.3: the typed event's named fields
+            assert type(got).__name__ == "".join(
+                part.capitalize() for part in expected["type"].split("_")
+            ), case_id
+            for name, value in expected.get("fields", {}).items():
+                found = getattr(got, name)
+                if isinstance(found, tuple):
+                    found = list(cast("tuple[object, ...]", found))
+                assert found == value, f"{case_id}: {expected['type']}.{name}"
 
 
 def test_malformed_buffers_are_errors() -> None:

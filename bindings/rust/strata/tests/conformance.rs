@@ -128,6 +128,10 @@ fn state(op: &Json) -> u32 {
 fn writer() {
     for case in cases("writer") {
         let id = case["id"].as_str().unwrap();
+        // the Rust layer 1 has no sub-format encoders yet (docs/implementation-status.md)
+        if case.get("requires").is_some() {
+            continue;
+        }
         let mut b = Batch::new(u(&case, "batch_id"), u(&case, "flags") as u16);
         for op in case["ops"].as_array().unwrap() {
             let node = u(op, "node");

@@ -14,12 +14,16 @@ import sys
 from array import array
 from typing import TYPE_CHECKING
 
-from strata._generated import ids
+from strata._generated import formats, ids
+from strata._generated.formats import string_list
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
+
+__all__ = ["Batch", "bulk_entries", "string_list"]
 
 _REC = struct.Struct("<HHIIIIIII")
+_HEADS = struct.Struct("<HH28x")
 _HEAD = struct.Struct("<4sHHIIIIII")
 _V = {
     "fIII": struct.Struct("<HHIIIfIII"),
@@ -37,17 +41,6 @@ _WORD = 4
 if array("I").itemsize != _WORD:  # pragma: no cover - every CPython platform in use
     msg = "array('I') must hold 32-bit words"
     raise ImportError(msg)
-
-
-def string_list(items: Iterable[str]) -> bytes:
-    """Encodes a StringList (spec 04.4)."""
-    parts = list(items)
-    out = bytearray(struct.pack("<I", len(parts)))
-    for text in parts:
-        raw = text.encode()
-        out += struct.pack("<I", len(raw)) + raw
-        out += b"\0" * (-len(out) % 4)
-    return bytes(out)
 
 
 def _bits(values: Sequence[float]) -> array[int]:
@@ -123,6 +116,10 @@ class Batch:
         self._data += raw
         self._data += b"\0" * (-len(self._data) % 4)
         return offset, len(raw)
+
+    def commands(self) -> list[tuple[int, int]]:
+        """Opcode and property ID of every record so far, in order (spec 24.2)."""
+        return list(_HEADS.iter_unpack(self._records))
 
     def set_bulk_raw(self, prop: int, count: int, entries: bytes, *, state: int = 0) -> Batch:
         """`SET_BULK` with ready BulkEntries."""
@@ -678,14 +675,20 @@ class Batch:
         self._count += 1
         return self
 
-    def set_grid_template_columns(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_grid_template_columns(self, node: int, value: Iterable[formats.Track] | bytes, *, state: int = 0) -> Batch:
         """`grid_template_columns`: Column tracks of the grid."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_track_list(self, value)
         return self.record(_SET_DATA, 0x0021, node, 0, state, (offset, length, 0, 0))
 
-    def set_grid_template_rows(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_grid_template_rows(self, node: int, value: Iterable[formats.Track] | bytes, *, state: int = 0) -> Batch:
         """`grid_template_rows`: Row tracks of the grid."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_track_list(self, value)
         return self.record(_SET_DATA, 0x0022, node, 0, state, (offset, length, 0, 0))
 
     def set_grid_auto_flow(self, node: int, value: int, *, state: int = 0) -> Batch:
@@ -694,14 +697,20 @@ class Batch:
         self._count += 1
         return self
 
-    def set_grid_auto_columns(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_grid_auto_columns(self, node: int, value: Iterable[formats.Track] | bytes, *, state: int = 0) -> Batch:
         """`grid_auto_columns`: Size of implicitly created columns."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_track_list(self, value)
         return self.record(_SET_DATA, 0x0024, node, 0, state, (offset, length, 0, 0))
 
-    def set_grid_auto_rows(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_grid_auto_rows(self, node: int, value: Iterable[formats.Track] | bytes, *, state: int = 0) -> Batch:
         """`grid_auto_rows`: Size of implicitly created rows."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_track_list(self, value)
         return self.record(_SET_DATA, 0x0025, node, 0, state, (offset, length, 0, 0))
 
     def set_grid_column(self, node: int, value: tuple[int, int, int], *, state: int = 0) -> Batch:
@@ -752,9 +761,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_background(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_background(self, node: int, value: Iterable[formats.Paint] | bytes, *, state: int = 0) -> Batch:
         """`background`: List of fills (color, gradients, image), painted bottom to top above background_color."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_paint_list(self, value)
         return self.record(_SET_DATA, 0x0100, node, 0, state, (offset, length, 0, 0))
 
     def set_background_color(self, node: int, value: tuple[float, float, float, float], *, state: int = 0) -> Batch:
@@ -793,9 +805,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_box_shadow(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_box_shadow(self, node: int, value: Iterable[formats.Shadow] | bytes, *, state: int = 0) -> Batch:
         """`box_shadow`: List of outer and inner shadows."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_shadow_list(self, value)
         return self.record(_SET_DATA, 0x0107, node, 0, state, (offset, length, 0, 0))
 
     def set_outline_width(self, node: int, value: float, *, state: int = 0) -> Batch:
@@ -947,16 +962,20 @@ class Batch:
         offset, length = self.data(value)
         return self.record(_SET_DATA, 0x0280, node, 0, state, (offset, length, 0, 0))
 
-    def set_rich_text(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_rich_text(self, node: int, value: formats.RichText | bytes, *, state: int = 0) -> Batch:
         """`rich_text`: Formatted text made of spans. Takes precedence over text when set."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_rich_text(self, value)
         return self.record(_SET_DATA, 0x0281, node, 0, state, (offset, length, 0, 0))
 
     def set_font_family(self, node: int, value: Iterable[str] | bytes, *, state: int = 0) -> Batch:
         """`font_family`: Font families in priority order; generic names see spec/12."""
-        if not isinstance(value, (bytes, bytearray)):
-            value = string_list(value)
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_string_list(self, value)
         return self.record(_SET_DATA, 0x0282, node, 0, state, (offset, length, 0, 0))
 
     def set_font_size(self, node: int, value: float, *, state: int = 0) -> Batch:
@@ -1031,9 +1050,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_font_features(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_font_features(self, node: int, value: Mapping[str, int] | bytes, *, state: int = 0) -> Batch:
         """`font_features`: OpenType features, e.g. tnum for tabular figures."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_font_features(self, value)
         return self.record(_SET_DATA, 0x028F, node, 0, state, (offset, length, 0, 0))
 
     def set_selectable(self, node: int, *, value: bool, state: int = 0) -> Batch:
@@ -1131,9 +1153,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_shortcut(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_shortcut(self, node: int, value: Iterable[tuple[int, int]] | bytes, *, state: int = 0) -> Batch:
         """`shortcut`: Keyboard shortcuts that trigger ACTIVATE (source shortcut) while the node is visible and enabled."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_key_chord_list(self, value)
         return self.record(_SET_DATA, 0x030B, node, 0, state, (offset, length, 0, 0))
 
     def set_draggable(self, node: int, *, value: bool, state: int = 0) -> Batch:
@@ -1142,14 +1167,20 @@ class Batch:
         self._count += 1
         return self
 
-    def set_drag_data(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_drag_data(self, node: int, value: Iterable[formats.ClipboardItem] | bytes, *, state: int = 0) -> Batch:
         """`drag_data`: Payload while dragging."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_clipboard_data(self, value)
         return self.record(_SET_DATA, 0x030D, node, 0, state, (offset, length, 0, 0))
 
-    def set_drop_target(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_drop_target(self, node: int, value: Iterable[int | tuple[int, str]] | bytes, *, state: int = 0) -> Batch:
         """`drop_target`: Accepted formats for dropping; empty = not a target."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_format_list(self, value)
         return self.record(_SET_DATA, 0x030E, node, 0, state, (offset, length, 0, 0))
 
     def set_drop_effect(self, node: int, value: int, *, state: int = 0) -> Batch:
@@ -1362,9 +1393,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_stroke_dash(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_stroke_dash(self, node: int, value: formats.Dashes | bytes, *, state: int = 0) -> Batch:
         """`stroke_dash`: Dash pattern."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_dash_array(self, value)
         return self.record(_SET_DATA, 0x0418, node, 0, state, (offset, length, 0, 0))
 
     def set_trim(self, node: int, value: tuple[float, float], *, state: int = 0) -> Batch:
@@ -1373,9 +1407,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_draw_list(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_draw_list(self, node: int, value: formats.DrawList | bytes, *, state: int = 0) -> Batch:
         """`draw_list`: Drawing commands (see spec/14)."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_draw_list(self, value)
         return self.record(_SET_DATA, 0x0420, node, 0, state, (offset, length, 0, 0))
 
     def set_canvas_image(self, node: int, value: int, *, state: int = 0) -> Batch:
@@ -1627,9 +1664,12 @@ class Batch:
         self._count += 1
         return self
 
-    def set_host_surface(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_host_surface(self, node: int, value: formats.SurfaceHandle | bytes, *, state: int = 0) -> Batch:
         """`host_surface`: Foreign native surface for embedded mode; only before the first show."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_surface_handle(self, value)
         return self.record(_SET_DATA, 0x0593, node, 0, state, (offset, length, 0, 0))
 
     def set_menu_bar(self, node: int, value: int, *, state: int = 0) -> Batch:
@@ -1756,9 +1796,12 @@ class Batch:
         offset, length = self.data(value)
         return self.record(_SET_DATA, 0x0680, node, 0, state, (offset, length, 0, 0))
 
-    def set_item_shortcut(self, node: int, value: bytes, *, state: int = 0) -> Batch:
+    def set_item_shortcut(self, node: int, value: Iterable[tuple[int, int]] | bytes, *, state: int = 0) -> Batch:
         """`item_shortcut`: Displayed and active keyboard shortcut."""
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_key_chord_list(self, value)
         return self.record(_SET_DATA, 0x0681, node, 0, state, (offset, length, 0, 0))
 
     def set_item_kind(self, node: int, value: int, *, state: int = 0) -> Batch:
@@ -1845,9 +1888,10 @@ class Batch:
 
     def set_app_recent_documents(self, node: int, value: Iterable[str] | bytes, *, state: int = 0) -> Batch:
         """`app_recent_documents`: Recently used files for jump list and dock."""
-        if not isinstance(value, (bytes, bytearray)):
-            value = string_list(value)
-        offset, length = self.data(value)
+        if isinstance(value, bytes):
+            offset, length = self.data(value)
+        else:
+            offset, length = formats.write_string_list(self, value)
         return self.record(_SET_DATA, 0x06E4, node, 0, state, (offset, length, 0, 0))
 
     def set_agent_access(self, node: int, value: int, *, state: int = 0) -> Batch:

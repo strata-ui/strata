@@ -1,0 +1,6 @@
+{
+  "id": "kernel/subformats-accepted",
+  "spec": "04-value-encoding.md#44-sub-formats-in-the-data-area",
+  "batches": [{ "bin": "writer/subformats.bin" }],
+  "expect": [{ "type": "BATCH_APPLIED", "a": 3, "b": 0 }]
+}

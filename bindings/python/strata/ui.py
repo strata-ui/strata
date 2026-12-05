@@ -28,18 +28,21 @@ from __future__ import annotations
 import asyncio
 import inspect
 import itertools
-import threading
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Union
 
 from strata._generated import ids
+from strata._generated.allocator import IdAllocator
+from strata._generated.diagnostics import Diagnostics
+from strata._generated.queries import Queries
 from strata._generated.writer import Batch
 from strata.app import Context
 
 if TYPE_CHECKING:
-    from strata._generated.reader import Event
+    from concurrent.futures import Future
+
+    from strata._generated.reader import Event, QueryResult
     from strata.transport import HostContext
 
 __all__ = [
@@ -62,8 +65,6 @@ Handler = Callable[["Event"], object]
 Child = Union["Element", "Component", str, None, bool, Iterable[Any]]
 """What `h` and an element call take as children: elements, text (a `text` node), nothing."""
 
-_FIRST_ID = 1
-_LAST_ID = 0x7FFF_FFFF  # spec 05.2: app node IDs
 _FRAME_MS = 16  # spec 23.6: run_async waits at most this long for the core
 
 # spec 08: the EventMask bit a node needs for each event type (the schema names the mask in
@@ -513,19 +514,24 @@ class App:
         headless: bool = False,
         library: str | None = None,
         context: Context | HostContext | None = None,
+        diagnostics: Diagnostics | None = None,
     ) -> None:
-        """Creates the context (or uses `context`) and renders the first description."""
+        """Creates the context (or uses `context`) and renders the first description.
+
+        `diagnostics` surfaces the core's `DIAGNOSTIC` events (spec 24.2); by default they
+        are logged to the logger `strata`, with command, node and property names in debug
+        mode.
+        """
         # spec 20.1: a HostContext swaps the transport, nothing else
         self.context: Context | HostContext = context or Context(
             app_id, app_name, headless=headless, library=library
         )
+        self.diagnostics = diagnostics or Diagnostics()
         self._root = root
-        self._ids = itertools.count(_FIRST_ID)
-        self._id_lock = threading.Lock()
+        self._ids = IdAllocator()
         self._handlers: dict[int, Mapping[int, Handler]] = {}
         self._instances: dict[tuple[int, object], Component] = {}
-        self._queries: dict[int, Future[Event]] = {}
-        self._request_ids = itertools.count(1)
+        self._queries = Queries()
         self._pending: list[Event] = []
         self._mounted: list[_Mounted] = []
         self._windows: set[int] = set()
@@ -544,12 +550,7 @@ class App:
 
     def allocate(self) -> int:
         """A new node ID: monotonic and thread safe (spec 05.2, 23.3)."""
-        with self._id_lock:
-            node = next(self._ids)
-        if node > _LAST_ID:
-            msg = "the node ID range is used up"
-            raise RuntimeError(msg)
-        return node
+        return self._ids.allocate()
 
     def handlers(self, node: int, table: Mapping[int, Handler]) -> None:
         """Sets the handlers of a node (empty removes them)."""
@@ -614,7 +615,7 @@ class App:
         batch = reconciler.batch
         if batch.finish()[8:12] != b"\0\0\0\0":
             batch.batch_id = next(self._batch_ids)
-            self.context.submit(batch)
+            self._submit(batch)
         for component in reconciler.unmounted:
             component.unmounted()
         for component in reconciler.mounted:
@@ -624,22 +625,23 @@ class App:
 
     def query(
         self, kind: int, node: int = 0, v: tuple[int, int, int, int] = (0, 0, 0, 0)
-    ) -> Future[Event]:
+    ) -> Future[QueryResult]:
         """Sends `QUERY` now; the future gets the `QUERY_RESULT` during a later frame.
 
         A render still due goes first, so the query sees the nodes the description has now.
         """
         if self._dirty:
             self.render()
-        request = next(self._request_ids) & 0xFFFF_FFFF
-        future: Future[Event] = Future()
-        self._queries[request] = future
         batch = Batch(batch_id=next(self._batch_ids))
-        batch.query(node=node, a=kind, b=request, v=v)
-        self.context.submit(batch)
+        future = self._queries.ask(batch, kind, node, v)
+        self._submit(batch)
         return future
 
-    def wait(self, future: Future[Event], *, max_frames: int = 10_000) -> Event:
+    def _submit(self, batch: Batch) -> None:
+        self.diagnostics.sent(batch)
+        self.context.submit(batch)
+
+    def wait(self, future: Future[QueryResult], *, max_frames: int = 10_000) -> QueryResult:
         """Seemingly synchronous query (spec 09.2).
 
         Runs frames with timeout 0 until the answer; other events are kept and dispatched in
@@ -655,18 +657,9 @@ class App:
                 msg = f"no answer after {max_frames} frames"
                 raise TimeoutError(msg)
             for event in self.context.frame(poll_ms):
-                if not self._answer(event):
+                if not self._queries.answer(event):
                     self._pending.append(event)
         return future.result()
-
-    def _answer(self, event: Event) -> bool:
-        if event.type != ids.EventType.QUERY_RESULT:
-            return False
-        future = self._queries.pop(event.b, None)
-        if future is None:
-            return False
-        future.set_result(event)
-        return True
 
     # -- the event loop
 
@@ -675,19 +668,21 @@ class App:
         queue = [*self._pending, *events]
         self._pending = []
         for i, event in enumerate(queue):
-            if self._answer(event):
+            if self._queries.answer(event):
                 continue
             if event.type == ids.EventType.WINDOW_CLOSED and event.node in self._windows:
                 self._closed.add(event.node)
             table = self._handlers.get(event.node)
             handler = table.get(event.type) if table else None
-            if handler is not None:
-                try:
+            try:
+                # spec 24.2: logged, or raised in strict debug mode
+                self.diagnostics.handle(event)
+                if handler is not None:
                     handler(event)
-                except BaseException:
-                    # the rest is still delivered, after what a wait in the handler kept
-                    self._pending += queue[i + 1 :]
-                    raise
+            except BaseException:
+                # the rest is still delivered, after what a wait in the handler kept
+                self._pending += queue[i + 1 :]
+                raise
         if self._dirty:
             self.render()
         # every window closed, or removed from the description
@@ -722,7 +717,7 @@ class App:
 
     async def query_async(
         self, kind: int, node: int = 0, v: tuple[int, int, int, int] = (0, 0, 0, 0)
-    ) -> Event:
+    ) -> QueryResult:
         """`query` for `run_async`: the answer arrives while `run_async` keeps running."""
         return await asyncio.wrap_future(self.query(kind, node, v))
 
