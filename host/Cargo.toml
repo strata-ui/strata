@@ -1,11 +1,15 @@
 [package]
 name = "strata-host"
-description = "strata-host (spec 20.2): the core in its own process, driven over stdio, TCP or a Unix socket."
+description = "strata-host (spec 20.2): the core in its own process, driven over stdio, TCP, WebSocket or a Unix socket."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[lib]
+name = "strata_host"
+path = "src/lib.rs"
 
 [[bin]]
 name = "strata-host"

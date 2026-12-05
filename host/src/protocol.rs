@@ -72,6 +72,16 @@ pub(crate) fn read_limited(input: &mut impl Read, max: u32) -> io::Result<Option
     }))
 }
 
+/// Whether `bytes` hold exactly one message with a valid length (spec 20.3: with WebSocket
+/// every message is exactly one binary frame).
+pub(crate) fn is_one_message(bytes: &[u8]) -> bool {
+    let Some(length) = bytes.first_chunk::<4>().map(|l| u32::from_le_bytes(*l)) else {
+        return false;
+    };
+    (4..=MAX_MESSAGE).contains(&length)
+        && usize::try_from(length).ok() == bytes.len().checked_sub(4)
+}
+
 /// Writes one message and flushes.
 ///
 /// # Errors
@@ -92,7 +102,7 @@ pub(crate) fn write(output: &mut impl Write, kind: u8, payload: &[u8]) -> io::Re
 
 #[cfg(test)]
 mod tests {
-    use super::{Message, kind, read, write};
+    use super::{Message, is_one_message, kind, read, write};
 
     #[test]
     fn messages_round_trip_and_bad_lengths_are_refused() {
@@ -118,5 +128,12 @@ mod tests {
         assert!(read(&mut [0xFF, 0xFF, 0xFF, 0xFF].as_slice()).is_err());
         // a stream that ends inside the length is cut, not a clean end
         assert!(read(&mut [9, 0].as_slice()).is_err());
+        assert!(is_one_message(&[4, 0, 0, 0, 5, 0, 0, 0]));
+        assert!(is_one_message(&[5, 0, 0, 0, 3, 0, 0, 0, 1]));
+        assert!(!is_one_message(&[5, 0, 0, 0, 3, 0, 0, 0]));
+        assert!(!is_one_message(&[
+            4, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0
+        ]));
+        assert!(!is_one_message(&[3, 0, 0]));
     }
 }

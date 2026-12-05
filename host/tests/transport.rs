@@ -184,3 +184,162 @@ fn tcp_needs_the_token_and_blocks_files() {
     let _ = host.wait();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A WebSocket client frame: `fin` set, masked (RFC 6455 section 5.3).
+fn ws_send(out: &mut impl Write, opcode: u8, payload: &[u8]) {
+    let mask = [0xA1, 0x07, 0x5C, 0xE2];
+    let mut frame = vec![0x80 | opcode];
+    match payload.len() {
+        n @ 0..126 => frame.push(0x80 | u8::try_from(n).unwrap()),
+        n @ 126..65536 => {
+            frame.push(0x80 | 0x7E);
+            frame.extend(u16::try_from(n).unwrap().to_be_bytes());
+        }
+        n => {
+            frame.push(0x80 | 0x7F);
+            frame.extend(u64::try_from(n).unwrap().to_be_bytes());
+        }
+    }
+    frame.extend(mask);
+    frame.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    out.write_all(&frame).unwrap();
+}
+
+/// The next server frame: opcode and payload; `None` at the end of the stream.
+fn ws_receive(input: &mut impl Read) -> Option<(u8, Vec<u8>)> {
+    let mut head = [0; 2];
+    input.read_exact(&mut head).ok()?;
+    assert_eq!(head[1] & 0x80, 0, "server frames are not masked");
+    let length = match head[1] & 0x7F {
+        126 => {
+            let mut b = [0; 2];
+            input.read_exact(&mut b).ok()?;
+            u64::from(u16::from_be_bytes(b))
+        }
+        127 => {
+            let mut b = [0; 8];
+            input.read_exact(&mut b).ok()?;
+            u64::from_be_bytes(b)
+        }
+        n => u64::from(n),
+    };
+    let mut payload = vec![0; usize::try_from(length).unwrap()];
+    input.read_exact(&mut payload).ok()?;
+    Some((head[0] & 0x0F, payload))
+}
+
+/// One protocol message as one binary WebSocket message (spec 20.3).
+fn ws_message(out: &mut impl Write, kind: u8, payload: &[u8]) {
+    let mut message = Vec::new();
+    send(&mut message, kind, payload);
+    ws_send(out, 2, &message);
+}
+
+/// The next protocol message; every binary message holds exactly one.
+fn ws_protocol(input: &mut impl Read) -> Option<(u8, Vec<u8>)> {
+    loop {
+        let (opcode, payload) = ws_receive(input)?;
+        match opcode {
+            2 => {
+                let mut bytes = payload.as_slice();
+                let message = receive(&mut bytes).unwrap();
+                assert!(bytes.is_empty(), "one protocol message per binary message");
+                return Some(message);
+            }
+            8 => return None,
+            _ => {}
+        }
+    }
+}
+
+fn ws_connect(address: &str, request: &str) -> (TcpStream, String) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0];
+    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+        head.push(byte[0]);
+    }
+    (stream, String::from_utf8(head).unwrap())
+}
+
+const UPGRADE: &str = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
+    Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+    Sec-WebSocket-Version: 13\r\n\r\n";
+
+#[test]
+fn websocket_carries_the_protocol_in_binary_messages() {
+    let dir = std::env::temp_dir().join(format!("strata-host-ws-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let token_file = dir.join("token.txt");
+    std::fs::write(&token_file, TOKEN).unwrap();
+    let mut host = Command::new(env!("CARGO_BIN_EXE_strata-host"))
+        .args(["--listen", "ws://127.0.0.1:0", "--token-file"])
+        .arg(&token_file)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(host.stderr.take().unwrap());
+    let mut line = String::new();
+    log.read_line(&mut line).unwrap();
+    let address = line.trim().rsplit("ws://").next().unwrap().to_owned();
+
+    // no upgrade request: refused over HTTP
+    let (_, answer) = ws_connect(&address, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+
+    // RFC 6455 section 1.3: the accept key of the sample
+    let (mut stream, answer) = ws_connect(&address, UPGRADE);
+    assert!(answer.starts_with("HTTP/1.1 101"), "{answer}");
+    assert!(answer.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+    ws_message(&mut stream, HELLO, &hello(Some("guess")));
+    let (kind, payload) = ws_protocol(&mut stream).unwrap();
+    assert_eq!(
+        (kind, ack(&payload)["error"].clone()),
+        (HELLO_ACK, "wrong token".into())
+    );
+
+    let (mut stream, _) = ws_connect(&address, UPGRADE);
+    ws_message(&mut stream, HELLO, &hello(Some(TOKEN)));
+    let (kind, payload) = ws_protocol(&mut stream).unwrap();
+    assert_eq!(
+        (kind, ack(&payload)["ok"].clone()),
+        (HELLO_ACK, true.into())
+    );
+    let mut batch = Batch::new(9, 0);
+    batch.create(1, ids::node_type::BOX);
+    ws_message(&mut stream, COMMANDS, &batch.finish());
+    loop {
+        let (kind, payload) = ws_protocol(&mut stream).unwrap();
+        if kind == EVENTS
+            && read_events(&payload)
+                .unwrap()
+                .1
+                .iter()
+                .any(|e| e.ty == ids::event_type::BATCH_APPLIED && e.a == 9)
+        {
+            break;
+        }
+    }
+    // a WebSocket ping is answered with a pong carrying its payload
+    ws_send(&mut stream, 9, b"are you there");
+    loop {
+        let (opcode, payload) = ws_receive(&mut stream).unwrap();
+        if opcode == 10 {
+            assert_eq!(payload, b"are you there");
+            break;
+        }
+    }
+    // text frames are not part of the protocol: closed with 1003
+    ws_send(&mut stream, 1, b"{}");
+    let close = loop {
+        let (opcode, payload) = ws_receive(&mut stream).unwrap();
+        if opcode == 8 {
+            break payload;
+        }
+    };
+    assert_eq!(close, 1003u16.to_be_bytes());
+    host.kill().unwrap();
+    let _ = host.wait();
+    let _ = std::fs::remove_dir_all(dir);
+}

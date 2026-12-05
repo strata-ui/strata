@@ -1,0 +1,25 @@
+# cargo-fuzz targets of strata-host (spec 26.3, docs/rules/security.md "A fuzz target from
+# the first MR"). Not a workspace member: they build only with nightly and cargo-fuzz.
+#   cargo +nightly fuzz run --fuzz-dir host/fuzz <target>
+[package]
+name = "strata-host-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# its own workspace, outside the repository workspace
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+strata-host = { path = ".." }
+
+[[bin]]
+name = "websocket"
+path = "fuzz_targets/websocket.rs"
+test = false
+doc = false
+bench = false

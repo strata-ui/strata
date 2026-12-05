@@ -4,6 +4,7 @@
 //! ```text
 //! strata-host --listen stdio
 //! strata-host --listen tcp://127.0.0.1:8765 --token-file token.txt [--allow-files DIR]
+//! strata-host --listen ws://127.0.0.1:8765 --token-file token.txt [--allow-files DIR]
 //! strata-host --listen unix:/run/user/1000/strata/app.sock      (Unix)
 //! ```
 //!
@@ -19,14 +20,17 @@ mod policy;
 mod protocol;
 mod session;
 
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use policy::Policy;
 use session::Options;
+use strata_host::ws::{frame, handshake};
 
 /// At most this many connections at once: each holds a process.
 const MAX_CONNECTIONS: usize = 64;
@@ -58,7 +62,7 @@ impl Drop for Slot {
 /// users of the machine can read.
 const TOKEN_ENV: &str = "STRATA_HOST_TOKEN";
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Args {
     listen: Option<String>,
     token_file: Option<PathBuf>,
@@ -146,12 +150,19 @@ fn relay(
     let _ = child.wait();
 }
 
-fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
+/// The token and a listener on a loopback address, for TCP and WebSocket (spec 20.3).
+fn listen_loopback(
+    scheme: &str,
+    address: &str,
+    args: &Args,
+) -> Result<(TcpListener, String), String> {
     let token = args
         .token_file
         .as_ref()
-        .ok_or("TCP needs --token-file (spec 20.3)")
-        .and_then(|path| read_token(path).map_err(|_| "TCP needs a valid --token-file"))
+        .ok_or("TCP and WebSocket need --token-file (spec 20.3)")
+        .and_then(|path| {
+            read_token(path).map_err(|_| "TCP and WebSocket need a valid --token-file")
+        })
         .map_err(str::to_owned)?;
     let listener =
         TcpListener::bind(address).map_err(|e| format!("cannot listen on {address}: {e}"))?;
@@ -162,7 +173,12 @@ fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
             "{local} is no loopback address; other addresses need TLS"
         ));
     }
-    log(&format!("listening on tcp://{local}"));
+    log(&format!("listening on {scheme}://{local}"));
+    Ok((listener, token))
+}
+
+fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
+    let (listener, token) = listen_loopback("tcp", address, args)?;
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         // spec 20.3: TCP_NODELAY
@@ -189,6 +205,153 @@ fn serve_tcp(address: &str, args: &Args) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// The WebSocket handshake may take this long; the session's HELLO timeout follows.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn serve_ws(address: &str, args: &Args) -> Result<(), String> {
+    let (listener, token) = listen_loopback("ws", address, args)?;
+    let args = Arc::new(args.clone());
+    let token = Arc::<str>::from(token);
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let _ = stream.set_nodelay(true);
+        let Some(slot) = Slot::take() else {
+            log("too many connections; refused one");
+            continue;
+        };
+        let (args, token) = (Arc::clone(&args), Arc::clone(&token));
+        // the handshake runs on the connection's thread: a slow client holds only its own
+        thread::spawn(move || {
+            if let Err(e) = ws_connection(&stream, &args, &token) {
+                log(&format!("WebSocket connection: {e}"));
+            }
+            drop(slot);
+        });
+    }
+    Ok(())
+}
+
+/// One WebSocket connection: the handshake, then protocol messages as binary messages to and
+/// from a child of its own (spec 20.3: "every message is exactly one binary frame").
+fn ws_connection(stream: &TcpStream, args: &Args, token: &str) -> io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream.try_clone()?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    let head = handshake::read_head(&mut reader)?;
+    let key = match handshake::parse(&head) {
+        Ok(key) => key,
+        Err(refusal) => {
+            writer.write_all(refusal.response().as_bytes())?;
+            return Ok(());
+        }
+    };
+    writer.write_all(handshake::accept(&key).as_bytes())?;
+    stream.set_read_timeout(None)?;
+    let mut child = spawn_child(args, true, Some(token))?;
+    let (Some(stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        return Ok(());
+    };
+    let out = Arc::new(Mutex::new(WsOut {
+        stream: writer,
+        closed: false,
+    }));
+    {
+        let out = Arc::clone(&out);
+        thread::spawn(move || ws_to_child(reader, stdin, &out));
+    }
+    // child to client: every protocol message becomes one binary message
+    let mut message = Vec::new();
+    let code = loop {
+        match protocol::read(&mut stdout) {
+            Ok(Some(m)) => {
+                message.clear();
+                protocol::write(&mut message, m.kind, &m.payload)?;
+                if WsOut::send(&out, frame::opcode::BINARY, &message).is_err() {
+                    break None;
+                }
+            }
+            Ok(None) => break Some(frame::status::NORMAL),
+            Err(_) => break Some(frame::status::PROTOCOL_ERROR),
+        }
+    };
+    if let Some(code) = code {
+        let _ = WsOut::close(&out, code);
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(())
+}
+
+/// The sending side of a WebSocket connection, shared by both directions; nothing goes out
+/// after the close frame (RFC 6455 section 5.5.1).
+#[derive(Debug)]
+struct WsOut {
+    stream: TcpStream,
+    closed: bool,
+}
+
+impl WsOut {
+    fn send(out: &Mutex<Self>, code: u8, payload: &[u8]) -> io::Result<()> {
+        let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+        if out.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        frame::write(&mut out.stream, code, payload)
+    }
+
+    fn close(out: &Mutex<Self>, code: u16) -> io::Result<()> {
+        let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::mem::replace(&mut out.closed, true) {
+            return Ok(());
+        }
+        frame::write_close(&mut out.stream, code)
+    }
+}
+
+/// Client to child: each binary message must be one whole protocol message.
+fn ws_to_child(mut reader: BufReader<TcpStream>, mut stdin: impl Write, out: &Mutex<WsOut>) {
+    let mut messages = frame::Reader::new(u64::from(protocol::MAX_MESSAGE) + 4);
+    loop {
+        let close = match messages.next(&mut reader) {
+            Ok(Some(frame::Message::Binary(bytes))) => {
+                if !protocol::is_one_message(&bytes) {
+                    Some(frame::status::PROTOCOL_ERROR)
+                } else if stdin
+                    .write_all(&bytes)
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
+                    break;
+                } else {
+                    None
+                }
+            }
+            Ok(Some(frame::Message::Ping(payload))) => {
+                if WsOut::send(out, frame::opcode::PONG, &payload).is_err() {
+                    break;
+                }
+                None
+            }
+            Ok(Some(frame::Message::Pong)) => None,
+            Ok(Some(frame::Message::Text(_))) => Some(frame::status::UNSUPPORTED_DATA),
+            Ok(Some(frame::Message::Close(_))) => Some(frame::status::NORMAL),
+            Ok(None) => break,
+            Err(e) => match frame::Violation::of(&e) {
+                Some(violation) => Some(violation.status),
+                None => break,
+            },
+        };
+        if let Some(code) = close {
+            let _ = WsOut::close(out, code);
+            break;
+        }
+    }
+    // closing the child's input ends its session; its output ends the connection
+    drop(stdin);
 }
 
 #[cfg(unix)]
@@ -262,7 +425,7 @@ fn serve_unix(_: &str, _: &Args) -> Result<(), String> {
     clippy::print_stderr,
     reason = "the host's only output besides the protocol"
 )]
-fn log(message: &str) {
+pub(crate) fn log(message: &str) {
     eprintln!("strata-host: {message}");
 }
 
@@ -302,9 +465,13 @@ fn run(args: &Args) -> Result<(), String> {
     if let Some(path) = listen.strip_prefix("unix:") {
         return serve_unix(path, args);
     }
-    if listen.starts_with("pipe:") || listen.starts_with("ws://") || listen.starts_with("wss://") {
+    if let Some(address) = listen.strip_prefix("ws://") {
+        // the request path is not looked at: one host serves one app
+        return serve_ws(address.trim_end_matches('/'), args);
+    }
+    if listen.starts_with("pipe:") || listen.starts_with("wss://") {
         return Err(format!(
-            "{listen}: not available in this build yet (stdio, tcp, unix)"
+            "{listen}: not available in this build yet (stdio, tcp, ws, unix)"
         ));
     }
     Err(format!("unknown --listen {listen}"))
