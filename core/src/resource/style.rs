@@ -539,7 +539,8 @@ pub struct Widget {
     /// The template file, e.g. `templates/button.kdl`.
     pub file: String,
     /// The second name spec 21.4 gives the widget, e.g. `Accordion` for `Collapsible`
-    /// (`alias="Accordion"`): the same template under another name.
+    /// (`alias="Accordion"`). Metadata only: nothing reads it yet (a generator would emit
+    /// the widget under both names); unique across the manifest's names and aliases.
     pub alias: Option<String>,
 }
 
@@ -549,8 +550,8 @@ pub struct Widget {
 /// # Errors
 ///
 /// A message for KDL errors, a missing header, a widget without a file, a path that leaves
-/// the style (`..`, absolute), an `alias` that is no string or more than [`MAX_TOKENS`]
-/// widgets.
+/// the style (`..`, absolute), an `alias` that is no string, a name or alias used twice
+/// (an alias may not repeat any widget's name) or more than [`MAX_TOKENS`] widgets.
 pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "widgets.kdl is not UTF-8".to_owned())?;
     let nodes = kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
@@ -589,6 +590,16 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
             file: file.to_owned(),
             alias,
         });
+    }
+    // every name and alias names one widget (bounded: at most MAX_TOKENS widgets)
+    let mut seen = std::collections::BTreeSet::new();
+    for n in out
+        .iter()
+        .flat_map(|w| std::iter::once(&w.name).chain(&w.alias))
+    {
+        if !seen.insert(n.as_str()) {
+            return Err(format!("`{n}` names more than one widget"));
+        }
     }
     Ok(out)
 }
@@ -1000,6 +1011,18 @@ tokens {
             "strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\" alias=1",
         ] {
             assert!(parse_manifest(bad.as_bytes()).is_err(), "{bad}");
+        }
+        // an alias repeats no widget's name or alias, before or after it
+        for bad in [
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"A\"",
+            "widget \"A\" file=\"templates/a.kdl\"\nwidget \"B\" file=\"templates/b.kdl\" alias=\"A\"",
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"B\"\nwidget \"B\" file=\"templates/b.kdl\"",
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"C\"\nwidget \"B\" file=\"templates/b.kdl\" alias=\"C\"",
+            "widget \"A\" file=\"templates/a.kdl\"\nwidget \"A\" file=\"templates/b.kdl\"",
+        ] {
+            let bad = format!("strata-widgets version=1\n{bad}");
+            let e = parse_manifest(bad.as_bytes()).unwrap_err();
+            assert!(e.contains("names more than one widget"), "{bad}: {e}");
         }
     }
 

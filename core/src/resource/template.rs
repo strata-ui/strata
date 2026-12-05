@@ -657,6 +657,11 @@ fn child(
                 .position(|s| s == name)
                 .ok_or_else(|| err(c.at, format!("unknown slot `{name}`")))?;
             let nt = match c.prop("type").map(|v| v.as_str()) {
+                // spec 21.5: the DataGrid's rows always lie in a virtual scroll node
+                _ if t.name == DATA_GRID && c.prop("type").is_some() => {
+                    return Err(err(c.at, "a DataGrid slot takes no `type`"));
+                }
+                _ if t.name == DATA_GRID => NodeType::Scroll,
                 None | Some(Some("box")) => NodeType::Box,
                 Some(Some("scroll")) => NodeType::Scroll,
                 Some(_) => return Err(err(c.at, "a slot's `type` is `box` or `scroll`")),
@@ -1048,6 +1053,17 @@ template "strata:DataGrid" {
 }
 "#;
         assert!(compile(own).is_err());
+        // the slot compiles as the `scroll` the kernel builds, and takes no other `type`
+        let rows = &t.root.children[1];
+        assert_eq!(rows.kind, Kind::Slot(0, NodeType::Scroll));
+        let typed = std::str::from_utf8(include_bytes!("datagrid.kdl"))
+            .unwrap()
+            .replace(
+                "node \"slot\" name=\"rows\"",
+                "node \"slot\" name=\"rows\" type=\"box\"",
+            );
+        let e = compile_with(typed.as_bytes(), true).unwrap_err();
+        assert!(e.0.contains("takes no `type`"), "{}", e.0);
     }
 
     const CHECKBOX: &str = r#"strata-template version=1
