@@ -220,7 +220,13 @@ fn close(payload: &[u8]) -> io::Result<Message> {
     match payload {
         [] => Ok(Message::Close(None)),
         [a, b, reason @ ..] if std::str::from_utf8(reason).is_ok() => {
-            Ok(Message::Close(Some(u16::from_be_bytes([*a, *b]))))
+            let code = u16::from_be_bytes([*a, *b]);
+            // section 7.4: only these codes may appear on the wire
+            if matches!(code, 1000..=1003 | 1007..=1011 | 3000..=4999) {
+                Ok(Message::Close(Some(code)))
+            } else {
+                Err(violation(status::PROTOCOL_ERROR, "bad close code"))
+            }
         }
         _ => Err(violation(status::PROTOCOL_ERROR, "bad close payload")),
     }
@@ -335,6 +341,10 @@ mod tests {
         check(client(0x80 | opcode::PING, &[0; 126]), protocol);
         check(client(0x80 | opcode::CLOSE, &[3]), protocol);
         check(client(0x80 | opcode::CLOSE, &[3, 0xE8, 0xFF]), protocol);
+        // close codes that must not appear on the wire (section 7.4)
+        for code in [0_u16, 5, 999, 1004, 1005, 1006, 1012, 1015, 2999, 5000] {
+            check(client(0x80 | opcode::CLOSE, &code.to_be_bytes()), protocol);
+        }
         let mut nested = client(opcode::BINARY, b"a");
         nested.extend(client(0x80 | opcode::TEXT, b"b"));
         check(nested, protocol);

@@ -69,17 +69,28 @@ impl Queries {
     /// Writes a `QUERY` of `kind` (`QueryKind`) on `node` into `batch` and returns the future
     /// of its answer. `v` holds the arguments of the kind (spec 09.3).
     pub fn query(&self, batch: &mut Batch, kind: u32, node: u32, v: [u32; 4]) -> QueryFuture {
-        let request = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        // after the counter wraps, 0 and IDs still waiting for their answer are skipped
+        let request = loop {
+            let id = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            if id != 0 && !open.contains_key(&id) {
+                break id;
+            }
+        };
         let future = QueryFuture {
             request,
             slot: Arc::default(),
         };
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(request, future.clone());
+        open.insert(request, future.clone());
+        drop(open);
         batch.record(op::QUERY, 0, node, kind, request, v);
         future
+    }
+
+    /// Forgets the open query `request`, for a batch that was never submitted or was refused;
+    /// `true` if it was open. Its future stays pending.
+    pub fn cancel(&self, request: u32) -> bool {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&request).is_some()
     }
 
     /// Fulfils the query `event` answers; `true` if it was the `QUERY_RESULT` of an open one.

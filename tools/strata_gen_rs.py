@@ -274,6 +274,41 @@ def rs_events(m: Model) -> str:
         "            Self::Unknown(raw) => return raw.name(),",
         "        })",
         "    }",
+        "",
+        "    /// The raw form, the inverse of [`Event::from_raw`]: 0 in the fields the variant",
+        "    /// does not carry.",
+        '    #[allow(deprecated, reason = "deprecated events are still read (spec 25.3)")]',
+        "    pub fn to_raw(&self) -> reader::Event {",
+        "        let mut raw = reader::Event {",
+        "            ty: 0,",
+        "            sub: 0,",
+        "            node: 0,",
+        "            a: 0,",
+        "            b: 0,",
+        "            v: [0; 4],",
+        "            data: None,",
+        "        };",
+        "        match self {",
+    ]
+    for e in events:
+        fields = _variant_fields(m, e)
+        names = ", ".join(f for f, _, _ in fields)
+        pattern = f"Self::{pascal(e.name)}" + (f" {{ {names} }}" if fields else "")
+        sets = [f"raw.ty = event_type::{e.name};"]
+        for field, ty, _ in fields:
+            if field == "data":
+                if ty == "Vec<u8>":
+                    sets.append("raw.data = Some(data.clone());")
+                else:
+                    sets.append("raw.data.clone_from(data);")
+            else:
+                sets.append(f"raw.{field} = *{field};")
+        out.append(f"            {pattern} => {{ {' '.join(sets)} }}")
+    out += [
+        "            Self::Unknown(event) => return event.clone(),",
+        "        }",
+        "        raw",
+        "    }",
         "}",
         "",
         "impl From<&reader::Event> for Event {",
@@ -354,17 +389,28 @@ impl Queries {
     /// Writes a `QUERY` of `kind` (`QueryKind`) on `node` into `batch` and returns the future
     /// of its answer. `v` holds the arguments of the kind (spec 09.3).
     pub fn query(&self, batch: &mut Batch, kind: u32, node: u32, v: [u32; 4]) -> QueryFuture {
-        let request = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        // after the counter wraps, 0 and IDs still waiting for their answer are skipped
+        let request = loop {
+            let id = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            if id != 0 && !open.contains_key(&id) {
+                break id;
+            }
+        };
         let future = QueryFuture {
             request,
             slot: Arc::default(),
         };
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(request, future.clone());
+        open.insert(request, future.clone());
+        drop(open);
         batch.record(op::QUERY, 0, node, kind, request, v);
         future
+    }
+
+    /// Forgets the open query `request`, for a batch that was never submitted or was refused;
+    /// `true` if it was open. Its future stays pending.
+    pub fn cancel(&self, request: u32) -> bool {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner).remove(&request).is_some()
     }
 
     /// Fulfils the query `event` answers; `true` if it was the `QUERY_RESULT` of an open one.

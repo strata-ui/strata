@@ -101,4 +101,8 @@ fn a_query_is_answered_by_its_result_only() {
     assert_eq!(second.result(), Some(answer));
     assert_eq!(first.result(), None);
     assert_eq!(queries.pending(), 1);
+    // a query whose batch was never submitted is given up
+    assert!(queries.cancel(first.request()));
+    assert!(!queries.cancel(first.request()));
+    assert_eq!(queries.pending(), 0);
 }

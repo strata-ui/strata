@@ -199,29 +199,32 @@ fn reader() {
         assert_eq!(events.len(), want.len(), "{id}: number of events");
         for (i, (got, w)) in events.iter().zip(want).enumerate() {
             assert_eq!(got.name(), w["type"].as_str(), "{id}: event {i} type");
-            // spec 23.5: the typed event names the same type
+            // spec 23.5: the typed event names the same type and carries the same fields
             let typed = events::Event::from_raw(got);
             assert_eq!(typed.name(), w["type"].as_str(), "{id}: event {i} typed");
-            for (key, value) in [
-                ("sub", u32::from(got.sub)),
-                ("node", got.node),
-                ("a", got.a),
-                ("b", got.b),
-            ] {
-                assert_eq!(value, u(w, key), "{id}: event {i} {key}");
+            let back = typed.to_raw();
+            for (form, event) in [("raw", got), ("typed", &back)] {
+                for (key, value) in [
+                    ("sub", u32::from(event.sub)),
+                    ("node", event.node),
+                    ("a", event.a),
+                    ("b", event.b),
+                ] {
+                    assert_eq!(value, u(w, key), "{id}: event {i} {form} {key}");
+                }
+                let v: Vec<u32> = w["v"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_u64().unwrap() as u32)
+                    .collect();
+                assert_eq!(event.v.to_vec(), v, "{id}: event {i} {form} v");
+                assert_eq!(
+                    event.data.as_deref().map(hex),
+                    w["data"].as_str().map(str::to_owned),
+                    "{id}: event {i} {form} data"
+                );
             }
-            let v: Vec<u32> = w["v"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_u64().unwrap() as u32)
-                .collect();
-            assert_eq!(got.v.to_vec(), v, "{id}: event {i} v");
-            assert_eq!(
-                got.data.as_deref().map(hex),
-                w["data"].as_str().map(str::to_owned),
-                "{id}: event {i} data"
-            );
         }
     }
 }

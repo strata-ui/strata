@@ -31,7 +31,7 @@ const FRAME_WAIT_MS: i32 = 250;
 /// A connection that says no HELLO in this time is closed (it holds a process).
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// HELLO is a small JSON document.
-const MAX_HELLO: u32 = 64 << 10;
+pub(crate) const MAX_HELLO: u32 = 64 << 10;
 const EVENT_BUFFER: usize = 4 << 20;
 /// The event buffer grows up to this size for events that do not fit (spec 02.2).
 const MAX_EVENT_BUFFER: usize = 256 << 20;
@@ -292,7 +292,7 @@ fn frame_loop(
     // events waited while the client did not read; the next EVENTS says so
     let mut congested = false;
     while !closed.load(Ordering::Acquire) && !output.gone.load(Ordering::Acquire) {
-        if output.unsent.load(Ordering::Acquire) > MAX_UNSENT {
+        if output.unsent.load(Ordering::Acquire) >= MAX_UNSENT {
             congested = true;
             thread::sleep(Duration::from_millis(10));
             continue;
@@ -321,9 +321,12 @@ fn frame_loop(
         if closed.load(Ordering::Acquire) {
             break;
         }
+        // the first frame after the stall takes what the core coalesced; without events
+        // nothing was coalesced, and a later EVENTS must not carry the flag
+        let dropped = std::mem::take(&mut congested);
         if frame.events > 0 {
             let buffer = events.get_mut(..frame.written).unwrap_or_default();
-            if std::mem::take(&mut congested) {
+            if dropped {
                 mark_dropped(buffer);
             }
             send(output, kind::EVENTS, buffer)?;
@@ -571,7 +574,7 @@ mod tests {
         }
     }
 
-    /// Spec 20.3: once more than 16 MiB of events wait for the client, the next EVENTS carries
+    /// Spec 20.3: once 16 MiB of events or more wait for the client, the next EVENTS carries
     /// `DROPPED`.
     #[test]
     fn events_after_a_stalled_client_carry_dropped() {

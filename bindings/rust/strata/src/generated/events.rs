@@ -701,6 +701,91 @@ impl Event {
             Self::Unknown(raw) => return raw.name(),
         })
     }
+
+    /// The raw form, the inverse of [`Event::from_raw`]: 0 in the fields the variant
+    /// does not carry.
+    #[allow(deprecated, reason = "deprecated events are still read (spec 25.3)")]
+    pub fn to_raw(&self) -> reader::Event {
+        let mut raw = reader::Event {
+            ty: 0,
+            sub: 0,
+            node: 0,
+            a: 0,
+            b: 0,
+            v: [0; 4],
+            data: None,
+        };
+        match self {
+            Self::BatchApplied { a, b } => { raw.ty = event_type::BATCH_APPLIED; raw.a = *a; raw.b = *b; }
+            Self::Diagnostic { sub, node, a, b, v, data } => { raw.ty = event_type::DIAGNOSTIC; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; raw.data = Some(data.clone()); }
+            Self::Capabilities { data } => { raw.ty = event_type::CAPABILITIES; raw.data = Some(data.clone()); }
+            Self::Frame { node, a, b, v } => { raw.ty = event_type::FRAME; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::MarkReached { a, b } => { raw.ty = event_type::MARK_REACHED; raw.a = *a; raw.b = *b; }
+            Self::QueryResult { sub, node, a, b, v, data } => { raw.ty = event_type::QUERY_RESULT; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; raw.data.clone_from(data); }
+            Self::ResourceReady { node, v } => { raw.ty = event_type::RESOURCE_READY; raw.node = *node; raw.v = *v; }
+            Self::ResourceFailed { node, b, v, data } => { raw.ty = event_type::RESOURCE_FAILED; raw.node = *node; raw.b = *b; raw.v = *v; raw.data = Some(data.clone()); }
+            Self::TemplateRegistered { node, data } => { raw.ty = event_type::TEMPLATE_REGISTERED; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::SystemSettings { data } => { raw.ty = event_type::SYSTEM_SETTINGS; raw.data = Some(data.clone()); }
+            Self::AppLifecycle { sub } => { raw.ty = event_type::APP_LIFECYCLE; raw.sub = *sub; }
+            Self::OpenUrls { data } => { raw.ty = event_type::OPEN_URLS; raw.data = Some(data.clone()); }
+            Self::MonitorsChanged { data } => { raw.ty = event_type::MONITORS_CHANGED; raw.data = Some(data.clone()); }
+            Self::RedrawRequested { node } => { raw.ty = event_type::REDRAW_REQUESTED; raw.node = *node; }
+            Self::WindowCloseRequested { node } => { raw.ty = event_type::WINDOW_CLOSE_REQUESTED; raw.node = *node; }
+            Self::WindowClosed { node } => { raw.ty = event_type::WINDOW_CLOSED; raw.node = *node; }
+            Self::WindowResized { node, v } => { raw.ty = event_type::WINDOW_RESIZED; raw.node = *node; raw.v = *v; }
+            Self::WindowMoved { node, v } => { raw.ty = event_type::WINDOW_MOVED; raw.node = *node; raw.v = *v; }
+            Self::WindowStateChanged { node, a } => { raw.ty = event_type::WINDOW_STATE_CHANGED; raw.node = *node; raw.a = *a; }
+            Self::WindowFocusChanged { node, a } => { raw.ty = event_type::WINDOW_FOCUS_CHANGED; raw.node = *node; raw.a = *a; }
+            Self::WindowInsetsChanged { node, data } => { raw.ty = event_type::WINDOW_INSETS_CHANGED; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::WindowOcclusionChanged { node, a } => { raw.ty = event_type::WINDOW_OCCLUSION_CHANGED; raw.node = *node; raw.a = *a; }
+            Self::PointerDown { sub, node, a, b, v } => { raw.ty = event_type::POINTER_DOWN; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::PointerUp { sub, node, a, b, v } => { raw.ty = event_type::POINTER_UP; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::PointerMove { sub, node, a, b, v } => { raw.ty = event_type::POINTER_MOVE; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::PointerEnter { node, a } => { raw.ty = event_type::POINTER_ENTER; raw.node = *node; raw.a = *a; }
+            Self::PointerLeave { node, a } => { raw.ty = event_type::POINTER_LEAVE; raw.node = *node; raw.a = *a; }
+            Self::PointerCancel { node, a } => { raw.ty = event_type::POINTER_CANCEL; raw.node = *node; raw.a = *a; }
+            Self::Wheel { sub, node, b, v } => { raw.ty = event_type::WHEEL; raw.sub = *sub; raw.node = *node; raw.b = *b; raw.v = *v; }
+            Self::Click { sub, node, a, b, v } => { raw.ty = event_type::CLICK; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::ContextMenu { node, a, v } => { raw.ty = event_type::CONTEXT_MENU; raw.node = *node; raw.a = *a; raw.v = *v; }
+            Self::Pinch { sub, node, v } => { raw.ty = event_type::PINCH; raw.sub = *sub; raw.node = *node; raw.v = *v; }
+            Self::Rotate { sub, node, v } => { raw.ty = event_type::ROTATE; raw.sub = *sub; raw.node = *node; raw.v = *v; }
+            Self::Pen { node, a, v } => { raw.ty = event_type::PEN; raw.node = *node; raw.a = *a; raw.v = *v; }
+            Self::CursorChanged { node, a, b } => { raw.ty = event_type::CURSOR_CHANGED; raw.node = *node; raw.a = *a; raw.b = *b; }
+            Self::KeyDown { sub, node, a, b, v } => { raw.ty = event_type::KEY_DOWN; raw.sub = *sub; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::KeyUp { node, a, b, v } => { raw.ty = event_type::KEY_UP; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::TextInput { node, data } => { raw.ty = event_type::TEXT_INPUT; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::Focus { sub, node, a } => { raw.ty = event_type::FOCUS; raw.sub = *sub; raw.node = *node; raw.a = *a; }
+            Self::Blur { node } => { raw.ty = event_type::BLUR; raw.node = *node; }
+            Self::FocusExit { node, a } => { raw.ty = event_type::FOCUS_EXIT; raw.node = *node; raw.a = *a; }
+            Self::KeyUnhandled { node, a, b, v } => { raw.ty = event_type::KEY_UNHANDLED; raw.node = *node; raw.a = *a; raw.b = *b; raw.v = *v; }
+            Self::Activate { node, a, b } => { raw.ty = event_type::ACTIVATE; raw.node = *node; raw.a = *a; raw.b = *b; }
+            Self::ValueChanged { node, a, v } => { raw.ty = event_type::VALUE_CHANGED; raw.node = *node; raw.a = *a; raw.v = *v; }
+            Self::A11yAction { node, a, v } => { raw.ty = event_type::A11Y_ACTION; raw.node = *node; raw.a = *a; raw.v = *v; }
+            Self::Back { sub, node, v } => { raw.ty = event_type::BACK; raw.sub = *sub; raw.node = *node; raw.v = *v; }
+            Self::Dismiss { node, a } => { raw.ty = event_type::DISMISS; raw.node = *node; raw.a = *a; }
+            Self::MenuActivated { node } => { raw.ty = event_type::MENU_ACTIVATED; raw.node = *node; }
+            Self::TrayEvent { node, a, v } => { raw.ty = event_type::TRAY_EVENT; raw.node = *node; raw.a = *a; raw.v = *v; }
+            Self::NotificationActivated { node, a } => { raw.ty = event_type::NOTIFICATION_ACTIVATED; raw.node = *node; raw.a = *a; }
+            Self::DialogResult { a, b, v, data } => { raw.ty = event_type::DIALOG_RESULT; raw.a = *a; raw.b = *b; raw.v = *v; raw.data = Some(data.clone()); }
+            Self::TextChanged { node, data } => { raw.ty = event_type::TEXT_CHANGED; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::SelectionChanged { node, a, b } => { raw.ty = event_type::SELECTION_CHANGED; raw.node = *node; raw.a = *a; raw.b = *b; }
+            Self::Submit { node } => { raw.ty = event_type::SUBMIT; raw.node = *node; }
+            Self::Composition { sub, node, data } => { raw.ty = event_type::COMPOSITION; raw.sub = *sub; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::ImeCaretRect { node, v } => { raw.ty = event_type::IME_CARET_RECT; raw.node = *node; raw.v = *v; }
+            Self::Scroll { node, v } => { raw.ty = event_type::SCROLL; raw.node = *node; raw.v = *v; }
+            Self::VisibleRange { node, a, b } => { raw.ty = event_type::VISIBLE_RANGE; raw.node = *node; raw.a = *a; raw.b = *b; }
+            Self::Layout { node, v } => { raw.ty = event_type::LAYOUT; raw.node = *node; raw.v = *v; }
+            Self::DragStart { node } => { raw.ty = event_type::DRAG_START; raw.node = *node; }
+            Self::DragEnter { node, data } => { raw.ty = event_type::DRAG_ENTER; raw.node = *node; raw.data = Some(data.clone()); }
+            Self::DragOver { node, v } => { raw.ty = event_type::DRAG_OVER; raw.node = *node; raw.v = *v; }
+            Self::DragLeave { node } => { raw.ty = event_type::DRAG_LEAVE; raw.node = *node; }
+            Self::Drop { node, a, v, data } => { raw.ty = event_type::DROP; raw.node = *node; raw.a = *a; raw.v = *v; raw.data = Some(data.clone()); }
+            Self::DragEnd { node, a } => { raw.ty = event_type::DRAG_END; raw.node = *node; raw.a = *a; }
+            Self::AnimationEnd { node, a, b } => { raw.ty = event_type::ANIMATION_END; raw.node = *node; raw.a = *a; raw.b = *b; }
+            Self::Unknown(event) => return event.clone(),
+        }
+        raw
+    }
 }
 
 impl From<&reader::Event> for Event {

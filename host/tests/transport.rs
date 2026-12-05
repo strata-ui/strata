@@ -330,6 +330,9 @@ fn websocket_carries_the_protocol_in_binary_messages() {
             break;
         }
     }
+    // after HELLO_ACK, messages larger than a HELLO go through
+    ws_message(&mut stream, PING, &vec![7; 100 << 10]);
+    while ws_protocol(&mut stream).unwrap().0 != PONG {}
     // text frames are not part of the protocol: closed with 1003
     ws_send(&mut stream, 1, b"{}");
     let close = loop {
@@ -339,6 +342,21 @@ fn websocket_carries_the_protocol_in_binary_messages() {
         }
     };
     assert_eq!(close, 1003u16.to_be_bytes());
+
+    // before HELLO is accepted, a message larger than a HELLO is refused at its frame head,
+    // before its bytes are read: closed with 1009
+    let (mut stream, _) = ws_connect(&address, UPGRADE);
+    stream
+        .write_all(&[0x82, 0x80 | 0x7F, 0, 0, 0, 0, 0x10, 0, 0, 0])
+        .unwrap();
+    stream.write_all(&[0; 4]).unwrap();
+    let close = loop {
+        let (opcode, payload) = ws_receive(&mut stream).unwrap();
+        if opcode == 8 {
+            break payload;
+        }
+    };
+    assert_eq!(close, 1009u16.to_be_bytes());
     host.kill().unwrap();
     let _ = host.wait();
     let _ = std::fs::remove_dir_all(dir);
