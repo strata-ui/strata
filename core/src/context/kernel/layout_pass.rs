@@ -348,6 +348,8 @@ impl Kernel {
         // spec 16.5: tooltips due by now, then overlays opened or closed by their properties;
         // first, so that instances in an overlay resolve their tokens in the owner window's mode
         self.destroy_closed_menus();
+        // spec 16.5: exit animations that ended by this frame
+        self.overlays_exit_tick(true);
         self.tick_tooltips();
         // spec 27.4: the Inspector's window and content
         self.inspector_frame();

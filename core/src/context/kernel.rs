@@ -573,6 +573,8 @@ impl Kernel {
         }
         self.lints.dirty = true;
         self.inspector.dirty = true;
+        // spec 16.5: this batch is the app's answer to a delivered `DISMISS`
+        self.overlays_exit_batch();
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
             (

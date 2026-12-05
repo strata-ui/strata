@@ -617,6 +617,23 @@ impl Kernel {
         }
     }
 
+    /// How long the transition set on the property of the node takes with its delay, in ms;
+    /// `None` when none is set (spec 15.3).
+    pub(super) fn transition_span(&self, id: u32, prop: u16) -> Option<f64> {
+        self.animations
+            .transitions
+            .get(&key(id, prop))
+            .map(|t| t.spec.delay_ms + t.spec.duration_ms)
+    }
+
+    /// Whether a transition, not an explicit animation, runs on the property of the node.
+    pub(super) fn transition_running(&self, id: u32, prop: u16) -> bool {
+        self.animations
+            .running
+            .get(&key(id, prop))
+            .is_some_and(|run| !run.animation.explicit)
+    }
+
     /// Whether frames must keep coming for running animations.
     pub fn animating(&self) -> bool {
         self.animations.active()
@@ -626,6 +643,7 @@ impl Kernel {
             || self.scroll_input.active()
             || self.dnd_animating()
             || self.frame_events_on()
+            || self.overlays_exiting()
     }
 
     /// The displayed value of a running animation on `slot`, the first step of the effective

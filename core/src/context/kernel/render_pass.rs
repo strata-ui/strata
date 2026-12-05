@@ -193,7 +193,7 @@ impl Kernel {
             scene.items.extend(self.chrome_items(id));
             // spec 16.5: the open overlays above all of it in opening order, a modal one
             // over its scrim
-            for o in self.overlays_of(id) {
+            for o in self.overlays_drawn(id) {
                 scene.items.extend(self.overlay_scrim(o, size));
                 let layer = scene::build(
                     &Source {

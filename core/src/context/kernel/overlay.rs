@@ -19,15 +19,23 @@ use crate::style::{Resolved, Value};
 /// Open overlays at the same time at most (spec 05.7).
 const MAX_OPEN: usize = 256;
 
+/// The properties whose transitions hold a closed overlay on screen (spec 16.5: exit
+/// animation).
+const EXIT_PROPS: [u16; 3] = [prop::OPACITY, prop::SCALE, prop::TRANSLATE];
+
 /// The overlays of a context.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Overlays {
     /// Every overlay node.
     all: IdSet<u32>,
-    /// The open ones in opening order; the last is on top.
+    /// The open ones in opening order; the last is on top. Includes the [`Self::exiting`]
+    /// ones, which keep their place in the stack until their exit animation ends.
     open: Vec<u32>,
     /// The window each open overlay was opened in.
     owners: IdMap<u32, u32>,
+    /// Closed overlays still shown for their exit animation (spec 16.5): drawn and laid out,
+    /// but closed for everything else (input, focus, semantics, `modal`).
+    exiting: IdMap<u32, Exit>,
     /// Overlays the app set `open` on that are not open yet (no more than [`MAX_OPEN`]), so
     /// that the limit check never walks every overlay.
     wanted: IdSet<u32>,
@@ -39,6 +47,18 @@ pub(super) struct Overlays {
     focused: IdSet<u32>,
     /// Tooltips with an anchor the core opens and closes (spec 16.5).
     tips: IdMap<u32, Tip>,
+}
+
+/// What holds a closed overlay on screen (spec 16.5: exit animation).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Exit {
+    /// Its running transitions on [`EXIT_PROPS`]; it leaves when none runs any more.
+    Running,
+    /// Closed by `dismiss`: the app answers `DISMISS` with the values that start the
+    /// transitions. `delivered`: the frame that carries `DISMISS` is over, so the app's next
+    /// batch is its answer. Without an answer it waits until `deadline` (the transitions'
+    /// delay and duration from the close), so an app that never answers cannot hold it.
+    Dismissed { delivered: bool, deadline: f64 },
 }
 
 /// A core-run tooltip: when its anchor started or stopped being hovered or focused.
@@ -89,6 +109,7 @@ impl Kernel {
         self.overlays.tips.remove(&id);
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
+        self.overlays.exiting.remove(&id);
         self.overlays.wanted.remove(&id);
         self.overlays.returns.remove(&id);
         self.overlays.cursor.remove(&id);
@@ -145,7 +166,7 @@ impl Kernel {
 
     /// Whether a dialog or sheet contains Tab (spec 16.5: focus scope `contain`).
     pub(super) fn overlay_contains_focus(&self, id: u32) -> bool {
-        self.overlays.open.contains(&id)
+        self.overlay_is_open(id)
             && self.nodes.slot(NodeId(id)).is_some_and(|s| {
                 !self.overlay_set(s, prop::FOCUS_SCOPE)
                     && matches!(
@@ -155,8 +176,17 @@ impl Kernel {
             })
     }
 
-    /// The window an open overlay belongs to: the one it opened in, while that exists.
+    /// The window an open overlay belongs to: the one it opened in, while that exists. An
+    /// overlay in its exit animation belongs to none: it takes no input (spec 16.5).
     pub(super) fn overlay_owner(&self, id: u32) -> Option<u32> {
+        if self.overlays.exiting.contains_key(&id) {
+            return None;
+        }
+        self.overlay_shown_in(id)
+    }
+
+    /// The window an overlay is shown in, open or in its exit animation.
+    fn overlay_shown_in(&self, id: u32) -> Option<u32> {
         let owner = *self.overlays.owners.get(&id)?;
         self.windows.contains_key(&owner).then_some(owner)
     }
@@ -169,6 +199,107 @@ impl Kernel {
             .copied()
             .filter(|&o| self.overlay_owner(o) == Some(window))
             .collect()
+    }
+
+    /// The overlays drawn over a window, bottom to top: the open ones and those in their exit
+    /// animation (spec 16.5).
+    pub(super) fn overlays_drawn(&self, window: u32) -> Vec<u32> {
+        self.overlays
+            .open
+            .iter()
+            .copied()
+            .filter(|&o| self.overlay_shown_in(o) == Some(window))
+            .collect()
+    }
+
+    /// How long the exit animation of a closing overlay may take: the longest transition on
+    /// `opacity`, `scale` or `translate` with its delay; `None` without such a transition
+    /// (spec 16.5).
+    fn overlay_exit_span(&self, id: u32) -> Option<f64> {
+        EXIT_PROPS
+            .iter()
+            .filter_map(|&p| self.transition_span(id, p))
+            .reduce(f64::max)
+    }
+
+    /// Whether one of those transitions runs.
+    fn overlay_exit_running(&self, id: u32) -> bool {
+        EXIT_PROPS.iter().any(|&p| self.transition_running(id, p))
+    }
+
+    /// Whether an overlay is in its exit animation, so frames must keep coming.
+    pub(super) fn overlays_exiting(&self) -> bool {
+        !self.overlays.exiting.is_empty()
+    }
+
+    /// A batch of the app is applied: it answers every `DISMISS` already delivered.
+    pub(super) fn overlays_exit_batch(&mut self) {
+        for exit in self.overlays.exiting.values_mut() {
+            if matches!(
+                exit,
+                Exit::Dismissed {
+                    delivered: true,
+                    ..
+                }
+            ) {
+                *exit = Exit::Running;
+            }
+        }
+    }
+
+    /// Ends the exit animations of overlays opened again or without a window; in the layout
+    /// stage (`frame`) also those that are over: no transition of [`EXIT_PROPS`] runs any more
+    /// and no answer to a `DISMISS` is awaited.
+    pub(super) fn overlays_exit_tick(&mut self, frame: bool) {
+        if self.overlays.exiting.is_empty() {
+            return;
+        }
+        let now = self.now_ms();
+        let mut ids: Vec<u32> = self.overlays.exiting.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let gone = self.should_be_open(id) || self.overlay_shown_in(id).is_none();
+            if !gone && !frame {
+                continue;
+            }
+            let Some(exit) = self.overlays.exiting.get(&id).copied() else {
+                continue;
+            };
+            let waits = match exit {
+                Exit::Running => false,
+                Exit::Dismissed {
+                    delivered,
+                    deadline,
+                } => !delivered || now < deadline,
+            };
+            if gone || (!waits && !self.overlay_exit_running(id)) {
+                self.overlay_exit_end(id);
+            } else if let Some(Exit::Dismissed { delivered, .. }) =
+                self.overlays.exiting.get_mut(&id)
+            {
+                // this frame carries the `DISMISS`
+                *delivered = true;
+            }
+        }
+    }
+
+    /// The overlay leaves the screen: its exit animation ended or it opens again.
+    fn overlay_exit_end(&mut self, id: u32) {
+        if self.overlays.exiting.remove(&id).is_none() {
+            return;
+        }
+        let owner = self.overlay_shown_in(id);
+        self.overlays.open.retain(|&o| o != id);
+        self.overlays.owners.remove(&id);
+        self.overlays.cursor.remove(&id);
+        if let Some(layout) = self.layout.get_mut().and_then(Option::as_mut) {
+            layout.unplace_root(id);
+        }
+        if let Some(owner) = owner {
+            self.repaint.insert(owner);
+            self.layout_repaint(owner);
+            self.cursor_dirty = true;
+        }
     }
 
     /// The root of the tree a node hangs in.
@@ -257,8 +388,13 @@ impl Kernel {
     pub(super) fn overlays_sync(&mut self) {
         // template overlays follow their instance's window
         self.template_overlay_owners();
+        // spec 16.5: overlays opened again during their exit animation
+        self.overlays_exit_tick(false);
         // closed by the app, or moved to another window (it opens again there)
         for id in self.overlays.open.clone() {
+            if self.overlays.exiting.contains_key(&id) {
+                continue;
+            }
             let moved = self.nodes.slot(NodeId(id)).is_some_and(|s| {
                 Some(self.words(s, prop::OWNER_WINDOW)[0]) != self.overlays.owners.get(&id).copied()
             });
@@ -356,6 +492,9 @@ impl Kernel {
     /// others (spec 16.5: submenus), topmost first; iterative, so long chains cannot exhaust
     /// the stack (rule N6).
     fn overlay_close(&mut self, id: u32, reason: Option<u32>) {
+        if self.overlays.exiting.contains_key(&id) {
+            return;
+        }
         let Some(at) = self.overlays.open.iter().position(|&o| o == id) else {
             return;
         };
@@ -363,6 +502,9 @@ impl Kernel {
         chain.insert(id);
         let mut inside = Vec::new();
         for &o in &self.overlays.open[at + 1..] {
+            if self.overlays.exiting.contains_key(&o) {
+                continue;
+            }
             if self.overlay_parent(o).is_some_and(|p| chain.contains(&p)) {
                 chain.insert(o);
                 inside.push(o);
@@ -371,27 +513,50 @@ impl Kernel {
         let why = reason.unwrap_or(dismiss_reason::PROGRAMMATIC);
         for o in inside.into_iter().rev() {
             self.overlay_mark_dismissed(o, why);
-            self.overlay_close_one(o);
+            self.overlay_close_one(o, true);
         }
-        self.overlay_close_one(id);
+        self.overlay_close_one(id, reason.is_some());
     }
 
-    fn overlay_close_one(&mut self, id: u32) {
+    /// Closes one overlay; `dismissed`: by `dismiss` (with `DISMISS`), not by the app.
+    fn overlay_close_one(&mut self, id: u32, dismissed: bool) {
         let owner = self.overlays.owners.get(&id).copied();
         let focus_inside = owner
             .and_then(|w| self.focused_node(w))
             .map_or(self.overlays.returns.contains_key(&id), |f| {
                 self.in_overlay(f, id)
             });
-        self.overlays.open.retain(|&o| o != id);
-        self.overlays.owners.remove(&id);
-        self.overlays.cursor.remove(&id);
+        // spec 16.5: with transitions on opacity, scale or translate the overlay stays on
+        // screen until they end, closed for input, focus and assistive technology. The app
+        // changed those properties in the batch that closed it, so its transitions run by
+        // now; a `DISMISS` it still has to answer. One whose window is gone leaves at once (a
+        // destroyed one: `overlay_destroyed`).
+        let span = self.overlay_exit_span(id);
+        let exit = if !owner.is_some_and(|w| self.windows.contains_key(&w)) {
+            None
+        } else if dismissed {
+            span.map(|span| Exit::Dismissed {
+                delivered: false,
+                deadline: self.now_ms() + span,
+            })
+        } else {
+            (span.is_some() && self.overlay_exit_running(id)).then_some(Exit::Running)
+        };
+        if let Some(how) = exit {
+            self.overlays.exiting.insert(id, how);
+        } else {
+            self.overlays.open.retain(|&o| o != id);
+            self.overlays.owners.remove(&id);
+            self.overlays.cursor.remove(&id);
+        }
         self.core_menu_closed(id);
         self.overlay_triggers_follow();
         self.overlays.focused.remove(&id);
         let back = self.overlays.returns.remove(&id).flatten();
         // off the UI thread the next pass takes its rectangles (`Layout::pass_with`)
-        if let Some(layout) = self.layout.get_mut().and_then(Option::as_mut) {
+        if exit.is_none()
+            && let Some(layout) = self.layout.get_mut().and_then(Option::as_mut)
+        {
             layout.unplace_root(id);
         }
         let Some(owner) = owner.filter(|w| self.windows.contains_key(w)) else {
@@ -684,9 +849,9 @@ impl Kernel {
             .reduce(f64::min)
     }
 
-    /// Whether an overlay is open.
+    /// Whether an overlay is open (one in its exit animation is closed).
     pub(super) fn overlay_is_open(&self, id: u32) -> bool {
-        self.overlays.owners.contains_key(&id)
+        self.overlays.owners.contains_key(&id) && !self.overlays.exiting.contains_key(&id)
     }
 
     /// `overlay_trigger`: opens a closed overlay, closes an open one (`DISMISS programmatic`).
@@ -733,7 +898,8 @@ impl Kernel {
     pub(super) fn overlay_roots(&self) -> Vec<OverlayRoot> {
         let mut out = Vec::new();
         for &id in &self.overlays.open {
-            let (Some(slot), Some(owner)) = (self.nodes.slot(NodeId(id)), self.overlay_owner(id))
+            let (Some(slot), Some(owner)) =
+                (self.nodes.slot(NodeId(id)), self.overlay_shown_in(id))
             else {
                 continue;
             };
@@ -824,7 +990,8 @@ impl Kernel {
 
     /// The scrim of a modal overlay, drawn over the window below it (spec 16.5).
     pub(super) fn overlay_scrim(&self, id: u32, size: [f32; 2]) -> Option<Item> {
-        if !self.overlay_modal(id) {
+        // a closed overlay in its exit animation no longer blocks the window: no scrim
+        if !self.overlay_is_open(id) || !self.overlay_modal(id) {
             return None;
         }
         let slot = self.nodes.slot(NodeId(id))?;
