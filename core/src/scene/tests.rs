@@ -286,3 +286,28 @@ fn spread_keeps_square_corners_square_and_outlines_follow_the_corners() {
     assert_eq!(ring.radii[0].map(f32::to_bits), [0.0f32.to_bits(); 2]);
     assert_eq!(ring.radii[1].map(f32::to_bits), [6.0f32.to_bits(); 2]);
 }
+
+#[test]
+fn sticky_nodes_paint_above_siblings_of_the_same_z_index() {
+    let mut t = Tree::default();
+    t.node(1, [0.0, 0.0, 100.0, 100.0], &[2, 3, 4])
+        .node(2, [0.0, 0.0, 10.0, 10.0], &[])
+        .node(3, [0.0, 0.0, 10.0, 10.0], &[])
+        .node(4, [0.0, 0.0, 10.0, 10.0], &[]);
+    // spec 11.5: sticky 2 above 3; spec 11.8: a higher z_index (4) still wins
+    t.set(2, prop::BACKGROUND_COLOR, RED)
+        .set_u(2, prop::STICKY, sticky::TOP)
+        .set(3, prop::BACKGROUND_COLOR, BLUE)
+        .set(4, prop::BACKGROUND_COLOR, [0.0, 1.0, 0.0, 1.0])
+        .set_u(4, prop::Z_INDEX, 1);
+    let s = build(&t, 1);
+    let order: Vec<[f32; 4]> = s
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Fill(_, c) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, [BLUE, RED, [0.0, 1.0, 0.0, 1.0]]);
+}

@@ -1,0 +1,160 @@
+{
+  "id": "layout/grid-tracks-invalid",
+  "spec": "04-value-encoding.md#tracklist-grid-tracks",
+  "note": "fr is no minimum of minmax, an automatic repetition needs fixed sizes, and grid_auto_columns takes no repetition: INVALID_VALUE, the old value stays (spec 04.2).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "display",
+          "value": "grid"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "single",
+              25
+            ]
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "minmax",
+              1,
+              "fr",
+              10,
+              "px"
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_template_columns",
+          "value": [
+            [
+              "auto_fit",
+              0,
+              "auto",
+              1,
+              "fr"
+            ]
+          ]
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "grid_auto_columns",
+          "value": [
+            [
+              "auto_fill",
+              10,
+              "px",
+              10,
+              "px"
+            ]
+          ]
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DIAGNOSTIC",
+      "node": 2,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 2,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 2,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "BATCH_APPLIED"
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        25,
+        10
+      ]
+    }
+  ]
+}

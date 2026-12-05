@@ -1,0 +1,269 @@
+{
+  "id": "layout/min-max-content",
+  "spec": "04-value-encoding.md#42-lengths-and-units",
+  "note": "Box 2 holds two 30 x 10 boxes in a wrapping row: min-content 30, max-content 60. A 10 px width with min_width min_content is 30 wide; a 500 px width with max_width max_content is 60; min_height max_content on a 2 px high box is its content height 10.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            400,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "flex_wrap",
+          "value": "wrap"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "min_width",
+          "value": {
+            "unit": "min_content"
+          }
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_wrap",
+          "value": "wrap"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 500
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "max_width",
+          "value": {
+            "unit": "max_content"
+          }
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "min_height",
+          "value": {
+            "unit": "max_content"
+          }
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 5,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 5,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 5,
+          "kind": "node_rect",
+          "request": 5
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        30,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "rect": [
+        0,
+        20,
+        60,
+        10
+      ]
+    }
+  ]
+}

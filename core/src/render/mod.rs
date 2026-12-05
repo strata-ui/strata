@@ -224,6 +224,19 @@ pub fn parse_path(data: &str) -> Option<kurbo::BezPath> {
     (path.elements().len() <= MAX_PATH_ELEMENTS).then_some(path)
 }
 
+/// Width and height of the bounds of SVG path data (spec 11.3: a `path`'s content size
+/// without a `view_box`); `None` when the data does not parse ([`parse_path`]).
+#[must_use]
+pub fn path_size(data: &str) -> Option<[f32; 2]> {
+    use kurbo::Shape as _;
+    let b = parse_path(data)?.bounding_box();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "path numbers lie within 1e6 (PATH_NUMBER_RANGE)"
+    )]
+    Some([b.width() as f32, b.height() as f32])
+}
+
 /// A `path` node (spec 05.1): its data parsed as SVG path syntax, the view box mapped into
 /// the content box with its aspect ratio kept and centered, filled and then stroked in view
 /// box units. Data that does not parse draws nothing.

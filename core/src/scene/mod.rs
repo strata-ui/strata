@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::layout::Rect;
 use crate::resource::Image;
 use crate::schema::enums::{image_rendering, object_fit};
-use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
+use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar, sticky};
 use crate::schema::prop;
 use crate::text::GlyphRun;
 
@@ -851,13 +851,17 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             ]));
             stack.push(Step::PopTransform);
         }
-        // spec 11.8: tree order, reordered stably by z_index; the stack pops the last first
-        let mut kids: Vec<(i32, u32)> = src
+        // spec 11.8: tree order, reordered stably by z_index; spec 11.5: sticky nodes above
+        // their siblings of the same z_index; the stack pops the last first
+        let mut kids: Vec<((i32, bool), u32)> = src
             .children(id)
             .into_iter()
             .map(|c| {
                 (
-                    i32::from_ne_bytes(src.fixed(c, prop::Z_INDEX)[0].to_ne_bytes()),
+                    (
+                        i32::from_ne_bytes(src.fixed(c, prop::Z_INDEX)[0].to_ne_bytes()),
+                        src.fixed(c, prop::STICKY)[0] != sticky::NONE,
+                    ),
                     c,
                 )
             })

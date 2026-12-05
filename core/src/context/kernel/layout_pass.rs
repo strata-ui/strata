@@ -137,6 +137,9 @@ fn affects_layout(id: u16) -> Option<bool> {
         | prop::WINDOW_SIZE
         // an input is one line high, or three with `multiline` (spec 11.3)
         | prop::INPUT_KIND
+        // a path's content size comes from its view box or its bounds (spec 11.3)
+        | prop::PATH_DATA
+        | prop::VIEW_BOX
         | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
@@ -167,6 +170,17 @@ impl layout::Source for Source<'_> {
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.0;
         k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
+    }
+
+    fn data(&self, id: u32, p: u16) -> Vec<u8> {
+        let k = self.0;
+        let (Some(slot), Some(info)) = (k.nodes.slot(NodeId(id)), PropertyInfo::get(p)) else {
+            return Vec::new();
+        };
+        match k.effective(slot, info) {
+            crate::style::Resolved::Set(crate::style::Value::Data(d)) => d.to_vec(),
+            _ => Vec::new(),
+        }
     }
 
     fn scroll_offset(&self, id: u32) -> Option<[f32; 2]> {

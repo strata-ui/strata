@@ -1,0 +1,320 @@
+{
+  "id": "layout/sticky",
+  "spec": "11-layout.md#115-sticky",
+  "note": "Scroll 2 is 50 high with 170 px of content. Header 4 (10 high, offset 2) sits at its place, then stays 2 px below the top of the view while scrolling, until its section 3 (60 high) ends: at 30 px it is at 2, at 55 px its section ends at 5, so it is at -5. Footer 7 (content y 160) sticks to the view bottom at 40.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "scroll_axis",
+          "value": "vertical"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "sticky",
+          "value": "top"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "sticky_offset",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 5
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 7
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "sticky",
+          "value": "bottom"
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 7,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 0,
+          "y": 30
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 5,
+          "kind": "node_rect",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SCROLL_TO",
+          "node": 2,
+          "behavior": "instant",
+          "x": 0,
+          "y": 55
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_rect",
+          "request": 5
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "rect": [
+        0,
+        2,
+        100,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        0,
+        40,
+        100,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        2,
+        100,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "rect": [
+        0,
+        -20,
+        100,
+        50
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "rect": [
+        0,
+        -5,
+        100,
+        10
+      ]
+    }
+  ]
+}

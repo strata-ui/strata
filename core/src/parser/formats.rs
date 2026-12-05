@@ -362,24 +362,132 @@ fn paint_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
     c.finish()
 }
 
+/// Entry kinds of a `TrackList` (spec 04.4).
+pub mod track_kind {
+    /// One track of the size in `value1`/`unit1`.
+    pub const SINGLE: u32 = 0;
+    /// `minmax(value1 unit1, value2 unit2)`.
+    pub const MINMAX: u32 = 1;
+    /// `fit_content(value2 unit2)`.
+    pub const FIT_CONTENT: u32 = 2;
+    /// `repeat(auto-fill, minmax(...))`.
+    pub const AUTO_FILL: u32 = 3;
+    /// `repeat(auto-fit, minmax(...))`.
+    pub const AUTO_FIT: u32 = 4;
+}
+
+/// One entry of a `TrackList` (spec 04.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Track {
+    /// One of [`track_kind`].
+    pub kind: u32,
+    /// The size, or the minimum of a `minmax`.
+    pub min: (f32, u32),
+    /// The maximum of a `minmax` or the limit of `fit_content`.
+    pub max: (f32, u32),
+}
+
+impl Track {
+    /// spec 04.2 and CSS Grid: whether the entry's units and values are allowed.
+    fn is_valid(self) -> bool {
+        use crate::schema::enums::unit;
+        let fixed =
+            |(v, u): (f32, u32)| matches!(u, unit::PX | unit::PERCENT | unit::EM) && v >= 0.0;
+        let keyword =
+            |(_, u): (f32, u32)| matches!(u, unit::AUTO | unit::MIN_CONTENT | unit::MAX_CONTENT);
+        let flex = |(v, u): (f32, u32)| u == unit::FR && v >= 0.0;
+        let finite = self.min.0.is_finite() && self.max.0.is_finite();
+        let min = fixed(self.min) || keyword(self.min);
+        finite
+            && match self.kind {
+                track_kind::SINGLE => min || flex(self.min),
+                track_kind::MINMAX => {
+                    min && (fixed(self.max) || keyword(self.max) || flex(self.max))
+                }
+                track_kind::FIT_CONTENT => fixed(self.max),
+                // an automatic repetition needs a fixed size on one side (CSS `<fixed-size>`)
+                _ => {
+                    (fixed(self.min) && (fixed(self.max) || keyword(self.max) || flex(self.max)))
+                        || (min && fixed(self.max))
+                }
+            }
+    }
+
+    /// Whether the track has a fixed size on one side (CSS `<fixed-size>`), which every
+    /// track of a list with an automatic repetition needs.
+    fn is_fixed(self) -> bool {
+        use crate::schema::enums::unit;
+        let fixed = |u: u32| matches!(u, unit::PX | unit::PERCENT | unit::EM);
+        match self.kind {
+            track_kind::SINGLE => fixed(self.min.1),
+            track_kind::FIT_CONTENT => false,
+            _ => fixed(self.min.1) || fixed(self.max.1),
+        }
+    }
+}
+
+/// Decodes a `TrackList` that passed [`validate`]; total, it stops at the first entry that
+/// cannot be read.
+pub fn tracks(entry: &[u8]) -> Vec<Track> {
+    let mut c = Cursor::new(entry);
+    let Ok(count) = c.count(20) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let (Ok(kind), Ok(v1), Ok(u1), Ok(v2), Ok(u2)) =
+            (c.u32(), c.f32(), c.u32(), c.f32(), c.u32())
+        else {
+            break;
+        };
+        out.push(Track {
+            kind,
+            min: (v1, u1),
+            max: (v2, u2),
+        });
+    }
+    out
+}
+
 fn track_list(c: &mut Cursor<'_>) -> Result<(), DataError> {
     let count = c.count(20)?;
     let mut repeats = 0;
+    let mut all_fixed = true;
+    let mut invalid = false;
     for _ in 0..count {
         let kind = c.u32()?;
-        if kind > 4 {
+        if kind > track_kind::AUTO_FIT {
             return Err(DataError::Malformed);
         }
         // spec 04.4: at most one repeat entry per list
-        if kind >= 3 {
+        if kind >= track_kind::AUTO_FILL {
             repeats += 1;
         }
-        c.take(16)?;
+        let track = Track {
+            kind,
+            min: (c.f32()?, c.u32()?),
+            max: (c.f32()?, c.u32()?),
+        };
+        invalid |= !track.is_valid();
+        all_fixed &= track.is_fixed();
     }
     if repeats > 1 {
         return Err(DataError::Malformed);
     }
-    c.finish()
+    c.finish()?;
+    // spec 04.2: a unit not allowed here; CSS: with an automatic repetition every track
+    // needs a fixed size
+    if invalid || (repeats == 1 && !all_fixed) {
+        return Err(DataError::Invalid);
+    }
+    Ok(())
+}
+
+/// Whether a `TrackList` holds an automatic repetition, which `grid_auto_*` do not allow.
+pub fn has_repeat(entry: &[u8]) -> bool {
+    tracks(entry)
+        .iter()
+        .any(|t| t.kind >= track_kind::AUTO_FILL)
 }
 
 fn dash_array(c: &mut Cursor<'_>) -> Result<(), DataError> {
@@ -553,6 +661,76 @@ mod tests {
             validate(DataFormat::TrackList, &bytes, &[]),
             Err(DataError::Malformed)
         );
+    }
+
+    /// One `TrackList` entry: kind, value1, unit1, value2, unit2.
+    fn track(kind: u32, v1: f32, u1: u32, v2: f32, u2: u32) -> [u32; 5] {
+        [kind, v1.to_bits(), u1, v2.to_bits(), u2]
+    }
+
+    fn track_bytes(entries: &[[u32; 5]]) -> Vec<u8> {
+        let mut bytes = words(&[u32::try_from(entries.len()).unwrap()]);
+        for e in entries {
+            bytes.extend(words(e));
+        }
+        bytes
+    }
+
+    #[test]
+    fn track_list_units() {
+        use crate::schema::enums::unit;
+        let ok = [
+            track(0, 1.0, unit::FR, 0.0, 0),
+            track(0, 0.0, unit::MIN_CONTENT, 0.0, 0),
+            track(1, 10.0, unit::PX, 2.0, unit::FR),
+            track(2, 0.0, 0, 50.0, unit::PERCENT),
+        ];
+        assert_eq!(
+            validate(DataFormat::TrackList, &track_bytes(&ok), &[]),
+            Ok(())
+        );
+        for bad in [
+            // fr as the minimum of minmax
+            track(1, 1.0, unit::FR, 10.0, unit::PX),
+            // fit_content needs a length
+            track(2, 0.0, 0, 0.0, unit::AUTO),
+            // none is only for max_width and max_height
+            track(0, 0.0, unit::NONE, 0.0, 0),
+            track(0, -5.0, unit::PX, 0.0, 0),
+            track(0, f32::NAN, unit::PX, 0.0, 0),
+            // an automatic repetition needs a fixed size
+            track(3, 0.0, unit::AUTO, 1.0, unit::FR),
+        ] {
+            assert_eq!(
+                validate(DataFormat::TrackList, &track_bytes(&[bad]), &[]),
+                Err(DataError::Invalid),
+                "{bad:?}"
+            );
+        }
+        // other tracks next to an automatic repetition must be fixed too
+        let mixed = [
+            track(3, 50.0, unit::PX, 1.0, unit::FR),
+            track(0, 1.0, unit::FR, 0.0, 0),
+        ];
+        assert_eq!(
+            validate(DataFormat::TrackList, &track_bytes(&mixed), &[]),
+            Err(DataError::Invalid)
+        );
+    }
+
+    #[test]
+    fn track_list_decodes_and_finds_repeats() {
+        use crate::schema::enums::unit;
+        let list = track_bytes(&[
+            track(0, 20.0, unit::PX, 0.0, 0),
+            track(4, 30.0, unit::PX, 1.0, unit::FR),
+        ]);
+        let t = tracks(&list);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[1].max, (1.0, unit::FR));
+        assert!(has_repeat(&list));
+        // a truncated list decodes what it can, never more than its count
+        assert_eq!(tracks(&list[..10]).len(), 0);
     }
 
     #[test]
