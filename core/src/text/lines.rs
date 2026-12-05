@@ -69,12 +69,24 @@ impl TextEngine {
         match shown {
             Some(shown) => {
                 tabs.retain(|t| t.0 < shown.len());
-                let mut cut = self.shape(&shown, style, &style.spans, &tabs);
+                // the ellipsis was measured in the node style and keeps it
+                let runs = rich::clip(&style.spans, spans_end(text, &shown, style));
+                let mut cut = self.shape(&shown, style, &runs, &tabs);
                 break_at(&mut cut);
                 Some((cut, Some(shown)))
             }
             None => tabbed.map(|l| (l, None)),
         }
+    }
+}
+
+/// Byte end of the part of `shown`, the shown form of `text`, that rich text spans style:
+/// the ellipsis of a truncated text keeps the node style (it was measured in it).
+pub(super) fn spans_end(text: &str, shown: &str, style: &Style) -> usize {
+    if style.overflow == text_overflow::ELLIPSIS && shown != text {
+        shown.len().saturating_sub(ELLIPSIS.len_utf8())
+    } else {
+        shown.len()
     }
 }
 
@@ -185,8 +197,13 @@ pub(super) fn truncated(
 /// box, in the text color. Position and thickness come from the font (`post` and `OS/2`
 /// tables); the overline lies at the ascent with the underline thickness. Edges are rounded
 /// to whole px and lines are at least 1 px thick, so they stay crisp. Rich text spans
-/// (spec 04.4) set their own decoration and color per piece of a run.
-pub(super) fn decorations(layout: &Layout<Color>, style: &Style) -> Vec<Decoration> {
+/// (spec 04.4) set their own decoration and color per piece of a run before byte
+/// `spans_end`.
+pub(super) fn decorations(
+    layout: &Layout<Color>,
+    style: &Style,
+    spans_end: usize,
+) -> Vec<Decoration> {
     let mut out = Vec::new();
     for line in layout.lines() {
         // whitespace at the logical end of the line is not decorated (CSS); it hangs or,
@@ -224,7 +241,11 @@ pub(super) fn decorations(layout: &Layout<Color>, style: &Style) -> Vec<Decorati
                 if c.text_range().start >= trim_from {
                     continue;
                 }
-                let span = rich::at(&style.spans, c.text_range().start).map(|r| &r.style);
+                let start = c.text_range().start;
+                let span = (start < spans_end)
+                    .then(|| rich::at(&style.spans, start))
+                    .flatten()
+                    .map(|r| &r.style);
                 let flags = span.and_then(|s| s.decoration).unwrap_or(style.decoration);
                 let color = span.and_then(|s| s.color).unwrap_or(style.color);
                 match pieces.last_mut() {

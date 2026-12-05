@@ -213,6 +213,9 @@ pub struct Kernel {
     window_metrics: HashMap<u32, ([f32; 2], f32)>,
     /// Shaped text per node; Parley's state is not `Send`, so it stays on the UI thread.
     text: ThreadBound<RefCell<TextEngine>>,
+    /// The resolved spans of each `text` node with `rich_text`, with the value they were
+    /// resolved from (spec 12.4).
+    rich_spans: rich_text::RichSpans,
     /// Pointer state per pointer ID (spec 13.2).
     pointers: input::Pointers,
     /// Start of the real clock, for click counts outside the manual clock.
@@ -301,6 +304,7 @@ impl Kernel {
             text: ThreadBound::new(RefCell::new(TextEngine::new(
                 info.platform != enums::platform::HEADLESS,
             ))),
+            rich_spans: rich_text::RichSpans::default(),
             pointers: input::Pointers::default(),
             started: std::time::Instant::now(),
             resources: resources::Resources::default(),

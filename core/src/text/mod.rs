@@ -15,7 +15,7 @@ mod lines;
 mod rich;
 
 pub use editor::{Edit, EditView, Editors, Motion};
-pub use rich::{Run, Span, SpanLineHeight, SpanStyle, resolve as resolve_spans};
+pub use rich::{Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, resolve as resolve_spans};
 
 use parley::editing::Cursor;
 use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
@@ -84,7 +84,7 @@ pub struct Style {
     /// `max_lines`; 0 = unlimited.
     pub max_lines: u32,
     /// `rich_text` (spec 12.4): the spans resolved with [`resolve_spans`], in text order.
-    pub spans: Vec<Run>,
+    pub spans: Arc<[Run]>,
 }
 
 /// A font a glyph run uses. Opaque outside the text and render modules.
@@ -500,8 +500,9 @@ impl TextEngine {
         if !decorated {
             return Vec::new();
         }
-        let (layout, _) = self.layout(node, text, style, Some(width));
-        lines::decorations(layout, style)
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        let end = lines::spans_end(bounded(text), shown, style);
+        lines::decorations(layout, style, end)
     }
 
     /// The `span_background` rectangles of `node` laid out at `width` (spec 04.4
@@ -517,6 +518,7 @@ impl TextEngine {
             return Vec::new();
         }
         let (layout, shown) = self.layout(node, text, style, Some(width));
+        let shown = &shown[..lines::spans_end(bounded(text), shown, style)];
         rich::backgrounds(layout, shown, &style.spans)
     }
 
@@ -534,6 +536,7 @@ impl TextEngine {
             return None;
         }
         let (layout, shown) = self.layout(node, text, style, Some(width));
+        let shown = &shown[..lines::spans_end(bounded(text), shown, style)];
         rich::link_at(layout, shown, &style.spans, point)
     }
 
@@ -577,12 +580,18 @@ fn glyph_run(run: &parley::GlyphRun<'_, Color>, color: Color) -> GlyphRun {
 }
 
 /// Whether two styles shape the same: everything but the color and the decoration counts.
+/// Spans resolved from the same value are the same list, so they compare in O(1).
 fn same_shape(a: &Style, b: &Style) -> bool {
-    Style {
-        color: b.color,
-        decoration: b.decoration,
-        ..a.clone()
-    } == *b
+    let unspanned = |s: &Style| Style {
+        spans: Arc::default(),
+        ..s.clone()
+    };
+    (Arc::ptr_eq(&a.spans, &b.spans) || a.spans == b.spans)
+        && Style {
+            color: b.color,
+            decoration: b.decoration,
+            ..unspanned(a)
+        } == unspanned(b)
 }
 
 fn metrics(layout: &Layout<Color>) -> Metrics {

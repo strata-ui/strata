@@ -18,7 +18,7 @@ fn style() -> Style {
         decoration: 0,
         overflow: 0,
         max_lines: 0,
-        spans: Vec::new(),
+        spans: Arc::default(),
     }
 }
 
@@ -203,6 +203,42 @@ fn nowrap_ellipsis_cuts_the_line_to_the_width() {
         .min_by(|a, b| a.x.total_cmp(&b.x))
         .map(|g| g.id);
     assert_eq!(leftmost, Some(ELLIPSIS_GLYPH));
+}
+
+#[test]
+fn the_ellipsis_keeps_the_node_style_under_a_span() {
+    // a larger, red link span covers the cut: the ellipsis stays in the node style, in
+    // which it was measured, and is not part of the link
+    let mut t = TextEngine::new(false);
+    let text = "Hello wonderful world";
+    let mut s = style();
+    s.wrap = false;
+    s.overflow = text_overflow::ELLIPSIS;
+    s.spans = Arc::from(vec![Run {
+        range: 0..text.len(),
+        style: SpanStyle {
+            size: Some(30.0),
+            color: Some([1.0, 0.0, 0.0, 1.0]),
+            link: true,
+            ..SpanStyle::default()
+        },
+        link: Some(0),
+    }]);
+    let runs = t.glyph_runs(1, text, &s, 100.0);
+    let ellipsis = runs
+        .iter()
+        .find(|r| r.glyphs.iter().any(|g| g.id == ELLIPSIS_GLYPH))
+        .expect("the text is cut");
+    assert!((ellipsis.size - 20.0).abs() < 1e-3, "{}", ellipsis.size);
+    assert!(rich::same(ellipsis.color, style().color));
+    let end = runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter().map(|g| g.x))
+        .fold(0.0f32, f32::max);
+    assert!(end < 100.0, "{end}");
+    let x = ellipsis.glyphs[0].x + 2.0;
+    assert_eq!(t.link_at(1, text, &s, 100.0, [x, 20.0]), None);
+    assert_eq!(t.link_at(1, text, &s, 100.0, [5.0, 20.0]), Some(0));
 }
 
 #[test]

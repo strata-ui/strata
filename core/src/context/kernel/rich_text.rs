@@ -5,6 +5,8 @@
 //! `DataRef`s point into the value itself.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use super::Kernel;
 use super::text_pass::{MAX_LETTER_SPACING, MAX_LINE_HEIGHT, families_of, font_features};
@@ -12,11 +14,51 @@ use crate::nodes::Slot;
 use crate::parser::formats::{Cursor, MAX_SPANS};
 use crate::parser::{DataRef, resolve};
 use crate::schema::enums::{font_style, unit};
-use crate::schema::{NodeId, NodeType, prop};
-use crate::text::{Color, Span, SpanLineHeight, SpanStyle, Style, resolve_spans};
+use crate::schema::{NodeId, NodeType, PropertyInfo, prop};
+use crate::style::{Resolved, Value};
+use crate::text::{
+    Color, Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, Style, resolve_spans,
+};
 
 /// Largest `em` factor of a span's `line_height` (rule N6: bounded numbers).
 const MAX_LINE_HEIGHT_EM: f32 = 1.0e3;
+
+/// Longest `font_family` of a span as CSS text, in bytes; longer lists keep their first
+/// names (rule N6: Parley parses the list once per piece of text it covers).
+const MAX_SPAN_FAMILIES: usize = 1024;
+
+/// The resolved spans per node (rule N6: a pointer move or query does not resolve them
+/// again). An entry holds the value it was resolved from, so a replaced value, whose
+/// allocation differs, is never taken for it.
+#[derive(Debug, Default)]
+pub(super) struct RichSpans(Mutex<HashMap<u32, CachedSpans>>);
+
+/// Resolved spans of a node and the stored value they come from.
+type CachedSpans = (Arc<[u8]>, Arc<[Run]>);
+
+/// The shared values of span properties per `DataRef` of one `RichText` value: spans that
+/// reference the same bytes share one copy (rule N6).
+#[derive(Default)]
+struct Shared {
+    families: HashMap<(u32, u32), Arc<str>>,
+    features: HashMap<(u32, u32), SpanFeatures>,
+}
+
+/// `families` cut to [`MAX_SPAN_FAMILIES`] after a whole name.
+fn bounded_families(mut families: String) -> String {
+    if families.len() > MAX_SPAN_FAMILIES {
+        let mut end = MAX_SPAN_FAMILIES;
+        while !families.is_char_boundary(end) {
+            end -= 1;
+        }
+        let end = families[..end].rfind(", ").unwrap_or(0);
+        families.truncate(end);
+        if families.is_empty() {
+            families.push_str("system-ui");
+        }
+    }
+    families
+}
 
 /// A finite f32 from a word.
 fn finite(word: u32) -> Option<f32> {
@@ -35,7 +77,7 @@ fn data_in(value: &[u8], offset: u32, length: u32) -> Option<&[u8]> {
 
 /// Adds one span property (20 bytes, spec 04.4) to `style`. Paragraph properties
 /// (`text_align`, `text_wrap`, `hyphens`) and `selection_color` have no per-span effect.
-fn apply(style: &mut SpanStyle, entry: &[u8], value: &[u8]) {
+fn apply(style: &mut SpanStyle, entry: &[u8], value: &[u8], shared: &mut Shared) {
     let mut c = Cursor::new(entry);
     let (Ok(head), Ok(w0), Ok(w1), Ok(w2), Ok(w3)) = (c.u32(), c.u32(), c.u32(), c.u32(), c.u32())
     else {
@@ -45,8 +87,18 @@ fn apply(style: &mut SpanStyle, entry: &[u8], value: &[u8]) {
     let (id, by_ref) = ((head & 0xFFFF) as u16, head >> 16 == 1);
     let data = || by_ref.then(|| data_in(value, w0, w1)).flatten();
     match id {
-        prop::FONT_FAMILY => style.families = data().map(families_of),
-        prop::FONT_FEATURES => style.features = data().map(font_features),
+        prop::FONT_FAMILY => {
+            style.families = data().map(|d| {
+                let make = || Arc::from(bounded_families(families_of(d)));
+                Arc::clone(shared.families.entry((w0, w1)).or_insert_with(make))
+            });
+        }
+        prop::FONT_FEATURES => {
+            style.features = data().map(|d| {
+                let make = || Arc::from(font_features(d));
+                Arc::clone(shared.features.entry((w0, w1)).or_insert_with(make))
+            });
+        }
         // spec 12.4: an empty target is no link
         prop::SPAN_LINK => style.link = data().is_some_and(|d| !d.is_empty()),
         _ if by_ref => {}
@@ -80,6 +132,7 @@ fn apply(style: &mut SpanStyle, entry: &[u8], value: &[u8]) {
 fn spans_of(value: &[u8]) -> Vec<Span> {
     let mut c = Cursor::new(value);
     let mut out = Vec::new();
+    let mut shared = Shared::default();
     let (Ok(_), Ok(count)) = (c.data_ref(), c.u32()) else {
         return out;
     };
@@ -93,7 +146,7 @@ fn spans_of(value: &[u8]) -> Vec<Span> {
             let Ok(entry) = c.take(20) else {
                 break;
             };
-            apply(&mut style, entry, value);
+            apply(&mut style, entry, value, &mut shared);
         }
         out.push(Span { start, end, style });
     }
@@ -123,9 +176,39 @@ impl Kernel {
         let content = self.text_of(slot)?;
         let mut style = self.text_style(slot);
         if let Some(value) = self.rich_value(slot) {
-            style.spans = resolve_spans(&content, &spans_of(value));
+            style.spans = self.rich_spans(slot, value, &content);
         }
         Some((content, style))
+    }
+
+    /// The resolved spans of the `rich_text` `value` of `slot` over `content`, from the
+    /// cache while the stored value is the same.
+    fn rich_spans(&self, slot: Slot, value: &[u8], content: &str) -> Arc<[Run]> {
+        let resolved = || Arc::from(resolve_spans(content, &spans_of(value)));
+        let stored =
+            PropertyInfo::get(prop::RICH_TEXT).and_then(|info| match self.effective(slot, info) {
+                Resolved::Set(Value::Data(d)) => Some(Arc::clone(d)),
+                _ => None,
+            });
+        let (Some(stored), Ok(mut cache)) = (stored, self.rich_spans.0.lock()) else {
+            return resolved();
+        };
+        let node = self.nodes.id(slot).0;
+        match cache.get(&node) {
+            Some((from, spans)) if Arc::ptr_eq(from, &stored) => Arc::clone(spans),
+            _ => {
+                let spans = resolved();
+                cache.insert(node, (stored, Arc::clone(&spans)));
+                spans
+            }
+        }
+    }
+
+    /// Forgets the resolved spans of a destroyed node.
+    pub(super) fn rich_spans_removed(&self, node: u32) {
+        if let Ok(mut cache) = self.rich_spans.0.lock() {
+            cache.remove(&node);
+        }
     }
 
     /// The index of the link span (spec 12.4) of `node` under the window point `p`.
@@ -152,6 +235,80 @@ mod tests {
         ws.iter().flat_map(|w| w.to_le_bytes()).collect()
     }
 
+    /// Start, end and properties (id, kind, words) of a span.
+    type TestSpan = (u32, u32, Vec<(u16, u32, [u32; 4])>);
+
+    fn put(style: &mut SpanStyle, entry: &[u8], value: &[u8]) {
+        apply(style, entry, value, &mut Shared::default());
+    }
+
+    /// A self-contained `RichText` value: `text`, then spans of (start, end, properties as
+    /// id, kind, words), then `data` at the offset `data_at` returns.
+    fn rich_value(text: &[u8], spans: &[TestSpan], data: &[u8]) -> Vec<u8> {
+        let props: usize = spans.iter().map(|s| s.2.len()).sum();
+        let head = 12 + 16 * spans.len() + 20 * props;
+        let text_at = u32::try_from(head).unwrap();
+        let len = |n: usize| u32::try_from(n).unwrap();
+        let mut out = words(&[text_at, len(text.len()), len(spans.len())]);
+        for (start, end, ps) in spans {
+            out.extend(words(&[*start, *end, len(ps.len()), 0]));
+            for (id, kind, w) in ps {
+                out.extend(words(&[u32::from(*id) | (kind << 16)]));
+                out.extend(words(w));
+            }
+        }
+        out.extend(text);
+        out.resize(out.len().next_multiple_of(4), 0);
+        out.extend(data);
+        out
+    }
+
+    #[test]
+    fn spans_share_large_values_instead_of_copying_them() {
+        // one span with a long family list over the text, and a span with an own color on
+        // every code point inside it: every run shares the one bounded family list
+        let n = 4_000usize;
+        let text = vec![b'a'; n];
+        let names: Vec<String> = (0..200).map(|i| format!("Family number {i:04}")).collect();
+        let list = crate::parser::formats::encode_string_list(&names);
+        let data_at = u32::try_from(12 + 16 * (n + 1) + 20 * (n + 1) + n).unwrap();
+        let list_len = u32::try_from(list.len()).unwrap();
+        let mut spans = vec![(
+            0,
+            u32::try_from(n).unwrap(),
+            vec![(prop::FONT_FAMILY, 1, [data_at, list_len, 0, 0])],
+        )];
+        for i in 0..u32::try_from(n).unwrap() {
+            let c = if i % 2 == 0 { 1f32 } else { 0.5 }.to_bits();
+            spans.push((i, i + 1, vec![(prop::COLOR, 0, [c, 0, 0, c])]));
+        }
+        let value = rich_value(&text, &spans, &list);
+        let runs = resolve_spans(std::str::from_utf8(&text).unwrap(), &spans_of(&value));
+        assert_eq!(runs.len(), n);
+        let first = runs[0].style.families.clone().unwrap();
+        assert!(first.len() <= MAX_SPAN_FAMILIES);
+        assert!(first.starts_with("\"Family number 0000\""));
+        assert!(runs.iter().all(|r| {
+            r.style
+                .families
+                .as_ref()
+                .is_some_and(|f| Arc::ptr_eq(f, &first))
+        }));
+    }
+
+    #[test]
+    fn family_lists_are_cut_after_a_whole_name() {
+        let long = (0..100)
+            .map(|i| format!("\"F{i:03}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let cut = bounded_families(long);
+        assert!(cut.len() <= MAX_SPAN_FAMILIES);
+        assert!(cut.ends_with('"'));
+        assert_eq!(bounded_families("x".repeat(2000)), "system-ui");
+        assert_eq!(bounded_families("serif".into()), "serif");
+    }
+
     #[test]
     fn span_properties_decode_and_clamp() {
         let entry = |id: u16, kind: u32, w: [u32; 4]| {
@@ -160,17 +317,17 @@ mod tests {
             out
         };
         let mut s = SpanStyle::default();
-        apply(
+        put(
             &mut s,
             &entry(prop::FONT_SIZE, 0, [1.0e9f32.to_bits(), 0, 0, 0]),
             &[],
         );
-        apply(
+        put(
             &mut s,
             &entry(prop::FONT_WEIGHT, 0, [f32::NAN.to_bits(), 0, 0, 0]),
             &[],
         );
-        apply(
+        put(
             &mut s,
             &entry(
                 prop::LINE_HEIGHT,
@@ -179,14 +336,14 @@ mod tests {
             ),
             &[],
         );
-        apply(
+        put(
             &mut s,
             &entry(prop::COLOR, 0, [2f32.to_bits(), 0, 0, 1f32.to_bits()]),
             &[],
         );
         // a reference outside the value, and a fixed value where data belongs, set nothing
-        apply(&mut s, &entry(prop::SPAN_LINK, 1, [64, 4, 0, 0]), &[0; 8]);
-        apply(&mut s, &entry(prop::FONT_FAMILY, 0, [0; 4]), &[]);
+        put(&mut s, &entry(prop::SPAN_LINK, 1, [64, 4, 0, 0]), &[0; 8]);
+        put(&mut s, &entry(prop::FONT_FAMILY, 0, [0; 4]), &[]);
         assert_eq!(s.size, Some(4096.0));
         assert_eq!(s.weight, None);
         assert_eq!(s.line_height, Some(SpanLineHeight::Em(1.5)));
@@ -195,7 +352,7 @@ mod tests {
         assert_eq!(s.families, None);
         // a link target inside the value
         let value = words(&[0, 0, 0, 0, 0, 0, 0x6B6E_696C]);
-        apply(&mut s, &entry(prop::SPAN_LINK, 1, [24, 4, 0, 0]), &value);
+        put(&mut s, &entry(prop::SPAN_LINK, 1, [24, 4, 0, 0]), &value);
         assert!(s.link);
     }
 
@@ -259,6 +416,10 @@ mod tests {
         k.apply(&Batch::new(&b.bytes()).unwrap());
         k.layout();
         let _ = k.take_platform_ops();
+        // the spans are resolved once per stored value
+        let slot = k.nodes.slot(NodeId(2)).unwrap();
+        let spans = |k: &Kernel| k.text_content(slot).unwrap().1.spans;
+        assert!(Arc::ptr_eq(&spans(&k), &spans(&k)));
         let mut moves = Buf::new(2);
         for x in [10.0f32, 50.0, 52.0, 90.0] {
             moves.rec(

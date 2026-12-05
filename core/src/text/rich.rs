@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use parley::editing::{Cursor, Selection};
 use parley::layout::{Affinity, Cluster};
@@ -30,6 +31,9 @@ pub(super) fn same<const N: usize>(a: [f32; N], b: [f32; N]) -> bool {
     a.map(f32::to_bits) == b.map(f32::to_bits)
 }
 
+/// The `font_features` of a span: OpenType tags and values, shared between its pieces.
+pub type SpanFeatures = Arc<[([u8; 4], u16)]>;
+
 /// `line_height` of a span.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SpanLineHeight {
@@ -42,10 +46,13 @@ pub enum SpanLineHeight {
 }
 
 /// What a span sets (spec 04.4 `RichText`); `None` keeps the value of the node.
+///
+/// Values of variable size are shared, so the runs a span is split into do not copy them
+/// (rule N6).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpanStyle {
     /// `font_family` as a CSS family list.
-    pub families: Option<String>,
+    pub families: Option<Arc<str>>,
     /// `font_size` in px.
     pub size: Option<f32>,
     /// `font_weight`.
@@ -55,7 +62,7 @@ pub struct SpanStyle {
     /// `font_stretch` as a width ratio.
     pub stretch: Option<f32>,
     /// `font_features`.
-    pub features: Option<Vec<([u8; 4], u16)>>,
+    pub features: Option<SpanFeatures>,
     /// `line_height`.
     pub line_height: Option<SpanLineHeight>,
     /// `letter_spacing` in px.
@@ -237,20 +244,47 @@ fn clamp(text: &str, range: &Range<usize>) -> Option<Range<usize>> {
     (range.start < range.end).then_some(range)
 }
 
+/// The runs before byte `end`, the last one cut there.
+pub(super) fn clip(runs: &[Run], end: usize) -> Vec<Run> {
+    runs.iter()
+        .filter(|r| r.range.start < end)
+        .map(|r| Run {
+            range: r.range.start..r.range.end.min(end),
+            ..r.clone()
+        })
+        .collect()
+}
+
 /// Applies the runs to the shaping of `text`.
 pub(super) fn push_runs(builder: &mut RangedBuilder<'_, Color>, text: &str, runs: &[Run]) {
+    // a family list is parsed on every push: neighbouring runs with the same list push it
+    // once
+    let mut families: Option<(Arc<str>, Range<usize>)> = None;
+    let push_families = |builder: &mut RangedBuilder<'_, Color>,
+                         pending: Option<(Arc<str>, Range<usize>)>| {
+        if let Some((list, range)) = pending {
+            let list = format!("{list}, \"{EMERGENCY_FAMILY}\"");
+            builder.push(
+                StyleProperty::FontFamily(parley::FontFamily::Source(list.as_str().into())),
+                range,
+            );
+        }
+    };
     for run in runs {
         let Some(range) = clamp(text, &run.range) else {
             continue;
         };
         let s = &run.style;
-        let mut push = |p: StyleProperty<'_, Color>| builder.push(p, range.clone());
-        if let Some(families) = &s.families {
-            let list = format!("{families}, \"{EMERGENCY_FAMILY}\"");
-            push(StyleProperty::FontFamily(parley::FontFamily::Source(
-                list.as_str().into(),
-            )));
+        match (&mut families, &s.families) {
+            (Some((list, r)), Some(next)) if Arc::ptr_eq(list, next) && r.end == range.start => {
+                r.end = range.end;
+            }
+            (_, next) => {
+                let next = next.as_ref().map(|n| (Arc::clone(n), range.clone()));
+                push_families(builder, std::mem::replace(&mut families, next));
+            }
         }
+        let mut push = |p: StyleProperty<'_, Color>| builder.push(p, range.clone());
         if let Some(size) = s.size {
             push(StyleProperty::FontSize(size));
         }
@@ -290,6 +324,7 @@ pub(super) fn push_runs(builder: &mut RangedBuilder<'_, Color>, text: &str, runs
             push(StyleProperty::Brush(color));
         }
     }
+    push_families(builder, families);
 }
 
 /// The span properties at byte `at`, if a span covers it.

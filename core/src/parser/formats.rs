@@ -3,6 +3,8 @@
 //! `SET_DATA` stores a sub-format only after it passed the check here, so later stages can read
 //! it without re-validating its structure. Loops are bounded by the entry length (N6).
 
+use std::collections::HashMap;
+
 use super::{DataError, DataRef, resolve, utf8};
 use crate::schema::{DataFormat, PropertyInfo, ValueType};
 
@@ -330,31 +332,35 @@ pub fn rich_text_self_contained(entry: &[u8], area: &[u8]) -> Result<Vec<u8>, Da
     c.finish()?;
     let mut out = entry.to_vec();
     out.resize(out.len().next_multiple_of(4), 0);
-    // spec 26.2: the copy never outgrows what the command sent
+    // spec 26.2: the copy never outgrows what the command sent; references to the same
+    // bytes (spec 04.4 allows them, e.g. one link target on several spans) share one copy
     let limit = entry.len().saturating_add(area.len());
+    let mut copied: HashMap<(u32, u32), u32> = HashMap::new();
     for at in refs {
         let word = |k: usize| {
             out.get(k..k + 4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .ok_or(DataError::Malformed)
         };
-        let bytes = resolve(
-            area,
-            DataRef {
-                offset: word(at)?,
-                length: word(at + 4)?,
-            },
-        )?;
+        let r = DataRef {
+            offset: word(at)?,
+            length: word(at + 4)?,
+        };
+        let bytes = resolve(area, r)?;
         let offset = if bytes.is_empty() {
             0
+        } else if let Some(&offset) = copied.get(&(r.offset, r.length)) {
+            offset
         } else {
-            u32::try_from(out.len()).map_err(|_| DataError::Limit)?
+            let offset = u32::try_from(out.len()).map_err(|_| DataError::Limit)?;
+            if out.len().saturating_add(bytes.len()) > limit {
+                return Err(DataError::Limit);
+            }
+            out.extend_from_slice(bytes);
+            out.resize(out.len().next_multiple_of(4), 0);
+            copied.insert((r.offset, r.length), offset);
+            offset
         };
-        if out.len().saturating_add(bytes.len()) > limit {
-            return Err(DataError::Limit);
-        }
-        out.extend_from_slice(bytes);
-        out.resize(out.len().next_multiple_of(4), 0);
         out.get_mut(at..at + 4)
             .ok_or(DataError::Malformed)?
             .copy_from_slice(&offset.to_le_bytes());
@@ -558,6 +564,32 @@ mod tests {
         validate(DataFormat::RichText, &bytes[..entry.len()], &bytes).unwrap();
         // a reference outside the area is refused
         assert!(rich_text_self_contained(&words(&[64, 2, 0]), area).is_err());
+    }
+
+    #[test]
+    fn shared_rich_text_references_are_copied_once() {
+        // "ab" at 0 and a 200-byte link target at 4; two link spans point to the same target
+        let mut area = b"ab  ".to_vec();
+        area.extend([b'u'; 200]);
+        let mut entry = words(&[0, 2, 2]);
+        for start in 0..2 {
+            entry.extend(words(&[start, start + 1, 1, 0]));
+            entry.extend(words(&[
+                u32::from(crate::schema::prop::SPAN_LINK) | (1 << 16),
+                4,
+                200,
+                0,
+                0,
+            ]));
+        }
+        validate(DataFormat::RichText, &entry, &area).unwrap();
+        let bytes = rich_text_self_contained(&entry, &area).unwrap();
+        assert!(bytes.len() <= entry.len() + area.len());
+        let at = |k: usize| u32::from_le_bytes(bytes[k..k + 4].try_into().unwrap()) as usize;
+        // the second span's target is the first span's copy
+        assert_eq!(at(32), at(68));
+        assert_eq!(&bytes[at(32)..at(32) + 200], &area[4..204]);
+        validate(DataFormat::RichText, &bytes[..entry.len()], &bytes).unwrap();
     }
 
     #[test]

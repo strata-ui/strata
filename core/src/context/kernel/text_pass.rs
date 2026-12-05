@@ -140,7 +140,7 @@ impl Kernel {
             decoration: self.words(slot, prop::TEXT_DECORATION)[0],
             overflow: self.words(slot, prop::TEXT_OVERFLOW)[0],
             max_lines: self.words(slot, prop::MAX_LINES)[0],
-            spans: Vec::new(),
+            spans: std::sync::Arc::default(),
         }
     }
 
@@ -298,6 +298,7 @@ impl Kernel {
         if let Some(engine) = self.text.get() {
             engine.borrow_mut().forget(id);
         }
+        self.rich_spans_removed(id);
     }
 }
 

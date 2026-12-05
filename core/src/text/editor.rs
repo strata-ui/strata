@@ -466,7 +466,7 @@ impl TextEngine {
         }
         EditView {
             runs,
-            decorations: lines::decorations(layout, style),
+            decorations: lines::decorations(layout, style, usize::MAX),
             caret,
             focus,
             selection,
@@ -509,7 +509,7 @@ mod tests {
             decoration: 0,
             overflow: 0,
             max_lines: 0,
-            spans: Vec::new(),
+            spans: std::sync::Arc::default(),
         }
     }
 

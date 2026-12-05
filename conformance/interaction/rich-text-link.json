@@ -1,7 +1,7 @@
 {
   "id": "interaction/rich-text-link",
   "spec": "12-text.md#124-rich-text-and-links",
-  "note": "HH HH in Noto Sans at 20 px inside an activatable box; span 1 (the second HH, code points 3 to 5, from x 34.8 to 64.4) is a link, span 0 only colors the first HH. A click on the link triggers ACTIVATE on the text with b = 1 and not the box; a click on the first HH triggers the box. A press on the link released 40 px away on the first HH triggers nothing (spec 13.2); a click on a span whose span_link is empty (no link) triggers the box.",
+  "note": "HH HH in Noto Sans at 20 px inside an activatable box; span 1 (the second HH, code points 3 to 5, from x 34.8 to 64.4) is a link, span 0 only colors the first HH. A click on the link triggers ACTIVATE on the text with b = 1 and not the box; a click on the first HH triggers the box. A press on the link released 40 px away on the first HH triggers nothing (spec 13.2); a click on a span whose span_link is empty (no link) triggers the box. In HHHH with two adjacent link spans (0 to 2, x 0 to 29.6, and 2 to 4), a press on the first released 3 px away on the second (within the click slop) is no link click, since press and release must hit the same link span, so the box is triggered as for plain text; a press and release within the second triggers it with b = 1.",
   "batches": [
     {
       "batch_id": 1,
@@ -75,11 +75,37 @@
         { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 50, "y": 12 },
         { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 50, "y": 12 }
       ]
+    },
+    {
+      "batch_id": 6,
+      "flags": ["QUIET"],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "rich_text",
+          "value": {
+            "text": "HHHH",
+            "spans": [
+              { "start": 0, "end": 2, "props": { "span_link": "https://example.org/a" } },
+              { "start": 2, "end": 4, "props": { "span_link": "https://example.org/b" } }
+            ]
+          }
+        },
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 600 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 28, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 31, "y": 12 },
+        { "op": "DEBUG_ADVANCE_TIME", "ms": 600 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "down", "button": "primary", "x": 33, "y": 12 },
+        { "op": "HOST_POINTER", "node": 1, "kind": "up", "button": "primary", "x": 36, "y": 12 }
+      ]
     }
   ],
   "expect": [
     { "type": "ACTIVATE", "node": 3, "a": 0, "b": 1 },
     { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 },
-    { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 }
+    { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 },
+    { "type": "ACTIVATE", "node": 2, "a": 0, "b": 0 },
+    { "type": "ACTIVATE", "node": 3, "a": 0, "b": 1 }
   ]
 }
