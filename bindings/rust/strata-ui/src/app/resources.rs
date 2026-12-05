@@ -19,9 +19,10 @@ const APP_NODE: u32 = 0xFFFF_FFFF;
 /// How long a render waits for the core to compile the templates it needs.
 const TEMPLATE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The `SystemSettings` of each `SYSTEM_SETTINGS` in `events` (spec 04.4), read while the data
-/// area of `buf` their strings point into is at hand; `None` for an unreadable one.
-pub(super) fn read_settings(buf: &[u8], events: &[Event]) -> Vec<Option<SystemSettings>> {
+/// Makes the data of each `SYSTEM_SETTINGS` in `events` (spec 04.4) self-contained while the
+/// data area of `buf` its strings point into is at hand: the structure followed by its locale
+/// and font family ([`SystemSettings::inline`]). An unreadable one keeps its data.
+pub(super) fn inline_settings(buf: &[u8], events: &mut [Event]) {
     let word = |at: usize| {
         buf.get(at..at + 4)
             .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
@@ -32,15 +33,18 @@ pub(super) fn read_settings(buf: &[u8], events: &[Event]) -> Vec<Option<SystemSe
         _ => None,
     }
     .unwrap_or_default();
-    events
-        .iter()
+    for e in events
+        .iter_mut()
         .filter(|e| e.ty == event_type::SYSTEM_SETTINGS)
-        .map(|e| {
-            e.data
-                .as_deref()
-                .and_then(|bytes| SystemSettings::read(bytes, area))
-        })
-        .collect()
+    {
+        if let Some(data) = e
+            .data
+            .as_deref()
+            .and_then(|bytes| SystemSettings::inline(bytes, area))
+        {
+            e.data = Some(data);
+        }
+    }
 }
 
 impl<A: Application> App<A> {
@@ -198,12 +202,11 @@ impl<A: Application> App<A> {
         failed.map_or(Ok(()), Err)
     }
 
-    /// Layer 1 cannot know the type of a parameter: the data of a `VALUE_CHANGED` of a string
-    /// or data parameter (spec 21.2, a `DataRef` in `v[2..3]`) is read here.
-    /// A `SYSTEM_SETTINGS` is dispatched: its settings become the app's and go to
+    /// A `SYSTEM_SETTINGS` with the self-contained `data` of [`inline_settings`] is
+    /// dispatched: its settings become the app's and go to
     /// [`Application::on_system_settings`].
-    pub(super) fn settings_changed(&mut self) {
-        let Some(Some(settings)) = self.settings_due.pop_front() else {
+    pub(super) fn settings_changed(&mut self, data: Option<&[u8]>) {
+        let Some(settings) = data.and_then(|bytes| SystemSettings::read(bytes, bytes)) else {
             return;
         };
         if let Some(msg) = self.model.on_system_settings(&settings) {
@@ -213,6 +216,8 @@ impl<A: Application> App<A> {
         self.system_settings = Some(settings);
     }
 
+    /// Layer 1 cannot know the type of a parameter: the data of a `VALUE_CHANGED` of a string
+    /// or data parameter (spec 21.2, a `DataRef` in `v[2..3]`) is read here.
     pub(super) fn param_data(&self, buf: &[u8], events: &mut [Event]) {
         let word = |at: usize| {
             buf.get(at..at + 4)

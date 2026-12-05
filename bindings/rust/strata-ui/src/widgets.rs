@@ -233,15 +233,19 @@ pub fn text<M: 'static>(content: &str) -> Element<M> {
     Element::widget("Text").param("text", content)
 }
 
-/// [`text`] as a heading (role `heading`): level 1 in `type/display`, 2 in `type/title`,
-/// 3 and deeper in `type/heading`.
+/// [`text`] as a heading (role `heading`, `heading_level` = `level`): level 1 in
+/// `type/display`, 2 in `type/title`, 3 to 6 in `type/heading`. `level` is clamped to 1..=6,
+/// the range of the schema's `heading_level`.
 pub fn heading<M: 'static>(level: u8, content: &str) -> Element<M> {
+    let level = level.clamp(1, 6);
     let variant = match level {
-        0 | 1 => "display",
+        1 => "display",
         2 => "title",
         _ => "heading",
     };
-    text(content).param("variant", variant)
+    text(content)
+        .param("variant", variant)
+        .param("level", u32::from(level))
 }
 
 /// [`text`] in `type/caption` and the secondary text color.

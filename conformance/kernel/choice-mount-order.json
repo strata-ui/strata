@@ -1,6 +1,6 @@
 {
   "id": "kernel/choice-mount-order",
-  "note": "Choices built before they are appended into their group show whether they hold the group's value from the first frame; a detached choice belongs to no group. 64 is checked.",
+  "note": "Choices built before they are appended into their group show whether they hold the group's value from the first frame; a detached choice belongs to no group; inserted again before another choice (INSERT_BEFORE) it shows the value again. 64 is checked.",
   "spec": "21-templates-widgets.md#213-behavior-building-blocks",
   "batches": [
     {
@@ -34,7 +34,15 @@
     {
       "batch_id": 3,
       "flags": ["QUIET"],
-      "ops": [{ "op": "QUERY", "node": 4, "kind": "node_state", "request": 3 }]
+      "ops": [
+        { "op": "QUERY", "node": 4, "kind": "node_state", "request": 3 },
+        { "op": "INSERT_BEFORE", "node": 2, "child": 4, "before": 3 }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "QUERY", "node": 4, "kind": "node_state", "request": 4 }]
     }
   ],
   "expect": [
@@ -42,6 +50,7 @@
     { "type": "TEMPLATE_REGISTERED", "node": 51 },
     { "type": "QUERY_RESULT", "b": 1, "a": 0, "v": [{ "u32": 0 }, 0, 0, 0] },
     { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [{ "u32": 64 }, 0, 0, 0] },
-    { "type": "QUERY_RESULT", "b": 3, "a": 0, "v": [{ "u32": 0 }, 0, 0, 0] }
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "v": [{ "u32": 0 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "v": [{ "u32": 64 }, 0, 0, 0] }
   ]
 }

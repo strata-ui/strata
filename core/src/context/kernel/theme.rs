@@ -19,6 +19,8 @@ pub(super) struct Theme {
     signature: Option<u64>,
     /// The canvas each window was last drawn with; a change draws it again.
     canvas: IdMap<u32, [f32; 4]>,
+    /// The signature `canvas` was computed with; while it holds, the canvases hold.
+    canvas_signature: Option<u64>,
 }
 
 impl Default for Theme {
@@ -27,6 +29,7 @@ impl Default for Theme {
             bundled: Arc::new(style::standard()),
             signature: None,
             canvas: IdMap::default(),
+            canvas_signature: None,
         }
     }
 }
@@ -90,6 +93,11 @@ impl Kernel {
 
     /// Windows whose canvas changed with the style or a mode are drawn again (spec 10.3).
     pub(super) fn canvases_sync(&mut self) {
+        let signature = self.theme_signature();
+        if self.theme.canvas_signature == Some(signature) {
+            return;
+        }
+        self.theme.canvas_signature = Some(signature);
         let now: IdMap<u32, [f32; 4]> = self
             .windows
             .keys()
@@ -110,6 +118,14 @@ impl Kernel {
 
     /// Whether the style or a mode changed since the instances were last resolved.
     pub(super) fn theme_changed(&mut self) -> bool {
+        let now = self.theme_signature();
+        let changed = self.theme.signature.is_some_and(|old| old != now);
+        self.theme.signature = Some(now);
+        changed
+    }
+
+    /// A hash of the active style, the app's mode and each window with its mode.
+    fn theme_signature(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         // by identity: the same resource ID with new contents counts as a new style
         (Arc::as_ptr(&self.active_style()) as usize).hash(&mut h);
@@ -122,9 +138,6 @@ impl Kernel {
                 self.text(s, prop::STYLE_MODE).hash(&mut h);
             }
         }
-        let now = h.finish();
-        let changed = self.theme.signature.is_some_and(|old| old != now);
-        self.theme.signature = Some(now);
-        changed
+        h.finish()
     }
 }

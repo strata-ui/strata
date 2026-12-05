@@ -90,6 +90,30 @@ impl SystemSettings {
             ui_font_size: float(84),
         })
     }
+
+    /// The structure at the start of `bytes` followed by its two strings from `area`, its
+    /// `DataRef`s rewritten to point behind the structure: data that [`SystemSettings::read`]
+    /// reads on its own (`read(&data, &data)`) after the event buffer is gone. `None` when
+    /// `bytes` is too short.
+    pub(crate) fn inline(bytes: &[u8], area: &[u8]) -> Option<Vec<u8>> {
+        let mut out = bytes.get(..SIZE)?.to_vec();
+        for at in [68, 76] {
+            let word = |i: usize| u32::from_le_bytes([out[i], out[i + 1], out[i + 2], out[i + 3]]);
+            let (start, len) = (word(at) as usize, word(at + 4) as usize);
+            let text = start
+                .checked_add(len)
+                .and_then(|end| area.get(start..end))
+                .unwrap_or_default();
+            let (Ok(offset), Ok(len)) = (u32::try_from(out.len()), u32::try_from(text.len()))
+            else {
+                return None;
+            };
+            out.extend_from_slice(text);
+            out[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+            out[at + 4..at + 8].copy_from_slice(&len.to_le_bytes());
+        }
+        Some(out)
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +170,10 @@ mod tests {
         assert_eq!(read.ui_font_family, "Inter");
         assert!((read.ui_font_size - 13.0).abs() < f32::EPSILON);
         assert!(SystemSettings::read(&s[..SIZE - 1], &area).is_none());
+        // inlined, the data reads on its own
+        let data = SystemSettings::inline(&s, &area).unwrap_or_default();
+        assert_eq!(SystemSettings::read(&data, &data), Some(read));
+        assert!(SystemSettings::inline(&s[..SIZE - 1], &area).is_none());
         // a DataRef outside the area is an empty string
         assert_eq!(
             SystemSettings::read(&s, &area[..SIZE]).map(|r| r.locale),

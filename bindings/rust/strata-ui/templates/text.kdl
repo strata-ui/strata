@@ -6,14 +6,17 @@ strata-template version=1
 // (spec 07.1), so what the app sets on the instance wins (spec 21.1 precedence).
 // variant: body, body-strong, label, caption, code, heading, title, display
 // tone: primary, secondary, disabled, accent, success, warning, danger
+// level: heading level 1..6 for the role heading (schema heading_level), 0 for none
 template "Text" {
     role "label"
     param "text" type="string" default=""
     param "variant" type="string" default="body"
     param "tone" type="string" default="primary"
+    param "level" type="u32" default=0
 
     root {
         bind label="text"
+        bind heading_level="level"
         bind role="variant == 'heading' || variant == 'title' || variant == 'display' ? 'heading' : 'label'"
         set style="token(type/body)"
         set style="token(type/body-strong)" when="variant == 'body-strong'"

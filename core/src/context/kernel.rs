@@ -953,7 +953,7 @@ impl Kernel {
         self.nodes
             .append(parent, child, b)
             .map_err(|e| tree_diag(e, r.a))?;
-        self.instances.moved = true;
+        self.instances.note_moved(r.a);
         self.layout_rechild(old);
         self.layout_rechild(Some(parent));
         // inherited properties (font_size for em, layout_direction) come from the new parent
@@ -991,7 +991,7 @@ impl Kernel {
         self.nodes
             .insert_before(parent, child, before)
             .map_err(|e| tree_diag(e, r.a))?;
-        self.instances.moved = true;
+        self.instances.note_moved(r.a);
         self.layout_rechild(old);
         self.layout_rechild(Some(parent));
         // inherited properties (font_size for em, layout_direction) come from the new parent
@@ -1003,7 +1003,7 @@ impl Kernel {
         let slot = self.not_app(r.node)?;
         self.layout_rechild(self.nodes.parent(slot));
         self.nodes.detach(slot);
-        self.instances.moved = true;
+        self.instances.note_moved(r.node);
         Ok(())
     }
 

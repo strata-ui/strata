@@ -14,7 +14,7 @@ use strata_binding::{Batch, Event, read_events};
 
 mod resources;
 
-use resources::read_settings;
+use resources::inline_settings;
 
 use crate::diff::{Handlers, Mounted, Reconciler, widgets_of};
 use crate::element::{Element, Key};
@@ -129,9 +129,6 @@ pub struct App<A: Application> {
     style_resources: HashMap<Style, u32>,
     /// `DIAGNOSTIC` and `RESOURCE_FAILED` events not taken yet.
     diagnostics: Vec<Event>,
-    /// The system settings of each `SYSTEM_SETTINGS` read and not dispatched yet, in order
-    /// (`None` for an unreadable one).
-    settings_due: std::collections::VecDeque<Option<SystemSettings>>,
     /// The last system settings dispatched.
     system_settings: Option<SystemSettings>,
 }
@@ -192,7 +189,6 @@ impl<A: Application> App<A> {
             theme_mode: ThemeMode::default(),
             style_resources: HashMap::new(),
             diagnostics: Vec::new(),
-            settings_due: std::collections::VecDeque::new(),
             system_settings: None,
         };
         app.render()?;
@@ -401,7 +397,7 @@ impl<A: Application> App<A> {
             let buf = self.buffer.get(..written).unwrap_or(&[]);
             let (flags, mut events) = read_events(buf)?;
             self.param_data(buf, &mut events);
-            self.settings_due.extend(read_settings(buf, &events));
+            inline_settings(buf, &mut events);
             out.extend(events);
             if flags & MORE == 0 {
                 return Ok(out);
@@ -429,7 +425,10 @@ impl<A: Application> App<A> {
     }
 
     /// Runs the handlers of `events` (and of events kept by [`App::wait`]), then renders if
-    /// a message changed the model.
+    /// a message changed the model. A `SYSTEM_SETTINGS` carries its settings in its own
+    /// `data`: the `SystemSettings` structure (spec 04.4) followed by its locale and font
+    /// family, its `DataRef`s counted from the start of `data`, as the events this app reads
+    /// have it.
     ///
     /// # Errors
     ///
@@ -445,7 +444,7 @@ impl<A: Application> App<A> {
                 self.closed.insert(event.node);
             }
             if event.ty == event_type::SYSTEM_SETTINGS {
-                self.settings_changed();
+                self.settings_changed(event.data.as_deref());
                 continue;
             }
             if matches!(

@@ -105,12 +105,31 @@ pub(super) struct Instances {
     /// Per instance the app created: what its builds add up to. A fan-out of builds reports
     /// each problem once, not once per build.
     sizes: IdMap<u32, RootSize>,
-    /// A subtree moved into, within or out of the tree since the last stage 3: the choices
-    /// may belong to another group now (spec 21.3).
-    pub(super) moved: bool,
+    /// The roots of the subtrees moved into, within or out of the tree since the last stage
+    /// 3: the choices in them may belong to another group now (spec 21.3). Past
+    /// [`MOVED_LIMIT`] roots, `moved_all` stands for them.
+    moved: Vec<u32>,
+    moved_all: bool,
 }
 
+/// Moved subtree roots kept per stage 3; more re-check every choice.
+const MOVED_LIMIT: usize = 1024;
+
 impl Instances {
+    /// The subtree at `root` moved into, within or out of the tree (`APPEND`,
+    /// `INSERT_BEFORE`, `DETACH`).
+    pub(super) fn note_moved(&mut self, root: u32) {
+        if self.moved_all || self.moved.last() == Some(&root) {
+            return;
+        }
+        if self.moved.len() < MOVED_LIMIT {
+            self.moved.push(root);
+        } else {
+            self.moved.clear();
+            self.moved_all = true;
+        }
+    }
+
     /// Template overlay roots and their instances.
     pub(super) fn overlay_map(&self) -> &IdMap<u32, u32> {
         &self.overlays
@@ -1056,10 +1075,14 @@ impl Kernel {
         }
         // spec 21.3: a choice inserted into its group after it was built (the usual mount
         // order) shows whether it holds the group's value from the first frame
-        if std::mem::take(&mut self.instances.moved) {
-            for c in self.instances_with("choice") {
-                self.behavior_states(c);
-            }
+        let roots = std::mem::take(&mut self.instances.moved);
+        let choices = if std::mem::take(&mut self.instances.moved_all) {
+            self.instances_with("choice")
+        } else {
+            self.choices_under(&roots)
+        };
+        for c in choices {
+            self.behavior_states(c);
         }
         // spec 22.2: an instance whose style or mode differs from its last evaluation (a new
         // style or mode, or a move to another window) resolves its tokens again; checked when
@@ -1594,6 +1617,30 @@ impl Kernel {
             });
         }
         None
+    }
+
+    /// The instances with the behavior `choice` in the subtrees at `roots`, each once.
+    fn choices_under(&self, roots: &[u32]) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut stack: Vec<Slot> = roots
+            .iter()
+            .filter_map(|r| self.nodes.slot(NodeId(*r)))
+            .collect();
+        while let Some(slot) = stack.pop() {
+            let id = self.nodes.id(slot).0;
+            if self.instances.map.get(&id).is_some_and(|i| {
+                i.file
+                    .as_ref()
+                    .and_then(|f| template_of(f, i.name.as_deref()))
+                    .is_some_and(|t| t.behaviors.iter().any(|b| b.name == "choice"))
+            }) {
+                out.push(id);
+            }
+            stack.extend(self.nodes.children(slot));
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The instances whose template has a behavior named `name`.

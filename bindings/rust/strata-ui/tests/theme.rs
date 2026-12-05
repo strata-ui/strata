@@ -160,13 +160,20 @@ fn themed_text_follows_the_type_scale_the_style_and_the_mode() {
 fn headings_have_the_heading_role() {
     let _core = lock();
     let mut app = App::new("dev.strata.tests.theme", "Theme", true, Page { red: false }).unwrap();
-    let node = app.find(&Key::from("h2")).unwrap();
-    let query = app.query(17, node, [0; 4]).unwrap();
-    let tree = String::from_utf8(app.wait(&query).unwrap().data.unwrap()).unwrap();
-    assert!(
-        tree.contains(r#""role":"heading","name":"Title""#),
-        "{tree}"
-    );
+    for (key, name, level) in [
+        ("h1", "Display", 1),
+        ("h2", "Title", 2),
+        ("h3", "Heading", 3),
+    ] {
+        let node = app.find(&Key::from(key)).unwrap();
+        let query = app.query(17, node, [0; 4]).unwrap();
+        let tree = String::from_utf8(app.wait(&query).unwrap().data.unwrap()).unwrap();
+        assert!(
+            tree.contains(&format!(r#""role":"heading","name":"{name}""#)),
+            "{tree}"
+        );
+        assert!(tree.contains(&format!(r#""level":{level},"#)), "{tree}");
+    }
     let node = app.find(&Key::from("body")).unwrap();
     let query = app.query(17, node, [0; 4]).unwrap();
     let tree = String::from_utf8(app.wait(&query).unwrap().data.unwrap()).unwrap();
@@ -251,4 +258,37 @@ fn system_settings_reach_the_model() {
     assert!(!settings.more_contrast());
     assert_eq!(settings.ui_font_family, "Inter");
     assert!((settings.ui_font_size - 14.0).abs() < f32::EPSILON);
+}
+
+/// A `SYSTEM_SETTINGS` the caller passes to `dispatch` itself carries its settings: dark,
+/// locale `de-DE` behind the 100-byte structure.
+#[test]
+fn a_dispatched_system_settings_event_carries_its_settings() {
+    let _core = lock();
+    let mut app = App::new("dev.strata.tests.theme", "Theme", true, Follower::default()).unwrap();
+    settle(&mut app);
+    let mut data = vec![0u8; 100];
+    data[0..4].copy_from_slice(&1u32.to_le_bytes());
+    data[68..72].copy_from_slice(&100u32.to_le_bytes());
+    data[72..76].copy_from_slice(&5u32.to_le_bytes());
+    data.extend(b"de-DE");
+    let event = strata_ui::Event {
+        ty: event_type::SYSTEM_SETTINGS,
+        sub: 0,
+        node: 0xFFFF_FFFF,
+        a: 0,
+        b: 0,
+        v: [0; 4],
+        data: Some(data),
+    };
+    app.dispatch(vec![event.clone(), event]).unwrap();
+    assert_eq!(
+        app.model().heard,
+        [
+            (false, "en-US".to_owned()),
+            (true, "de-DE".to_owned()),
+            (true, "de-DE".to_owned())
+        ]
+    );
+    assert!(app.system_settings().unwrap().dark);
 }
