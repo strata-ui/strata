@@ -1,6 +1,7 @@
 //! One connection, one context (spec 20.2, 20.3): HELLO, then commands in and events out.
 
 use std::io::{self, Read, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -259,18 +260,26 @@ fn frame_loop(
             thread::sleep(Duration::from_millis(10));
             continue;
         }
-        let frame = context.frame(FRAME_WAIT_MS, &mut events);
+        // spec 24.5: a panic in the core ends this context only, never the host process
+        let frame = panic::catch_unwind(AssertUnwindSafe(|| {
+            context.frame(FRAME_WAIT_MS, &mut events)
+        }));
         // the frame took every batch submitted before it (spec 10.1 stage 2), QUIET ones too
         *backlog.bytes.lock().unwrap_or_else(PoisonError::into_inner) = 0;
         backlog.taken.notify_all();
         let frame = match frame {
-            Ok(frame) => frame,
+            Ok(Ok(frame)) => frame,
             // spec 02.2: an event larger than the buffer stays queued; a larger buffer takes it
-            Err(strata::Error::InvalidArgument) if events.len() < MAX_EVENT_BUFFER => {
+            Ok(Err(strata::Error::InvalidArgument)) if events.len() < MAX_EVENT_BUFFER => {
                 events.resize(events.len() * 2, 0);
                 continue;
             }
-            Err(e) => return Err(io::Error::other(format!("frame failed: {e:?}"))),
+            // spec 24.5: the host ends the affected context and closes with CLOSE
+            Ok(Err(e)) => return close(output, &format!("frame failed: {e:?}")),
+            Err(payload) => {
+                context.mark_broken(payload.as_ref());
+                return close(output, "internal error: the core panicked");
+            }
         };
         if closed.load(Ordering::Acquire) {
             break;
@@ -288,6 +297,13 @@ fn frame_loop(
         }
     }
     Ok(())
+}
+
+/// Tells the client why the connection ends (spec 24.5, 20.3 `CLOSE`); the error ends the
+/// session, which shuts the context down.
+fn close(output: &Output, reason: &str) -> io::Result<()> {
+    let _ = send(output, kind::CLOSE, reason.as_bytes());
+    Err(io::Error::other(reason.to_owned()))
 }
 
 /// A command buffer without commands: wakes a waiting frame (spec 02.2) when the connection
@@ -355,7 +371,63 @@ fn read_loop(
 
 #[cfg(test)]
 mod tests {
-    use super::{Options, empty_batch, hello_config, same_token};
+    use std::io::{self, Write};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use strata::context::init_flags;
+    use strata::{Config, Context};
+
+    use super::{Backlog, Options, Output, empty_batch, frame_loop, hello_config, same_token};
+    use crate::protocol::{self, kind};
+
+    /// A writer whose bytes the test reads afterwards.
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Spec 24.5: when the core fails a frame, the host closes the connection with CLOSE.
+    #[test]
+    fn a_failed_frame_closes_the_connection() {
+        let config = Config {
+            flags: init_flags::HEADLESS,
+            app_id: "dev.strata.host-test".to_owned(),
+            app_name: "Host test".to_owned(),
+            ..Config::default()
+        };
+        let context = Context::new(&config).unwrap();
+        // as after a caught panic: every later frame answers STRATA_E_INTERNAL
+        context.mark_broken(&"test panic");
+        let sink = Sink::default();
+        let (output, writer) = Output::start(Box::new(sink.clone()));
+        let result = frame_loop(
+            &context,
+            &output,
+            &AtomicBool::new(false),
+            &Backlog::default(),
+        );
+        assert!(result.is_err());
+        drop(output);
+        writer.join().unwrap();
+        let bytes = sink.0.lock().unwrap().clone();
+        let message = protocol::read(&mut bytes.as_slice()).unwrap().unwrap();
+        assert_eq!(message.kind, kind::CLOSE);
+        assert_eq!(message.payload, b"frame failed: Internal");
+        let _ = context.shutdown();
+    }
 
     #[test]
     fn hello_is_checked_before_a_context_exists() {
