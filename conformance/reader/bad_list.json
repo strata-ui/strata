@@ -1,0 +1,44 @@
+{
+  "id": "reader/bad-list",
+  "spec": "23-bindings.md#233-requirements-for-layers-0-and-1",
+  "buffer": "bad_list.bin",
+  "flags": 0,
+  "events": [
+    {
+      "type": "QUERY_RESULT",
+      "sub": 1,
+      "node": 4,
+      "a": 0,
+      "b": 5,
+      "v": [1065353216, 1073741824, 1077936128, 1082130432],
+      "data": null,
+      "fields": {
+        "query_kind": 1,
+        "query_status": 0,
+        "request_id": 5
+      }
+    },
+    {
+      "type": "OPEN_URLS",
+      "sub": 0,
+      "node": 0,
+      "a": 0,
+      "b": 0,
+      "v": [0, 0, 0, 8],
+      "data": "0100000064000000",
+      "rejected_fields": ["urls"]
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "sub": 0,
+      "node": 9,
+      "a": 0,
+      "b": 0,
+      "v": [0, 0, 8, 2],
+      "data": "6f6b",
+      "fields": {
+        "text": "ok"
+      }
+    }
+  ]
+}

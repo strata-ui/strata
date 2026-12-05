@@ -114,6 +114,11 @@ test("the reader decodes the expected events", () => {
         const found = Array.isArray(got[name]) ? [...got[name]] : got[name];
         assert.deepEqual(found, value, `${c.id}: ${name}`);
       }
+      // a malformed payload fails only its own field, never the buffer
+      for (const field of want.rejected_fields ?? []) {
+        const name = field.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase());
+        assert.throws(() => got[name], strata.ReadError, `${c.id}: ${name}`);
+      }
     });
   }
 });

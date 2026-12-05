@@ -196,7 +196,7 @@ export interface AppLifecycleEvent extends EventRecord {
 /** `OPEN_URLS`: The app should open files or URLs (double-click on a file, deep link). */
 export interface OpenUrlsEvent extends EventRecord {
   readonly type: "OpenUrls";
-  /** StringList. */
+  /** StringList. Decoded on access; malformed throws ReadError. */
   readonly urls: readonly string[];
 }
 
@@ -512,6 +512,12 @@ export interface BackEvent extends EventRecord {
   readonly type: "Back";
   /** BackPhase. */
   readonly backPhase: number;
+  /** F32[0] progress 0..1. */
+  readonly progress: number;
+  /** F32[1] edge (0 left, 1 right). */
+  readonly edge: number;
+  /** F32[2..3] touch point. */
+  readonly touchPoint: readonly [number, number];
 }
 
 /** `DISMISS`: The overlay was closed; open is false afterwards. */
@@ -551,7 +557,7 @@ export interface DialogResultEvent extends EventRecord {
   readonly requestId: number;
   /** U32[0] chosen button (MESSAGE_BOX). */
   readonly button: number;
-  /** StringList (paths for FILE_DIALOG). */
+  /** StringList (paths for FILE_DIALOG). Decoded on access; malformed throws ReadError. */
   readonly paths: readonly string[];
 }
 
@@ -743,7 +749,6 @@ export type Event =
  * The typed event of a record.
  * @param r - The record.
  * @returns The event with its named fields.
- * @throws {ReadError} For a malformed StringList.
  */
 function typed(r: EventRecord): Event {
   switch (r.code) {
@@ -770,7 +775,7 @@ function typed(r: EventRecord): Event {
     case 0x000b:
       return { type: "AppLifecycle", ...r, lifecyclePhase: r.sub };
     case 0x000c:
-      return { type: "OpenUrls", ...r, urls: strings(r.data) };
+      return { type: "OpenUrls", ...r, get urls(): readonly string[] { return strings(r.data); } };
     case 0x000d:
       return { type: "MonitorsChanged", ...r };
     case 0x000e:
@@ -838,7 +843,7 @@ function typed(r: EventRecord): Event {
     case 0x0042:
       return { type: "A11yAction", ...r, action: r.a };
     case 0x0043:
-      return { type: "Back", ...r, backPhase: r.sub };
+      return { type: "Back", ...r, backPhase: r.sub, progress: f32(r.v[0]), edge: f32(r.v[1]), touchPoint: [f32(r.v[2]), f32(r.v[3])] };
     case 0x0044:
       return { type: "Dismiss", ...r, dismissReason: r.a };
     case 0x0045:
@@ -848,7 +853,7 @@ function typed(r: EventRecord): Event {
     case 0x0047:
       return { type: "NotificationActivated", ...r, action: r.a };
     case 0x0048:
-      return { type: "DialogResult", ...r, queryStatus: r.a, requestId: r.b, button: r.v[0], paths: strings(r.data) };
+      return { type: "DialogResult", ...r, queryStatus: r.a, requestId: r.b, button: r.v[0], get paths(): readonly string[] { return strings(r.data); } };
     case 0x0050:
       return { type: "TextChanged", ...r, text: dataText(r) };
     case 0x0051:

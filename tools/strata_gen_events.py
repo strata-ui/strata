@@ -4,6 +4,8 @@ The schema describes each field of an event in words (`a = "pointer ID"`, `v = "
 local, f32[2..3] window"`). This module turns those descriptions into named, typed fields with
 one deterministic rule; `NAMES` covers the descriptions the rule cannot name well. A
 description it cannot read stays reachable through the raw fields (`a`, `v`, `data`).
+It also holds `sentence`, which every backend uses for docs; as a leaf module it keeps the
+backends free of import cycles.
 """
 
 from __future__ import annotations
@@ -68,6 +70,12 @@ class Field:
     mask: int = 0xFFFFFFFF
 
 
+def sentence(text: str) -> str:
+    """A schema `doc` as a docstring sentence: trimmed, ending with punctuation."""
+    text = text.strip()
+    return text if not text or text[-1] in ".?!" else text + "."
+
+
 def snake(text: str) -> str:
     """`QueryStatus` as `query_status`, `pointer ID` as `pointer_id`."""
     if re.fullmatch(r"[A-Z][A-Za-z0-9]*", text):
@@ -103,7 +111,8 @@ def _v_fields(event: str, text: str) -> list[Field]:
     if text.startswith("rect"):
         return [Field("rect", "v", "floats", text, count=4)]
     out: list[Field] = []
-    for part in text.split(", "):
+    # split only where a new typed part starts: words may contain ", " themselves
+    for part in re.split(r", (?=(?:f32|u32|i32)\[)", text):
         found = _WORDS.match(part)
         if found is None:
             return []

@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import schema_tool
 import strata_gen_py
 import strata_gen_py_formats
+from strata_gen_events import sentence
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "schema" / "strata.schema.toml"
@@ -251,10 +252,13 @@ class Batch:
         self._count += 1
         return self
 
-    def data(self, raw: bytes | str) -> tuple[int, int]:
+    def data(self, raw: bytes | bytearray | memoryview | str) -> tuple[int, int]:
         \"\"\"Appends bytes to the data area (4-byte aligned) and returns the DataRef.\"\"\"
         if isinstance(raw, str):
             raw = raw.encode()
+        elif not isinstance(raw, bytes):
+            # a memoryview of wider items has fewer elements than bytes
+            raw = bytes(raw)
         offset = len(self._data)
         self._data += raw
         self._data += b"\\0" * (-len(self._data) % 4)
@@ -382,12 +386,6 @@ def rs_deprecated(entry: schema_tool.Entry, indent: str) -> list[str]:
     return [f"{indent}#[deprecated({args})]"]
 
 
-def sentence(text: str) -> str:
-    """A schema `doc` as a docstring sentence: trimmed, ending with punctuation."""
-    text = text.strip()
-    return text if not text or text[-1] in ".?!" else text + "."
-
-
 def py_ids(m: Model) -> str:
     """Python layer 0: constants and enums."""
     out = [
@@ -470,17 +468,18 @@ def py_writer(m: Model) -> str:
         name = p.name
         doc = "\n".join(py_doc(f"`{name}`: {sentence(p.fields.get('doc', ''))}", f"set_{name}", p))
         if kind in ("string", "data"):
-            hint = "str | bytes" if kind == "string" else "bytes"
+            raw = "bytes | bytearray | memoryview"
+            hint = "str | bytes" if kind == "string" else raw
             encoder = strata_gen_py_formats.SETTER_FORMATS.get(type_)
             if encoder is not None:
-                hint = f"{encoder[0]} | bytes"
+                hint = f"{encoder[0]} | {raw}"
             out.append(
                 f"\n    def set_{name}(self, node: int, value: {hint}, *, state: int = 0) -> Batch:"
             )
             out.append(doc)
             if encoder is not None:
-                out.append("        if isinstance(value, bytes):")
-                out.append("            offset, length = self.data(value)")
+                out.append("        if isinstance(value, (bytes, bytearray, memoryview)):")
+                out.append("            offset, length = self.data(bytes(value))")
                 out.append("        else:")
                 out.append(f"            offset, length = formats.{encoder[1]}(self, value)")
             else:
@@ -633,7 +632,11 @@ RETURN_CODES = {
 UNSUPPORTED_VERSION = -3
 
 
-class VersionError(RuntimeError):
+class StrataError(RuntimeError):
+    """A C function returned an error code (spec 24.1)."""
+
+
+class VersionError(StrataError):
     """Core and binding do not fit together (spec 25.2, 25.4)."""
 
 

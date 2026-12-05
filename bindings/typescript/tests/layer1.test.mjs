@@ -52,7 +52,7 @@ test("events are typed by their type and keep the raw fields", () => {
   assert.equal(events[2].code, 0x7ffe);
 });
 
-test("a malformed string list is a read error", () => {
+test("a malformed string list is a read error of its field only", () => {
   // OPEN_URLS with a list that claims two entries but holds none
   const buffer = eventBuffer([strata.EventType.OpenUrls, 0, 0, 0, 0, [0, 0, 0, 4]]);
   const withData = new Uint8Array(buffer.length + 4);
@@ -60,7 +60,9 @@ test("a malformed string list is a read error", () => {
   const view = new DataView(withData.buffer);
   view.setUint32(16, 4, true);
   view.setUint32(buffer.length, 2, true);
-  assert.throws(() => strata.readEvents(withData), strata.ReadError);
+  const [event] = strata.readEvents(withData).events;
+  assert.equal(event.type, "OpenUrls");
+  assert.throws(() => event.urls, strata.ReadError);
 });
 
 test("IDs are monotonic and reused only after the whole range", () => {

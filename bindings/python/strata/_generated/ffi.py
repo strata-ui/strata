@@ -28,7 +28,11 @@ RETURN_CODES = {
 UNSUPPORTED_VERSION = -3
 
 
-class VersionError(RuntimeError):
+class StrataError(RuntimeError):
+    """A C function returned an error code (spec 24.1)."""
+
+
+class VersionError(StrataError):
     """Core and binding do not fit together (spec 25.2, 25.4)."""
 
 

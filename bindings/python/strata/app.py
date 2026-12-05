@@ -10,6 +10,7 @@ import ctypes
 from typing import TYPE_CHECKING
 
 from strata._generated import ffi, ids
+from strata._generated.ffi import StrataError
 from strata._generated.reader import read_events
 
 if TYPE_CHECKING:
@@ -27,9 +28,7 @@ _EVENT_BUFFER = 1 << 20
 _MAX_EVENT_BUFFER = 256 << 20
 _INVALID_ARGUMENT = -1
 
-
-class StrataError(RuntimeError):
-    """A C function returned an error code (spec 24.1)."""
+__all__ = ["EMBEDDED", "HEADLESS", "Context", "StrataError"]
 
 
 class Context:

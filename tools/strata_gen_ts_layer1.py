@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import strata_gen as gen
 import strata_gen_events as events
 
 if TYPE_CHECKING:
@@ -26,7 +25,7 @@ def _camel(name: str) -> str:
 
 
 def _doc(text: str) -> str:
-    text = gen.sentence(text.replace("*/", "* /")) or "Generated."
+    text = events.sentence(text.replace("*/", "* /")) or "Generated."
     return text[:1].upper() + text[1:]
 
 
@@ -47,6 +46,8 @@ def _field(f: events.Field) -> tuple[str, str]:
         return hint, f"[{words}]"
     if f.kind == "text":
         return "string", "dataText(r)"
+    # wrapped in a getter by ts_events: the list is decoded on access, so a malformed one costs
+    # only this field and not the whole buffer (as in the Python binding)
     return "readonly string[]", "strings(r.data)"
 
 
@@ -64,9 +65,13 @@ def ts_events(schema: schema_tool.Schema) -> str:
         values = [f'type: "{name}"', "...r"]
         for f in events.fields(e):
             hint, expr = _field(f)
-            out.append(f"  /** {_doc(f.doc)} */")
+            if f.kind == "strings":
+                out.append(f"  /** {_doc(f.doc)} Decoded on access; malformed throws ReadError. */")
+                values.append(f"get {_camel(f.name)}(): {hint} {{ return {expr}; }}")
+            else:
+                out.append(f"  /** {_doc(f.doc)} */")
+                values.append(f"{_camel(f.name)}: {expr}")
             out.append(f"  readonly {_camel(f.name)}: {hint};")
-            values.append(f"{_camel(f.name)}: {expr}")
         out.append("}")
         cases.append(f"    case 0x{e.id:04x}:\n      return {{ {', '.join(values)} }};")
     out.append("\n/** An event of a type this binding does not know (a newer core). */")
@@ -77,8 +82,7 @@ def ts_events(schema: schema_tool.Schema) -> str:
     out.append("export type Event =\n  | " + "\n  | ".join([*names, "UnknownEvent"]) + ";")
     out.append(
         "\n/**\n * The typed event of a record.\n * @param r - The record.\n"
-        " * @returns The event with its named fields.\n * @throws {ReadError} For a malformed"
-        " StringList.\n */\nfunction typed(r: EventRecord): Event {\n  switch (r.code) {"
+        " * @returns The event with its named fields.\n */\nfunction typed(r: EventRecord): Event {\n  switch (r.code) {"
     )
     out += cases
     out.append('    default:\n      return { type: "Unknown", ...r };\n  }\n}')

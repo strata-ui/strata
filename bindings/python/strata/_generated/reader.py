@@ -825,6 +825,21 @@ class Back(Event):
         """BackPhase."""
         return self.sub
 
+    @property
+    def progress(self) -> float:
+        """F32[0] progress 0..1."""
+        return _f32(self.v[0])
+
+    @property
+    def edge(self) -> float:
+        """F32[1] edge (0 left, 1 right)."""
+        return _f32(self.v[1])
+
+    @property
+    def touch_point(self) -> tuple[float, float]:
+        """F32[2..3] touch point."""
+        return (_f32(self.v[2]), _f32(self.v[3]))
+
 
 class Dismiss(Event):
     """`DISMISS`: The overlay was closed; open is false afterwards."""

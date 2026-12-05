@@ -57,7 +57,7 @@ _NAMES = {name: (prop, type_) for name, (prop, type_) in ids.PROPERTIES.items()}
 class DataArea(Protocol):
     """Where nested data goes: a `Batch`."""
 
-    def data(self, raw: bytes | str) -> tuple[int, int]:
+    def data(self, raw: bytes | bytearray | memoryview | str) -> tuple[int, int]:
         """Appends bytes to the data area and returns the DataRef."""
         ...
 
@@ -370,7 +370,10 @@ def font_features(features: Mapping[str, int]) -> bytes:
     """FontFeatures (spec 04.4): OpenType tag (four ASCII characters) to value."""
     out = bytearray(_U32.pack(len(features)))
     for tag, value in features.items():
-        raw = tag.encode("ascii", errors="replace")
+        try:
+            raw = tag.encode("ascii")
+        except UnicodeEncodeError:
+            raw = b""  # refused below, never written as another tag
         if len(raw) != 4:  # noqa: PLR2004 - OpenType tags have four characters
             msg = f"{tag!r} is no OpenType feature tag"
             raise FormatError(msg)

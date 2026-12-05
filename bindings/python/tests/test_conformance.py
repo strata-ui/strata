@@ -255,6 +255,14 @@ def test_reader() -> None:
                 if isinstance(found, tuple):
                     found = list(cast("tuple[object, ...]", found))
                 assert found == value, f"{case_id}: {expected['type']}.{name}"
+            # a malformed payload fails only its own field, never the buffer
+            for name in expected.get("rejected_fields", []):
+                try:
+                    getattr(got, name)
+                except ReadError:
+                    continue
+                msg = f"{case_id}: {expected['type']}.{name} accepted"
+                raise AssertionError(msg)
 
 
 def test_malformed_buffers_are_errors() -> None:

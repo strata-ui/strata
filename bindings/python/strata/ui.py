@@ -528,7 +528,9 @@ class App:
         )
         self.diagnostics = diagnostics or Diagnostics()
         self._root = root
-        self._ids = IdAllocator()
+        # spec 05.2: after the wrap the allocator skips the IDs of nodes still alive
+        self._live: set[int] = set()
+        self._ids = IdAllocator(in_use=self._live.__contains__)
         self._handlers: dict[int, Mapping[int, Handler]] = {}
         self._instances: dict[tuple[int, object], Component] = {}
         self._queries = Queries()
@@ -550,7 +552,9 @@ class App:
 
     def allocate(self) -> int:
         """A new node ID: monotonic and thread safe (spec 05.2, 23.3)."""
-        return self._ids.allocate()
+        node = self._ids.allocate()
+        self._live.add(node)
+        return node
 
     def handlers(self, node: int, table: Mapping[int, Handler]) -> None:
         """Sets the handlers of a node (empty removes them)."""
@@ -561,6 +565,7 @@ class App:
 
     def forget_node(self, node: int) -> None:
         """A node was destroyed."""
+        self._live.discard(node)
         self._windows.discard(node)
         self._closed.discard(node)
 

@@ -10,7 +10,7 @@ from strata._generated import formats, ids
 from strata._generated import reader as events
 from strata._generated.allocator import IdAllocator
 from strata._generated.diagnostics import DiagnosticError, Diagnostics
-from strata._generated.ffi import VersionError
+from strata._generated.ffi import StrataError, VersionError
 from strata._generated.queries import Queries
 from strata._generated.reader import Event, ReadError, read_events
 from strata._generated.writer import Batch, string_list
@@ -23,6 +23,7 @@ __all__ = [
     "IdAllocator",
     "Queries",
     "ReadError",
+    "StrataError",
     "VersionError",
     "events",
     "formats",

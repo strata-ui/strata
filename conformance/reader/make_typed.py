@@ -58,6 +58,8 @@ records = [
     (0x0051, 0, 9, 2, 5, (0, 0, 0, 0)),
     # LAYOUT rect
     (0x005A, 0, 4, 0, 0, (f32(1.0), f32(2.0), f32(3.0), f32(4.0))),
+    # BACK: phase 1, progress 0.25 from the right edge at (5, 6)
+    (0x0043, 1, 1, 0, 0, (f32(0.25), f32(1.0), f32(5.0), f32(6.0))),
 ]
 head = struct.pack(
     "<4sHHIIIIII", b"STRE", 1, 0, len(records), 32 + 32 * len(records), len(data), 0, 0, 0

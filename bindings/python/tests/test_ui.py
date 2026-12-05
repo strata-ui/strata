@@ -10,13 +10,16 @@ import struct
 import unittest
 from typing import TYPE_CHECKING, cast
 
-from strata import ids
+from strata import IdAllocator, ids, ui
 from strata._generated.writer import Batch
 from strata.signal import Signal
 from strata.ui import App, Component, Element, button, h, label
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strata._generated.reader import Event
+    from strata.app import Context
     from typing_extensions import override
 else:
 
@@ -68,6 +71,52 @@ def test_elements_keep_handlers_and_reject_unknown_events() -> None:
     # text children become text nodes, None and False vanish, lists are flattened
     tree = h(ids.NodeType.BOX)("a", None, False, [label("b"), [label("c")]])
     assert [c.props["text"] for c in tree.children if isinstance(c, Element)] == ["a", "b", "c"]
+
+
+class _NoCore:
+    """A context that takes batches and has no events: diffing without the core."""
+
+    wait_poll_ms = 0
+
+    def submit(self, batch: Batch) -> None:
+        batch.finish()
+
+    def frame(self, _timeout_ms: int = -1) -> list[Event]:
+        return []
+
+    def close(self) -> None:
+        pass
+
+
+class _FourIds(IdAllocator):
+    """The allocator of the app over the range 1..4, with the app's `in_use`."""
+
+    def __init__(self, *, in_use: Callable[[int], bool] | None = None) -> None:
+        super().__init__(1, 4, in_use=in_use)
+
+
+def test_ids_of_live_nodes_are_not_reused_after_the_wrap() -> None:
+    """Spec 05.2: after the whole range the app skips IDs its mounted nodes still hold."""
+    keys = ["a", "b"]
+    original = ui.IdAllocator
+    ui.IdAllocator = _FourIds
+    try:
+        app = App(
+            APP_ID,
+            "IDs",
+            lambda: [h(ids.NodeType.BOX, key=key) for key in keys],
+            context=cast("Context", _NoCore()),
+        )
+    finally:
+        ui.IdAllocator = original
+    assert (app.find("a"), app.find("b")) == (1, 2)
+    keys[:] = ["a", "c", "d"]
+    app.render()
+    assert (app.find("c"), app.find("d")) == (3, 4)
+    # the range is used up: 1 still belongs to "a", 2 was freed with "b"
+    keys.append("e")
+    app.render()
+    assert (app.find("a"), app.find("e")) == (1, 2)
 
 
 def _snapshot(app: App, node: int) -> dict[str, object]:

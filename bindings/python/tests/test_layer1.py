@@ -20,6 +20,7 @@ from strata import (
     IdAllocator,
     Queries,
     ReadError,
+    StrataError,
     VersionError,
     events,
     formats,
@@ -30,6 +31,7 @@ from strata._generated import ffi
 from strata.app import Context
 
 if TYPE_CHECKING:
+    import ctypes
     from collections.abc import Callable
 
 RED = (1.0, 0.0, 0.0, 1.0)
@@ -63,6 +65,7 @@ def test_sub_formats_refuse_what_the_spec_forbids() -> None:
     two = [formats.repeat_fill(1, 0, 1, 3), formats.repeat_fit(1, 0, 1, 3)]
     _raises(formats.FormatError, lambda: formats.track_list(two))
     _raises(formats.FormatError, lambda: formats.font_features({"tnum1": 1}))
+    _raises(formats.FormatError, lambda: formats.font_features({"tn\u00fc1": 1}))
     rgb = cast("formats.Color", (1.0, 0.0, 0.0))
     _raises(formats.FormatError, lambda: formats.shadow_list([formats.Shadow((0, 0), 1, 0, rgb)]))
     _raises(formats.FormatError, lambda: formats.fixed_value("color", "red"))
@@ -291,6 +294,48 @@ def test_schema_versions_must_match_before_1_0() -> None:
     assert "spec 25.4" in str(caught)
     assert "STRATA_E_UNSUPPORTED_VERSION" in ffi.error_text("strata_submit", -3)
     assert ffi.error_text("strata_frame", -6) == "strata_frame returned STRATA_E_SHUT_DOWN (-6)"
+
+
+class _Unsupported:
+    """A stand-in core: init succeeds, submit answers STRATA_E_UNSUPPORTED_VERSION."""
+
+    @staticmethod
+    def strata_init(*_args: object) -> int:
+        return 0
+
+    @staticmethod
+    def strata_submit(*_args: object) -> int:
+        return ffi.UNSUPPORTED_VERSION
+
+
+def test_a_query_that_cannot_be_written_is_not_left_open() -> None:
+    """A failed `QUERY` record leaves no pending request behind."""
+    queries = Queries()
+    _raises(Exception, lambda: queries.ask(Batch(), 1, v=(1 << 32, 0, 0, 0)))
+    assert queries.pending == 0
+
+
+def test_typed_setters_take_every_bytes_type() -> None:
+    """Raw bytes of any buffer type go to the data area as they are, not to the encoder."""
+    raw = formats.paint_list([formats.Solid(RED)])
+    want = Batch().set_background(4, raw).finish()
+    assert Batch().set_background(4, bytearray(raw)).finish() == want
+    assert Batch().set_background(4, memoryview(raw)).finish() == want
+    words = memoryview(bytearray(raw)).cast("I")
+    assert Batch().set_background(4, words).finish() == want
+
+
+def test_a_version_error_is_a_strata_error() -> None:
+    """Error handling rules: return codes raise subclasses of StrataError, -3 included."""
+    original = ffi.load
+    ffi.load = lambda _path=None: cast("ctypes.CDLL", _Unsupported())
+    try:
+        context = Context("dev.strata.tests.layer1", "Versions", headless=True)
+    finally:
+        ffi.load = original
+    caught = _raises(StrataError, lambda: context.submit(Batch()))
+    assert isinstance(caught, VersionError)
+    assert "STRATA_E_UNSUPPORTED_VERSION" in str(caught)
 
 
 def test_a_buffer_of_another_format_version_is_refused() -> None:

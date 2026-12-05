@@ -45,7 +45,13 @@ class Queries:
             request = self._next
             self._next = (self._next + 1) & _LAST_REQUEST
             self._open[request] = future
-        batch.query(node=node, a=kind, b=request, v=v)
+        try:
+            batch.query(node=node, a=kind, b=request, v=v)
+        except BaseException:
+            # a record that could not be written leaves no open query behind
+            with self._lock:
+                del self._open[request]
+            raise
         return future
 
     def answer(self, event: Event) -> bool:
