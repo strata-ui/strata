@@ -122,6 +122,66 @@ fn frame_only_on_ui_thread_and_shutdown() {
     assert_eq!(s.submit(&b.bytes()).unwrap_err(), Error::ShutDown);
 }
 
+/// Spec 24.3: calls from the wrong thread return `NOT_UI_THREAD` and show up as one
+/// `WRONG_THREAD` diagnostic in the UI thread's next frame.
+#[test]
+fn wrong_thread_calls_become_one_diagnostic() {
+    let ctx = started();
+    let other = ctx.clone();
+    let errors = std::thread::spawn(move || {
+        [
+            other
+                .frame(0, &mut vec![0u8; MIN_EVENT_BUFFER])
+                .unwrap_err(),
+            other.shutdown().unwrap_err(),
+        ]
+    })
+    .join()
+    .unwrap();
+    assert_eq!(errors, [Error::NotUiThread; 2]);
+    let mut out = vec![0u8; MIN_EVENT_BUFFER];
+    let r = ctx.frame(0, &mut out).unwrap();
+    let (_, events) = decode(&out[..r.written]);
+    let [d] = events.as_slice() else {
+        panic!("one event expected: {events:?}");
+    };
+    assert_eq!(
+        (d.ty, u32::from(d.sub), d.node, d.b),
+        (
+            event_type::DIAGNOSTIC,
+            crate::schema::enums::severity::ERROR,
+            0,
+            crate::schema::DiagnosticCode::WrongThread as u32
+        )
+    );
+    let at = 32 + 32 + d.v[2] as usize;
+    let message = std::str::from_utf8(&out[at..at + d.v[3] as usize]).unwrap();
+    assert_eq!(
+        message,
+        "strata_frame called outside the UI thread; it returned STRATA_E_NOT_UI_THREAD \
+         (and 1 more from other threads)"
+    );
+    // reported once: the next frame is quiet again
+    assert_eq!(ctx.frame(0, &mut out).unwrap().events, 0);
+    ctx.shutdown().unwrap();
+}
+
+/// Spec 24.5: the crash summary names the batch applied last.
+#[test]
+fn a_broken_context_names_its_last_batch() {
+    let ctx = started();
+    let mut b = Buf::new(77);
+    b.create(1, nt::BOX);
+    run(&ctx, &b);
+    assert_eq!(ctx.shared.last_batch.load(Ordering::Acquire), 77);
+    ctx.mark_broken(&"test panic");
+    assert_eq!(
+        ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap_err(),
+        Error::Internal
+    );
+    assert_eq!(ctx.submit(&b.bytes()).unwrap_err(), Error::Internal);
+}
+
 #[test]
 fn timeout_returns_without_events() {
     let ctx = Context::new(&config()).unwrap();

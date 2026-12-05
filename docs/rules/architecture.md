@@ -7,23 +7,23 @@ Scope: this repository only. Satellite repositories describe their own architect
 
 ## Layout
 
-| Path                        | Contents                                                                                                                                                                                                      | Language      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `core/`                     | crate `strata-core` (library `strata`): schema, parser, nodes, style, resource, text, layout, scene, render, a11y, platform, context, ffi; C header `core/include/strata.h`; conformance runner `core/tests/` | Rust          |
-| `host/`                     | `strata-host`, the transport process (spec 20.2)                                                                                                                                                              | Rust          |
-| `bindings/python/`          | native library, layers 0 and 1, conformance runner, benchmarks                                                                                                                                                | Python        |
-| `bindings/python-ui/`       | layer 2; moves out at 1.0 ([repositories.md](repositories.md#planned-split-at-10))                                                                                                                            | Python        |
-| `adapters/qt/`              | shared Qt core `strata_qt` and its Python package `strata-ui-qt` (spec 19.8); moves out at 1.0                                                                                                                | C++, Python   |
-| `bindings/rust/`            | `strata-sys`, `strata`, `strata-ui`                                                                                                                                                                           | Rust          |
-| `bindings/typescript/`      | `@strata-ui/core`, `@strata-ui/web`, layer 1, conformance runner                                                                                                                                              | TypeScript    |
-| `bindings/typescript-ui/`   | `@strata-ui/jsx`, `@strata-ui/widgets`; move out at 1.0                                                                                                                                                       | TypeScript    |
-| `styles/`                   | standard style: templates, tokens, icons, Inter                                                                                                                                                               | KDL           |
-| `tools/`                    | `schema_tool.py`, `strata-gen`, `strata-tokens`, `strata-preview`, `strata-replay`, `strata-mcp`                                                                                                              | Rust, Python  |
-| `conformance/`              | language-neutral test data (spec 27.1), no language-specific code                                                                                                                                             | data          |
-| `bench/`                    | benchmarks named as in spec 27.2                                                                                                                                                                              | per language  |
-| `examples/`                 | small per-language examples used by docs and tests                                                                                                                                                            | per language  |
-| `spec/`, `schema/`          | specification, RFCs in `spec/rfcs/`, the schema                                                                                                                                                               | English, TOML |
-| `docs/rules/`, `templates/` | organisation rules and repository templates                                                                                                                                                                   | English       |
+| Path                        | Contents                                                                                                                                                                                                           | Language      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `core/`                     | crate `strata-core` (library `strata`): schema, log, parser, nodes, style, resource, text, layout, scene, render, a11y, platform, context, ffi; C header `core/include/strata.h`; conformance runner `core/tests/` | Rust          |
+| `host/`                     | `strata-host`, the transport process (spec 20.2)                                                                                                                                                                   | Rust          |
+| `bindings/python/`          | native library, layers 0 and 1, conformance runner, benchmarks                                                                                                                                                     | Python        |
+| `bindings/python-ui/`       | layer 2; moves out at 1.0 ([repositories.md](repositories.md#planned-split-at-10))                                                                                                                                 | Python        |
+| `adapters/qt/`              | shared Qt core `strata_qt` and its Python package `strata-ui-qt` (spec 19.8); moves out at 1.0                                                                                                                     | C++, Python   |
+| `bindings/rust/`            | `strata-sys`, `strata`, `strata-ui`                                                                                                                                                                                | Rust          |
+| `bindings/typescript/`      | `@strata-ui/core`, `@strata-ui/web`, layer 1, conformance runner                                                                                                                                                   | TypeScript    |
+| `bindings/typescript-ui/`   | `@strata-ui/jsx`, `@strata-ui/widgets`; move out at 1.0                                                                                                                                                            | TypeScript    |
+| `styles/`                   | standard style: templates, tokens, icons, Inter                                                                                                                                                                    | KDL           |
+| `tools/`                    | `schema_tool.py`, `strata-gen`, `strata-tokens`, `strata-preview`, `strata-replay`, `strata-mcp`                                                                                                                   | Rust, Python  |
+| `conformance/`              | language-neutral test data (spec 27.1), no language-specific code                                                                                                                                                  | data          |
+| `bench/`                    | benchmarks named as in spec 27.2                                                                                                                                                                                   | per language  |
+| `examples/`                 | small per-language examples used by docs and tests                                                                                                                                                                 | per language  |
+| `spec/`, `schema/`          | specification, RFCs in `spec/rfcs/`, the schema                                                                                                                                                                    | English, TOML |
+| `docs/rules/`, `templates/` | organisation rules and repository templates                                                                                                                                                                        | English       |
 
 - **New top-level paths are planned.** A new top-level directory or core module updates this table in the same MR (its commit scope too, see [git-and-prs.md](git-and-prs.md#commits-and-mr-titles)). _Enforced by: review._
 
@@ -31,7 +31,7 @@ Scope: this repository only. Satellite repositories describe their own architect
 
 Modules depend only on modules above them in this list; there are no cycles.
 
-1. `schema` types generated by the build script (spec 29.5 step 2), ID and unit newtypes, diagnostics
+1. `schema` types generated by the build script (spec 29.5 step 2), ID and unit newtypes, diagnostics; `log`, the logging facade of spec 24.4 (`STRATA_LOG`, standard error only)
 2. `parser`: bytes to validated commands; knows nothing about nodes, layout or rendering
 3. `nodes` (node table, tree rules), `style` (property store, states, inheritance) and `resource` (decoding resource data; no I/O)
 4. `text` and `layout`

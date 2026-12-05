@@ -57,16 +57,20 @@ fn handle_ptr() -> *mut StrataContext {
     (&raw const HANDLE).cast_mut()
 }
 
-/// Runs `f` with panics caught (spec 02.4); a panic marks the context as broken.
+/// Runs `f` with panics caught (spec 02.4); a panic marks the context as broken and writes
+/// the crash summary (spec 24.5).
 fn guarded(f: impl FnOnce() -> Result<i32, Error>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(code)) => code,
         Ok(Err(e)) => e.code(),
-        Err(_) => {
+        Err(payload) => {
             if let Ok(slot) = SLOT.lock()
                 && let Some(ctx) = slot.as_ref()
             {
-                ctx.mark_broken();
+                ctx.mark_broken(payload.as_ref());
+            } else {
+                // no context, or the panic poisoned the slot: a summary without a batch
+                crate::log::crash(None, payload.as_ref());
             }
             Error::Internal.code()
         }

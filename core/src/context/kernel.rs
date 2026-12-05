@@ -67,6 +67,22 @@ fn diag(code: D, node: u32, message: impl Into<String>) -> Diagnostic {
     }
 }
 
+/// Writes a diagnostic to the log (spec 24.4) at the level of its severity.
+fn log_diagnostic(severity: u32, d: &Diagnostic, batch: u32, index: u32) {
+    let level = match severity {
+        enums::severity::ERROR => crate::log::Level::Error,
+        enums::severity::WARNING => crate::log::Level::Warn,
+        _ => crate::log::Level::Info,
+    };
+    log!(
+        level,
+        "diagnostic {} (batch {batch}, command {index}, node {}): {}",
+        d.code.name(),
+        d.node,
+        d.message
+    );
+}
+
 fn tree_diag(e: TreeError, node: u32) -> Diagnostic {
     match e {
         TreeError::UnknownNode(id) => {
@@ -727,6 +743,19 @@ impl Kernel {
         e.v = [st.batch_id, u32::from(op), 0, 0];
         e.data = Some(Payload::plain(d.message.as_bytes()));
         self.events.push(e);
+        log_diagnostic(severity, d, st.batch_id, index);
+    }
+
+    /// Reports a call of a UI-thread function from another thread (spec 24.3 `WRONG_THREAD`),
+    /// on the UI thread's next frame; the call itself returned `STRATA_E_NOT_UI_THREAD`.
+    pub fn push_wrong_thread(&mut self, message: &str) {
+        let d = diag(D::WrongThread, 0, message);
+        let mut e = Event::new(event_type::DIAGNOSTIC);
+        e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
+        e.b = d.code as u32;
+        e.data = Some(Payload::plain(d.message.as_bytes()));
+        self.events.push(e);
+        log_diagnostic(d.code.severity(), &d, 0, 0);
     }
 
     fn command(

@@ -9,13 +9,14 @@ pub mod record;
 mod trace;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 pub use kernel::{Diagnostic, Kernel};
 
+use crate::log::Level;
 use crate::parser::{Batch, HeaderError};
 use crate::platform::{self, Backend, PlatformEvent, ThreadBound, Waker};
 
@@ -119,6 +120,7 @@ impl From<HeaderError> for Error {
             HeaderError::BadMagic => Self::BadMagic,
             HeaderError::UnsupportedVersion => Self::UnsupportedVersion,
             HeaderError::Malformed => Self::MalformedBuffer,
+            HeaderError::OutOfMemory => Self::OutOfMemory,
         }
     }
 }
@@ -148,6 +150,19 @@ struct Pending {
     shut_down: bool,
 }
 
+/// `last_batch` before the first batch.
+const NO_BATCH: u64 = u64::MAX;
+
+/// Calls of UI-thread functions from other threads, reported as `WRONG_THREAD` on the next
+/// frame (spec 24.3).
+#[derive(Debug, Default)]
+struct WrongThread {
+    /// Calls since the last report.
+    count: u32,
+    /// The function of the first of them.
+    first: &'static str,
+}
+
 /// State shared between the UI thread and submitting threads.
 struct Shared {
     pending: Mutex<Pending>,
@@ -159,6 +174,10 @@ struct Shared {
     embedded: bool,
     broken: AtomicBool,
     started: AtomicBool,
+    /// The ID of the batch applied last, or [`NO_BATCH`]; named by the crash summary (spec 24.5).
+    last_batch: AtomicU64,
+    /// Calls from the wrong thread not reported yet (spec 24.3).
+    wrong_thread: Mutex<WrongThread>,
     /// Reads and decodes resources (spec 05.6).
     loader: loader::Loader,
     /// Images converted for the renderer.
@@ -270,7 +289,10 @@ impl Context {
         } else if config.flags & init_flags::EMBEDDED != 0 {
             platform::embedded()
         } else {
-            platform::native().map_err(|_| Error::Platform)?
+            platform::native().map_err(|_| {
+                log!(Level::Error, "no display or event loop available");
+                Error::Platform
+            })?
         };
         let headless = backend.info().platform == crate::schema::enums::platform::HEADLESS;
         let loader = loader::Loader::new(
@@ -306,6 +328,8 @@ impl Context {
             embedded: config.flags & init_flags::EMBEDDED != 0,
             broken: AtomicBool::new(false),
             started: AtomicBool::new(false),
+            last_batch: AtomicU64::new(NO_BATCH),
+            wrong_thread: Mutex::default(),
             loader,
             images: Mutex::default(),
             recorder: Mutex::new(recorder),
@@ -320,6 +344,13 @@ impl Context {
             names: (config.app_id.clone(), config.app_name.clone()),
             tracer: Mutex::new(tracer),
         };
+        log!(
+            Level::Info,
+            "context created: app {}, flags {:#x}, platform {}",
+            config.app_id,
+            config.flags,
+            std::env::consts::OS
+        );
         Ok(Self {
             shared: Arc::new(shared),
         })
@@ -341,17 +372,53 @@ impl Context {
         submit_to(&self.shared, buffer)
     }
 
-    /// Marks the context as corrupted after a caught panic (spec 02.4).
-    pub fn mark_broken(&self) {
+    /// Marks the context as corrupted after a caught panic (spec 02.4) and writes the crash
+    /// summary of spec 24.5 with the panic's `payload` to the log.
+    pub fn mark_broken(&self, payload: &(dyn std::any::Any + Send)) {
+        let last = self.shared.last_batch.load(Ordering::Acquire);
+        crate::log::crash(u32::try_from(last).ok(), payload);
         self.shared.broken.store(true, Ordering::Release);
     }
 
-    fn check_ui_thread(&self) -> Result<(), Error> {
+    /// `Ok` on the UI thread; elsewhere [`Error::NotUiThread`], and the call `function` is
+    /// reported as `WRONG_THREAD` on the next frame (spec 24.3).
+    fn check_ui_thread(&self, function: &'static str) -> Result<(), Error> {
         if std::thread::current().id() == self.shared.ui_thread {
-            Ok(())
-        } else {
-            Err(Error::NotUiThread)
+            return Ok(());
         }
+        log!(Level::Error, "{function} called outside the UI thread");
+        let mut wrong = self
+            .shared
+            .wrong_thread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if wrong.count == 0 {
+            wrong.first = function;
+        }
+        wrong.count = wrong.count.saturating_add(1);
+        Err(Error::NotUiThread)
+    }
+
+    /// Reports the calls from other threads since the last frame (spec 24.3).
+    fn report_wrong_thread(&self, kernel: &mut Kernel) {
+        let wrong = std::mem::take(
+            &mut *self
+                .shared
+                .wrong_thread
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if wrong.count == 0 {
+            return;
+        }
+        let more = match wrong.count - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more from other threads)"),
+        };
+        kernel.push_wrong_thread(&format!(
+            "{} called outside the UI thread; it returned STRATA_E_NOT_UI_THREAD{more}",
+            wrong.first
+        ));
     }
 
     fn kernel(&self) -> Result<MutexGuard<'_, Kernel>, Error> {
@@ -366,7 +433,7 @@ impl Context {
     /// [`MIN_EVENT_BUFFER`] or too small for the next event, [`Error::ShutDown`],
     /// [`Error::Internal`].
     pub fn frame(&self, timeout_ms: i32, events: &mut [u8]) -> Result<FrameOutput, Error> {
-        self.check_ui_thread()?;
+        self.check_ui_thread("strata_frame")?;
         if self.shared.broken.load(Ordering::Acquire) {
             return Err(Error::Internal);
         }
@@ -396,7 +463,11 @@ impl Context {
             let batches = self.take_pending()?;
             let begin = self.trace_now();
             let mut kernel = self.kernel()?;
+            self.report_wrong_thread(&mut kernel);
             for batch in &batches {
+                self.shared
+                    .last_batch
+                    .store(u64::from(batch.header().batch_id), Ordering::Release);
                 kernel.apply(batch);
                 self.record_commands(&kernel, batch);
             }
@@ -545,6 +616,10 @@ impl Context {
         if let Some(recorder) = slot.as_mut()
             && !write(recorder)
         {
+            log!(
+                Level::Warn,
+                "STRATA_RECORD: a write failed, the recording ends"
+            );
             *slot = None;
         }
     }
@@ -768,6 +843,7 @@ impl Context {
         if let Some(tracer) = slot.as_mut()
             && !write(tracer)
         {
+            log!(Level::Warn, "STRATA_TRACE: a write failed, the trace ends");
             *slot = None;
             self.shared.tracing.store(false, Ordering::Relaxed);
         }
@@ -853,7 +929,7 @@ impl Context {
     /// The last frame the headless renderer drew for `window` (spec 27.1 render tests); `None`
     /// for native windows, windows not drawn yet and other threads than the UI thread.
     pub fn window_frame(&self, window: u32) -> Option<crate::render::Frame> {
-        self.check_ui_thread().ok()?;
+        self.check_ui_thread("window_frame").ok()?;
         self.kernel().ok()?.frame_of(window).cloned()
     }
 
@@ -864,7 +940,8 @@ impl Context {
     ///
     /// [`Error::NotUiThread`].
     pub fn shutdown(&self) -> Result<(), Error> {
-        self.check_ui_thread()?;
+        self.check_ui_thread("strata_shutdown")?;
+        log!(Level::Info, "context shut down");
         // a recording keeps what came after the last frame (spec 27.4)
         self.with_recorder(record::Recorder::flush);
         // both locks guard plain data, so a panic elsewhere must not stop the shutdown: a

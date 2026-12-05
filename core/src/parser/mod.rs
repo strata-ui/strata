@@ -29,6 +29,8 @@ pub enum HeaderError {
     UnsupportedVersion,
     /// Lengths or reserved fields are inconsistent.
     Malformed,
+    /// The copy of the buffer could not be allocated (spec 24.1 `STRATA_E_OUT_OF_MEMORY`).
+    OutOfMemory,
 }
 
 /// Header of a command buffer (spec 03.1).
@@ -171,7 +173,16 @@ impl Record {
 #[derive(Clone, Debug)]
 pub struct Batch {
     header: Header,
-    bytes: Box<[u8]>,
+    bytes: Vec<u8>,
+}
+
+/// An empty buffer with room for `len` bytes, or [`HeaderError::OutOfMemory`].
+fn reserve(len: usize) -> Result<Vec<u8>, HeaderError> {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| HeaderError::OutOfMemory)?;
+    Ok(bytes)
 }
 
 impl Batch {
@@ -179,13 +190,13 @@ impl Batch {
     ///
     /// # Errors
     ///
-    /// See [`parse_header`].
+    /// See [`parse_header`]; [`HeaderError::OutOfMemory`] when the copy cannot be allocated.
     pub fn new(buf: &[u8]) -> Result<Self, HeaderError> {
         let header = parse_header(buf)?;
-        Ok(Self {
-            header,
-            bytes: buf.into(),
-        })
+        // spec 24.1: the app chooses the size, so a failed allocation is an error, not an abort
+        let mut bytes = reserve(buf.len())?;
+        bytes.extend_from_slice(buf);
+        Ok(Self { header, bytes })
     }
 
     /// The whole buffer as submitted.

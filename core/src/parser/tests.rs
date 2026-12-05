@@ -113,3 +113,10 @@ fn random_input_is_total() {
         }
     }
 }
+
+/// Spec 24.1: a copy the allocator cannot give is `STRATA_E_OUT_OF_MEMORY`, never an abort.
+#[test]
+fn an_impossible_copy_is_out_of_memory() {
+    assert_eq!(reserve(usize::MAX), Err(HeaderError::OutOfMemory));
+    assert_eq!(reserve(16).map(|v| v.capacity() >= 16), Ok(true));
+}

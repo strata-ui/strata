@@ -498,6 +498,7 @@ impl Kernel {
         e.b = d.code as u32;
         e.data = Some(Payload::plain(d.message.as_bytes()));
         self.events.push(e);
+        super::log_diagnostic(d.code.severity(), d, 0, 0);
     }
 
     /// The keyframes of a ready `keyframes` resource.

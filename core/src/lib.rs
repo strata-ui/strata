@@ -7,6 +7,10 @@
 
 pub mod schema;
 
+/// The logging facade of spec 24.4; declared before the modules that use `log!`.
+#[macro_use]
+mod log;
+
 pub mod parser;
 
 pub mod nodes;
