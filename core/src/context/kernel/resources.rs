@@ -320,6 +320,8 @@ impl Kernel {
     /// A load finished (spec 05.6 step 4); results of destroyed or replaced resources are
     /// dropped.
     pub fn finish_load(&mut self, done: LoadResult) {
+        // a tray may show this image (spec 17.5)
+        self.shell_touched();
         let Some(entry) = self.resources.entries.get_mut(&done.id) else {
             return;
         };

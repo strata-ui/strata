@@ -1437,7 +1437,7 @@ fn shell_ops(k: &mut Kernel) -> Vec<crate::platform::services::ServiceOp> {
             WindowOp::Service(
                 s @ (ServiceOp::Tray(..)
                 | ServiceOp::TrayRemove(_)
-                | ServiceOp::Badge(_)
+                | ServiceOp::Badge(..)
                 | ServiceOp::RecentDocuments(_)),
             ) => Some(s),
             _ => None,
@@ -1537,36 +1537,156 @@ fn the_badge_and_recent_documents_reach_the_platform() {
     run(&mut k, &b);
     assert!(matches!(
         shell_ops(&mut k).as_slice(),
-        [ServiceOp::Badge(Some(label))] if label == "5"
+        [ServiceOp::Badge(5, text)] if text.is_empty()
     ));
+    // a text goes as it is: the platform shortens it
     let mut b = Buf::new(2);
-    b.set(app, prop::APP_BADGE_COUNT, 0, [0, 0, 0, 0]);
+    b.set_text(app, prop::APP_BADGE_TEXT, "new!");
     run(&mut k, &b);
     assert!(matches!(
         shell_ops(&mut k).as_slice(),
-        [ServiceOp::Badge(None)]
+        [ServiceOp::Badge(5, text)] if text == "new!"
     ));
-    // only absolute local paths, only the new ones
-    let local = if cfg!(target_os = "windows") {
-        r"C:\docs\a.txt"
-    } else {
-        "/docs/a.txt"
-    };
-    let list = formats::encode_string_list(&[local, "relative.txt"]);
+    // the same values again: nothing goes out
     let mut b = Buf::new(3);
-    let [o, l] = b.data(&list);
-    b.rec(
-        opcode::SET_DATA,
-        prop::APP_RECENT_DOCUMENTS,
-        app,
-        0,
-        0,
-        [o, l, 0, 0],
-    );
+    b.set_text(app, prop::APP_BADGE_TEXT, "new!");
     run(&mut k, &b);
-    let ops = shell_ops(&mut k);
+    assert!(shell_ops(&mut k).is_empty());
+    // recent documents: the first is the most recent; only absolute local paths, once each
+    let path = |name: &str| {
+        if cfg!(target_os = "windows") {
+            format!(r"C:\docs\{name}")
+        } else {
+            format!("/docs/{name}")
+        }
+    };
+    let (first, second, third) = (path("a.txt"), path("b.txt"), path("c.txt"));
+    let set_recent = |kernel: &mut Kernel, batch: u32, list: &[&str]| {
+        let list = formats::encode_string_list(list);
+        let mut buf = Buf::new(batch);
+        let [o, l] = buf.data(&list);
+        buf.rec(
+            opcode::SET_DATA,
+            prop::APP_RECENT_DOCUMENTS,
+            app,
+            0,
+            0,
+            [o, l, 0, 0],
+        );
+        run(kernel, &buf);
+        shell_ops(kernel)
+    };
+    let ops = set_recent(&mut k, 4, &[&first, "relative.txt", &second, &first]);
+    // the oldest goes first, so the first ends up on top
     assert!(
-        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(paths)] if paths == &[local]),
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [second.clone(), first.clone()]),
         "{ops:?}"
     );
+    // b is reopened: it moves to the front and goes out again; a stays where it was
+    let ops = set_recent(&mut k, 5, &[&second, &first]);
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [second.clone()]),
+        "{ops:?}"
+    );
+    // a new one in front
+    let ops = set_recent(&mut k, 6, &[&third, &second, &first]);
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [third.clone()]),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn tray_menus_carry_only_commands_back() {
+    use crate::platform::PlatformEvent;
+    use crate::platform::services::ServiceOp;
+    use enums::menu_item_kind;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    // tray 1: menu 2 with a header 3, a command 4 and a submenu 5 -> menu 6 with command 7;
+    // menu 8 belongs to no tray, with command 9
+    b.create(1, nt::TRAY)
+        .create(2, nt::MENU)
+        .create(3, nt::MENU_ITEM)
+        .set(3, prop::ITEM_KIND, 0, [menu_item_kind::HEADER, 0, 0, 0])
+        .create(4, nt::MENU_ITEM)
+        .create(5, nt::MENU_ITEM)
+        .set(5, prop::ITEM_KIND, 0, [menu_item_kind::SUBMENU, 0, 0, 0])
+        .set(5, prop::SUBMENU, 0, [6, 0, 0, 0])
+        .create(6, nt::MENU)
+        .create(7, nt::MENU_ITEM)
+        .create(8, nt::MENU)
+        .create(9, nt::MENU_ITEM)
+        .append(2, 3)
+        .append(2, 4)
+        .append(2, 5)
+        .append(6, 7)
+        .append(8, 9)
+        .set(1, prop::TRAY_MENU, 0, [2, 0, 0, 0]);
+    run(&mut k, &b);
+    let ops = shell_ops(&mut k);
+    let [ServiceOp::Tray(1, spec)] = ops.as_slice() else {
+        panic!("{ops:?}");
+    };
+    let sub: Vec<u32> = spec.menu[2].children.iter().map(|e| e.item).collect();
+    assert_eq!(sub, [7]);
+    for item in [3, 4, 5, 7, 9] {
+        k.platform_event(PlatformEvent::TrayMenu { tray: 1, item });
+    }
+    // a menu choice for a tray that is gone, a click on a node that is no tray
+    k.platform_event(PlatformEvent::TrayMenu { tray: 77, item: 4 });
+    k.platform_event(PlatformEvent::Tray {
+        tray: 4,
+        kind: enums::tray_event_kind::CLICK,
+        position: [0.0; 2],
+    });
+    let events = run(&mut k, &Buf::new(2));
+    let chosen: Vec<u32> = events
+        .iter()
+        .filter(|e| e.ty == event_type::MENU_ACTIVATED)
+        .map(|e| e.node)
+        .collect();
+    assert_eq!(chosen, [4, 7]);
+    assert!(!events.iter().any(|e| e.ty == event_type::TRAY_EVENT));
+    // tray_visible changes the tray; a rolled-back batch changes nothing
+    let mut b = Buf::new(3);
+    b.set(1, prop::TRAY_VISIBLE, 0, [0, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Tray(1, spec)] if !spec.visible
+    ));
+    let mut b = Buf::new(4);
+    b.set_text(1, prop::TRAY_TOOLTIP, "rolled back")
+        .create(20, nt::TRAY)
+        .rec(opcode::DESTROY, 0, 999_999, 0, 0, [0; 4]);
+    b.flags = flags::STRICT;
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(shell_ops(&mut k).is_empty());
+}
+
+#[test]
+fn the_dock_menu_is_reported_as_not_offered() {
+    use crate::platform::PlatformInfo;
+    let mut k = Kernel::new(
+        PlatformInfo {
+            platform: enums::platform::WINDOWS,
+            features: 0,
+            monitors: false,
+        },
+        enums::renderer::SOFTWARE,
+    );
+    let mut b = Buf::new(1);
+    b.create(5, nt::MENU)
+        .set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [DiagnosticCode::UnsupportedOnPlatform as u32]
+    );
+    // once
+    let mut b = Buf::new(2);
+    b.set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    let events = run(&mut k, &b);
+    assert!(diag_codes(&events).is_empty());
 }

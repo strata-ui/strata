@@ -443,8 +443,8 @@ impl Kernel {
                 self.tray_event(tray, kind, position);
                 return;
             }
-            PlatformEvent::TrayMenu { item, .. } => {
-                self.tray_menu_chosen(item);
+            PlatformEvent::TrayMenu { tray, item } => {
+                self.tray_menu_chosen(tray, item);
                 return;
             }
             PlatformEvent::DialogResult {
