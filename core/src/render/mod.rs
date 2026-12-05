@@ -706,7 +706,8 @@ fn side_lines(shape: Shape, widths: [f32; 4], to_edge: bool) -> Option<[kurbo::B
 /// shape and its inner shape. Dashes are three times the side's width long with gaps of the
 /// same length, dots are round with the side's width as diameter and twice that from center
 /// to center; both are stretched slightly so every side starts and ends with a whole dash or
-/// dot. Dashes run into square corners, so these are filled.
+/// dot. Dashes run into square corners, so these are filled. Marks overlap where sides meet,
+/// so they are drawn opaque and the color's alpha is applied once to the whole ring.
 fn styled_border(
     ctx: &mut RenderContext,
     shape: Shape,
@@ -718,17 +719,20 @@ fn styled_border(
     let mut ring = path(shape);
     ring.extend(path(inner(shape, widths)));
     ctx.set_paint(paint(color));
-    let solid = |ctx: &mut RenderContext, ring: &kurbo::BezPath| {
-        ctx.set_fill_rule(Fill::EvenOdd);
-        ctx.fill_path(ring);
-    };
     let Some(sides) = side_lines(shape, widths, !dotted) else {
-        solid(ctx, &ring);
+        ctx.set_fill_rule(Fill::EvenOdd);
+        ctx.fill_path(&ring);
         return;
     };
     ctx.set_fill_rule(Fill::EvenOdd);
-    ctx.push_clip_layer(&ring);
+    ctx.push_layer(Some(&ring), None, Some(color[3]), None, None);
+    ctx.set_paint(paint([color[0], color[1], color[2], 1.0]));
     ctx.set_fill_rule(Fill::NonZero);
+    // a side that would need too many marks is stroked solid along its center line
+    let solid_side = |ctx: &mut RenderContext, line: &kurbo::BezPath, w: f64| {
+        ctx.set_stroke(kurbo::Stroke::new(w).with_caps(kurbo::Cap::Butt));
+        ctx.stroke_path(line);
+    };
     for (side, line) in sides.iter().enumerate() {
         let w = f64::from(widths[side]);
         if w <= 0.0 {
@@ -744,8 +748,7 @@ fn styled_border(
             // dots centered on both ends, about two widths apart
             let gaps = (total / (2.0 * w)).round().max(1.0);
             if gaps > MAX_SIDE_MARKS {
-                solid(ctx, &ring);
-                ctx.set_fill_rule(Fill::NonZero);
+                solid_side(ctx, line, w);
                 continue;
             }
             let step = total / gaps;
@@ -786,8 +789,7 @@ fn styled_border(
             let (dash, gap) = (3.0 * w, 3.0 * w);
             let n = ((total + gap) / (dash + gap)).round().max(1.0);
             if n > MAX_SIDE_MARKS {
-                solid(ctx, &ring);
-                ctx.set_fill_rule(Fill::NonZero);
+                solid_side(ctx, line, w);
                 continue;
             }
             let fit = total / (n * dash + (n - 1.0) * gap);
