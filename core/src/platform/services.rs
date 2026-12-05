@@ -180,7 +180,16 @@ pub(super) fn run(
                 results.push(answer(request, query_status::FAILED, 0, Vec::new()));
             }
         }
-        ServiceOp::Tray(tray, spec) => super::shell::set_tray(tray, &spec, results, Box::new(wake)),
+        ServiceOp::Tray(tray, spec) => {
+            // the tray menu's thread wakes the frame loop too
+            let wake = Mutex::new(wake);
+            let wake: super::shell::Wake = Arc::new(move || {
+                if let Ok(wake) = wake.lock() {
+                    wake();
+                }
+            });
+            super::shell::set_tray(tray, &spec, results, wake);
+        }
         ServiceOp::TrayRemove(tray) => super::shell::remove_tray(tray),
         ServiceOp::Badge(count, text) => {
             if let Some(hwnd) = hwnd {
