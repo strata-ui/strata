@@ -1,0 +1,381 @@
+{
+  "id": "interaction/standard-widgets-3",
+  "spec": "21-templates-widgets.md#214-standard-widgets",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            300,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/icon-button.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/virtual-list.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 10,
+          "id": 33953,
+          "text": "Close"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 20,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 20
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 20,
+          "id": 33984,
+          "value": 1000
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 20,
+          "id": 33985,
+          "value": {
+            "f32": 20
+          }
+        },
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 30,
+          "slot": 0
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 31,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 31,
+          "slot": 0
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 32,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 32,
+          "slot": 0
+        },
+        {
+          "op": "SET",
+          "node": 32,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 33,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 33,
+          "slot": 0
+        },
+        {
+          "op": "SET",
+          "node": 33,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 34,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 34,
+          "slot": 0
+        },
+        {
+          "op": "SET",
+          "node": 34,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 20,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 33955,
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 50,
+          "y": 80,
+          "pointer": "mouse",
+          "dx": 0,
+          "dy": -500
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 20,
+          "id": 49171,
+          "value": 22
+        },
+        {
+          "op": "QUERY",
+          "node": 30,
+          "kind": "node_rect",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 31,
+          "kind": "node_rect",
+          "request": 4
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 20,
+      "a": 0,
+      "b": 8
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        32,
+        32
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        0,
+        32,
+        100,
+        100
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 20,
+      "a": 21,
+      "b": 33
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        -28,
+        100,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "rect": [
+        0,
+        -8,
+        100,
+        20
+      ]
+    }
+  ]
+}

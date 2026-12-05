@@ -538,15 +538,19 @@ pub struct Widget {
     pub name: String,
     /// The template file, e.g. `templates/button.kdl`.
     pub file: String,
+    /// The second name spec 21.4 gives the widget, e.g. `Accordion` for `Collapsible`
+    /// (`alias="Accordion"`): the same template under another name.
+    pub alias: Option<String>,
 }
 
 /// Parses a manifest `widgets.kdl`: `strata-widgets version=1`, then
-/// `widget "Name" file="templates/name.kdl"` per widget.
+/// `widget "Name" file="templates/name.kdl"` per widget, optionally with `alias="Other"`.
 ///
 /// # Errors
 ///
 /// A message for KDL errors, a missing header, a widget without a file, a path that leaves
-/// the style (`..`, absolute) or more than [`MAX_TOKENS`] widgets.
+/// the style (`..`, absolute), an `alias` that is no string or more than [`MAX_TOKENS`]
+/// widgets.
 pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "widgets.kdl is not UTF-8".to_owned())?;
     let nodes = kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
@@ -575,9 +579,15 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
         {
             return Err(format!("{at}: {name}: `{file}` leaves the style"));
         }
+        let alias = match n.prop("alias") {
+            None => None,
+            Some(Value::String(a)) => Some(a.clone()),
+            Some(_) => return Err(format!("{at}: {name}: `alias` must be a string")),
+        };
         out.push(Widget {
             name,
             file: file.to_owned(),
+            alias,
         });
     }
     Ok(out)
@@ -975,12 +985,19 @@ tokens {
         let ok = parse_manifest(b"strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\"")
             .unwrap();
         assert_eq!(ok[0].file, "templates/a.kdl");
+        assert_eq!(ok[0].alias, None);
+        let aliased = parse_manifest(
+            b"strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\" alias=\"B\"",
+        )
+        .unwrap();
+        assert_eq!(aliased[0].alias.as_deref(), Some("B"));
         for bad in [
             "widget \"A\" file=\"a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"../a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"/a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"C:/a.kdl\"",
             "strata-widgets version=1\nwidget \"A\"",
+            "strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\" alias=1",
         ] {
             assert!(parse_manifest(bad.as_bytes()).is_err(), "{bad}");
         }
@@ -998,6 +1015,19 @@ tokens {
         ))
         .unwrap();
         let mut ids = BTreeMap::new();
+        // spec 21.4 gives these widgets a second name
+        let aliases: Vec<(&str, Option<&str>)> = manifest
+            .iter()
+            .map(|w| (w.name.as_str(), w.alias.as_deref()))
+            .filter(|(_, a)| a.is_some())
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("Collapsible", Some("Accordion")),
+                ("NavigationList", Some("Sidebar"))
+            ]
+        );
         for w in &manifest {
             let bytes = std::fs::read(dir.join(&w.file)).unwrap();
             let file = super::super::template::compile(&bytes)
@@ -1040,6 +1070,8 @@ tokens {
                 "Image" => &["source", "fit", "alt"],
                 "Splitter" => &["ratio", "orientation", "min", "max"],
                 "Spinner" => &["size"],
+                "IconButton" => &["icon", "label", "variant", "toggled"],
+                "VirtualList" => &["count", "estimated_size"],
                 _ => &[],
             };
             for m in main {
