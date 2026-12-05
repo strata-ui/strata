@@ -88,6 +88,32 @@ fn tree_diag(e: TreeError, node: u32) -> Diagnostic {
     }
 }
 
+/// A stored data value as event data: the references of a self-contained list (spec 04.4
+/// `ClipboardData`, `FormatList`) move with it into the event buffer.
+fn stored_payload(info: &PropertyInfo, d: &[u8]) -> Payload {
+    let size = match info.ty {
+        ValueType::Data(format) => formats::ref_entry_size(format),
+        _ => None,
+    };
+    let relocs = size
+        .and_then(|size| {
+            let list = formats::list_part(d, size).ok()?;
+            let count = list.len().saturating_sub(4) / size;
+            let per = (size - 4) / 8;
+            Some(
+                (0..count)
+                    .flat_map(|i| (0..per).map(move |k| 4 + i * size + 4 + k * 8))
+                    .filter_map(|at| u32::try_from(at).ok())
+                    .collect::<Vec<u32>>(),
+            )
+        })
+        .unwrap_or_default();
+    Payload {
+        bytes: d.into(),
+        relocs: relocs.into(),
+    }
+}
+
 fn data_diag(e: DataError, node: u32, what: &str) -> Diagnostic {
     match e {
         DataError::OutOfRange => diag(
@@ -169,6 +195,8 @@ pub struct Kernel {
     clock_ms: f64,
     info: PlatformInfo,
     renderer: u32,
+    /// Drag and drop (spec 13.5).
+    dnd: dnd::Dnd,
     /// The displays the platform reported last (spec 09.3 `monitors`).
     monitors: Option<Vec<crate::platform::monitors::Monitor>>,
     /// `monitors` queries waiting for the platform's first report.
@@ -257,6 +285,7 @@ impl Kernel {
             clock_ms: 0.0,
             info,
             renderer,
+            dnd: dnd::Dnd::default(),
             monitors: None,
             monitor_waiting: Vec::new(),
             windows: BTreeMap::new(),
@@ -519,6 +548,7 @@ impl Kernel {
                         self.debug_flags,
                         self.dialogs.clone(),
                         self.monitor_waiting.clone(),
+                        self.dnd.clone(),
                     ),
                 ),
             )
@@ -578,6 +608,7 @@ impl Kernel {
             self.debug_flags = queries.10.4;
             self.dialogs = queries.10.5;
             self.monitor_waiting = queries.10.6;
+            self.dnd = queries.10.7;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -878,6 +909,7 @@ impl Kernel {
             for p in self.pointers.values_mut() {
                 p.forget(d.id.0);
             }
+            self.dnd_removed(d.id.0);
             self.text_removed(d.id.0);
             self.resource_unused(d.id.0);
             self.store.clear(d.slot);
@@ -1146,6 +1178,21 @@ impl Kernel {
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),
         }
+        // lists with references into the batch's data area (ClipboardData, FormatList) are
+        // stored with what they point to: the batch's area is gone after this batch
+        let owned;
+        let bytes = match info.ty {
+            ValueType::Data(format) if !bytes.is_empty() => match formats::ref_entry_size(format) {
+                Some(size) => {
+                    owned = formats::self_contained(bytes, batch.data_area(), size)
+                        .map_err(|e| data_diag(e, r.node, info.name))?
+                        .0;
+                    owned.as_slice()
+                }
+                None => bytes,
+            },
+            _ => bytes,
+        };
         self.touch(slot, r.prop);
         self.layout_touch(slot, Some(r.prop));
         self.store.set(
@@ -1308,7 +1355,7 @@ impl Kernel {
                     (Some(slot), Some(info)) => match self.effective(slot, info) {
                         Resolved::Set(Value::Fixed(w)) => e.v = *w,
                         Resolved::Default(crate::schema::DefaultValue::Fixed(w)) => e.v = w,
-                        Resolved::Set(Value::Data(d)) => e.data = Some(Payload::plain(d)),
+                        Resolved::Set(Value::Data(d)) => e.data = Some(stored_payload(info, d)),
                         Resolved::Default(crate::schema::DefaultValue::Text(t)) => {
                             e.data = Some(Payload::plain(t.as_bytes()));
                         }
@@ -1379,6 +1426,7 @@ mod datagrid;
 mod datagrid_input;
 mod debug_pass;
 mod displays;
+mod dnd;
 mod edit;
 mod embed;
 mod focus;

@@ -205,6 +205,30 @@ impl Kernel {
                 );
                 scene.items.extend(layer.items);
             }
+            // spec 13.5: the dragged node follows the pointer, translucent, above it all
+            if let Some((source, shift)) = self.drag_preview(id) {
+                let preview = scene::build(
+                    &Source {
+                        kernel: self,
+                        layout: &layout,
+                        debug: super::debug_pass::Outlines::default(),
+                    },
+                    source,
+                );
+                if !preview.items.is_empty() {
+                    let [dx, dy] = shift.map(f64::from);
+                    scene
+                        .items
+                        .push(scene::Item::PushTransform([1.0, 0.0, 0.0, 1.0, dx, dy]));
+                    scene.items.push(scene::Item::Push {
+                        opacity: super::dnd::PREVIEW_OPACITY,
+                        clip: None,
+                    });
+                    scene.items.extend(preview.items);
+                    scene.items.push(scene::Item::Pop);
+                    scene.items.push(scene::Item::PopTransform);
+                }
+            }
             // spec 06 DEBUG_SET: repaint tint and timings on top
             scene.items.extend(self.debug_items(id, &layout));
             // spec 18.4: the semantics tree goes with the frame that shows the change
