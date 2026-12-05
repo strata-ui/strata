@@ -2,6 +2,10 @@
 // schema_version 1.0.0-draft.2 hash 810034a7bdd1ca25
 /** Generated layers 0 and 1 (spec 23.2). */
 
+export * from "./allocator.js";
+export * from "./diagnostics.js";
 export * from "./ids.js";
+export * from "./queries.js";
 export * from "./reader.js";
+export * from "./version.js";
 export * from "./writer.js";

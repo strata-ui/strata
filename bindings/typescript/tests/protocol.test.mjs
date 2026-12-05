@@ -50,6 +50,7 @@ test("queries are answered by their request ID only", async () => {
     b: request,
     v: [0, 0, 0, 0],
     data: undefined,
+    requestId: request,
   });
   assert.equal(queries.answer(answer(2)), true);
   assert.equal(queries.answer(answer(2)), false);

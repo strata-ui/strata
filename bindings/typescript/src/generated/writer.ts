@@ -104,6 +104,18 @@ export class Batch {
     return this.used / RECORD_SIZE;
   }
 
+  /**
+   * Opcode and property of every record so far, for diagnostics (spec 24.2).
+   * @returns One pair per record.
+   */
+  commands(): (readonly [number, number])[] {
+    const out: (readonly [number, number])[] = [];
+    for (let at = 0; at < this.used; at += RECORD_SIZE) {
+      out.push([this.view.getUint16(at, true), this.view.getUint16(at + 2, true)]);
+    }
+    return out;
+  }
+
   /** Empties the buffer for the next batch. */
   clear(): void {
     this.used = 0;

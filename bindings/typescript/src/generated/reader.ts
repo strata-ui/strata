@@ -9,6 +9,7 @@ import { EVENT_MAGIC, FORMAT_VERSION, HEADER_SIZE, RECORD_SIZE } from "./ids.js"
 const DATA_ALWAYS: ReadonlySet<number> = new Set([0x0002, 0x0003, 0x0008, 0x0009, 0x000a, 0x000c, 0x000d, 0x0016, 0x0032, 0x0048, 0x0050, 0x0053, 0x0061, 0x0064]);
 const DATA_QUERIES: ReadonlySet<number> = new Set([9, 10, 11, 12, 13, 14, 15, 16, 17]);
 const QUERY_RESULT = 0x0006;
+const F32_VIEW = new DataView(new ArrayBuffer(4));
 
 /** The name of an event type (spec 23.5: `TextChanged`). */
 export type EventName =
@@ -79,79 +80,8 @@ export type EventName =
   | "DragEnd"
   | "AnimationEnd";
 
-const NAMES: ReadonlyMap<number, EventName> = new Map([
-  [0x0001, "BatchApplied"],
-  [0x0002, "Diagnostic"],
-  [0x0003, "Capabilities"],
-  [0x0004, "Frame"],
-  [0x0005, "MarkReached"],
-  [0x0006, "QueryResult"],
-  [0x0007, "ResourceReady"],
-  [0x0008, "ResourceFailed"],
-  [0x0009, "TemplateRegistered"],
-  [0x000a, "SystemSettings"],
-  [0x000b, "AppLifecycle"],
-  [0x000c, "OpenUrls"],
-  [0x000d, "MonitorsChanged"],
-  [0x000e, "RedrawRequested"],
-  [0x0010, "WindowCloseRequested"],
-  [0x0011, "WindowClosed"],
-  [0x0012, "WindowResized"],
-  [0x0013, "WindowMoved"],
-  [0x0014, "WindowStateChanged"],
-  [0x0015, "WindowFocusChanged"],
-  [0x0016, "WindowInsetsChanged"],
-  [0x0017, "WindowOcclusionChanged"],
-  [0x0020, "PointerDown"],
-  [0x0021, "PointerUp"],
-  [0x0022, "PointerMove"],
-  [0x0023, "PointerEnter"],
-  [0x0024, "PointerLeave"],
-  [0x0025, "PointerCancel"],
-  [0x0026, "Wheel"],
-  [0x0027, "Click"],
-  [0x0028, "ContextMenu"],
-  [0x0029, "Pinch"],
-  [0x002a, "Rotate"],
-  [0x002b, "Pen"],
-  [0x002c, "CursorChanged"],
-  [0x0030, "KeyDown"],
-  [0x0031, "KeyUp"],
-  [0x0032, "TextInput"],
-  [0x0038, "Focus"],
-  [0x0039, "Blur"],
-  [0x003a, "FocusExit"],
-  [0x003b, "KeyUnhandled"],
-  [0x0040, "Activate"],
-  [0x0041, "ValueChanged"],
-  [0x0042, "A11yAction"],
-  [0x0043, "Back"],
-  [0x0044, "Dismiss"],
-  [0x0045, "MenuActivated"],
-  [0x0046, "TrayEvent"],
-  [0x0047, "NotificationActivated"],
-  [0x0048, "DialogResult"],
-  [0x0050, "TextChanged"],
-  [0x0051, "SelectionChanged"],
-  [0x0052, "Submit"],
-  [0x0053, "Composition"],
-  [0x0054, "ImeCaretRect"],
-  [0x0058, "Scroll"],
-  [0x0059, "VisibleRange"],
-  [0x005a, "Layout"],
-  [0x0060, "DragStart"],
-  [0x0061, "DragEnter"],
-  [0x0062, "DragOver"],
-  [0x0063, "DragLeave"],
-  [0x0064, "Drop"],
-  [0x0065, "DragEnd"],
-  [0x0068, "AnimationEnd"],
-]);
-
-/** An event; `data` holds a copy of the bytes its DataRef points to. */
-export interface Event {
-  /** The event type by name, or `Unknown` for a type this binding does not know. */
-  readonly type: EventName | "Unknown";
+/** The raw fields every event has; `data` holds a copy of the bytes its DataRef points to. */
+export interface EventRecord {
   /** The event type's number. */
   readonly code: number;
   /** The `sub` field. */
@@ -168,6 +98,792 @@ export interface Event {
   readonly data: Uint8Array | undefined;
 }
 
+/** `BATCH_APPLIED`: A command buffer has been applied completely. */
+export interface BatchAppliedEvent extends EventRecord {
+  readonly type: "BatchApplied";
+  /** Batch ID. */
+  readonly batchId: number;
+  /** Number of errors. */
+  readonly errors: number;
+}
+
+/** `DIAGNOSTIC`: Warning or error about a command. */
+export interface DiagnosticEvent extends EventRecord {
+  readonly type: "Diagnostic";
+  /** Severity. */
+  readonly severity: number;
+  /** Command index in the buffer. */
+  readonly commandIndex: number;
+  /** Diagnostic code. */
+  readonly diagnosticCode: number;
+  /** U32[0] batch ID. */
+  readonly batchId: number;
+  /** U32[1] opcode. */
+  readonly opcode: number;
+  /** U32[2..3] DataRef to message. */
+  readonly message: string;
+}
+
+/** `CAPABILITIES`: Capabilities of the platform. Sent as the first event after strata_init. */
+export interface CapabilitiesEvent extends EventRecord {
+  readonly type: "Capabilities";
+}
+
+/** `FRAME`: Display refresh (only with frame_events). */
+export interface FrameEvent extends EventRecord {
+  readonly type: "Frame";
+  /** Timestamp in µs. */
+  readonly timestampUs: number;
+  /** F32[0] time since the last frame in ms. */
+  readonly frameTimeMs: number;
+  /** U32[1] frame number. */
+  readonly frameNumber: number;
+}
+
+/** `MARK_REACHED`: Answer to MARK. */
+export interface MarkReachedEvent extends EventRecord {
+  readonly type: "MarkReached";
+  /** Marker. */
+  readonly marker: number;
+  /** Batch ID. */
+  readonly batchId: number;
+}
+
+/** `QUERY_RESULT`: Answer to QUERY. */
+export interface QueryResultEvent extends EventRecord {
+  readonly type: "QueryResult";
+  /** QueryKind. */
+  readonly queryKind: number;
+  /** QueryStatus. */
+  readonly queryStatus: number;
+  /** Request ID. */
+  readonly requestId: number;
+}
+
+/** `RESOURCE_READY`: Resource loaded and ready to use. */
+export interface ResourceReadyEvent extends EventRecord {
+  readonly type: "ResourceReady";
+  /** F32[0..1] natural size (images) or 0. */
+  readonly naturalSize: readonly [number, number];
+}
+
+/** `RESOURCE_FAILED`: Resource could not be loaded. */
+export interface ResourceFailedEvent extends EventRecord {
+  readonly type: "ResourceFailed";
+  /** Diagnostic code. */
+  readonly diagnosticCode: number;
+  /** U32[2..3] DataRef to message. */
+  readonly message: string;
+}
+
+/** `TEMPLATE_REGISTERED`: Template compiled; parameters and their dynamic property IDs. */
+export interface TemplateRegisteredEvent extends EventRecord {
+  readonly type: "TemplateRegistered";
+}
+
+/** `SYSTEM_SETTINGS`: System settings (light/dark, accent color, contrast, motion, transparency, text size). After startup and on every change. */
+export interface SystemSettingsEvent extends EventRecord {
+  readonly type: "SystemSettings";
+}
+
+/** `APP_LIFECYCLE`: Application lifecycle (mostly mobile). */
+export interface AppLifecycleEvent extends EventRecord {
+  readonly type: "AppLifecycle";
+  /** LifecyclePhase. */
+  readonly lifecyclePhase: number;
+}
+
+/** `OPEN_URLS`: The app should open files or URLs (double-click on a file, deep link). */
+export interface OpenUrlsEvent extends EventRecord {
+  readonly type: "OpenUrls";
+  /** StringList. */
+  readonly urls: readonly string[];
+}
+
+/** `MONITORS_CHANGED`: Displays added, removed or changed (resolution, scale, arrangement). */
+export interface MonitorsChangedEvent extends EventRecord {
+  readonly type: "MonitorsChanged";
+}
+
+/** `REDRAW_REQUESTED`: Embedded mode only: the kernel needs another frame (animation running, changes pending). The host calls strata_frame at the next display refresh. */
+export interface RedrawRequestedEvent extends EventRecord {
+  readonly type: "RedrawRequested";
+}
+
+/** `WINDOW_CLOSE_REQUESTED`: The user wants to close. Without prevent_close the kernel closes the window afterwards. */
+export interface WindowCloseRequestedEvent extends EventRecord {
+  readonly type: "WindowCloseRequested";
+}
+
+/** `WINDOW_CLOSED`: The window is closed; the node exists until DESTROY. */
+export interface WindowClosedEvent extends EventRecord {
+  readonly type: "WindowClosed";
+}
+
+/** `WINDOW_RESIZED`: Size or scale changed. */
+export interface WindowResizedEvent extends EventRecord {
+  readonly type: "WindowResized";
+  /** F32[0..1] size. */
+  readonly size: readonly [number, number];
+  /** F32[2] scale factor. */
+  readonly scaleFactor: number;
+}
+
+/** `WINDOW_MOVED`: Window moved (not on Wayland). */
+export interface WindowMovedEvent extends EventRecord {
+  readonly type: "WindowMoved";
+  /** F32[0..1] position. */
+  readonly position: readonly [number, number];
+}
+
+/** `WINDOW_STATE_CHANGED`: State changed. */
+export interface WindowStateChangedEvent extends EventRecord {
+  readonly type: "WindowStateChanged";
+  /** WindowState. */
+  readonly windowState: number;
+}
+
+/** `WINDOW_FOCUS_CHANGED`: Window activated or deactivated. */
+export interface WindowFocusChangedEvent extends EventRecord {
+  readonly type: "WindowFocusChanged";
+  /** 1 = active, 0 = inactive. */
+  readonly active: number;
+}
+
+/** `WINDOW_INSETS_CHANGED`: Title bar insets and safe areas changed. */
+export interface WindowInsetsChangedEvent extends EventRecord {
+  readonly type: "WindowInsetsChanged";
+}
+
+/** `WINDOW_OCCLUSION_CHANGED`: Visibility, for saving energy. */
+export interface WindowOcclusionChangedEvent extends EventRecord {
+  readonly type: "WindowOcclusionChanged";
+  /** 1 = visible, 0 = occluded or minimized. */
+  readonly visible: number;
+}
+
+/** `POINTER_DOWN`: Button or touch pressed (mask pointer_buttons). */
+export interface PointerDownEvent extends EventRecord {
+  readonly type: "PointerDown";
+  /** PointerType. */
+  readonly pointerType: number;
+  /** MouseButton. */
+  readonly button: number;
+  /** Pointer ID. */
+  readonly pointerId: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+  /** F32[2..3] window. */
+  readonly window: readonly [number, number];
+}
+
+/** `POINTER_UP`: Button or touch released. */
+export interface PointerUpEvent extends EventRecord {
+  readonly type: "PointerUp";
+  /** PointerType. */
+  readonly pointerType: number;
+  /** MouseButton. */
+  readonly button: number;
+  /** Pointer ID. */
+  readonly pointerId: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+  /** F32[2..3] window. */
+  readonly window: readonly [number, number];
+}
+
+/** `POINTER_MOVE`: Pointer movement (mask pointer_move); coalesced per frame and node. */
+export interface PointerMoveEvent extends EventRecord {
+  readonly type: "PointerMove";
+  /** PointerType. */
+  readonly pointerType: number;
+  /** Pointer ID. */
+  readonly pointerId: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+  /** F32[2..3] window. */
+  readonly window: readonly [number, number];
+}
+
+/** `POINTER_ENTER`: The pointer enters the node (mask hover). */
+export interface PointerEnterEvent extends EventRecord {
+  readonly type: "PointerEnter";
+  /** Pointer ID. */
+  readonly pointerId: number;
+}
+
+/** `POINTER_LEAVE`: The pointer leaves the node. */
+export interface PointerLeaveEvent extends EventRecord {
+  readonly type: "PointerLeave";
+  /** Pointer ID. */
+  readonly pointerId: number;
+}
+
+/** `POINTER_CANCEL`: The system cancelled the pointer sequence (e.g. a gesture took over). */
+export interface PointerCancelEvent extends EventRecord {
+  readonly type: "PointerCancel";
+  /** Pointer ID. */
+  readonly pointerId: number;
+}
+
+/** `WHEEL`: Mouse wheel or touchpad (mask wheel), unless a scroll node consumes it. */
+export interface WheelEvent extends EventRecord {
+  readonly type: "Wheel";
+  /** WheelDeltaMode. */
+  readonly wheelDeltaMode: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** F32[0..1] delta. */
+  readonly delta: readonly [number, number];
+  /** F32[2..3] local. */
+  readonly local: readonly [number, number];
+}
+
+/** `CLICK`: Complete click or tap (mask click). */
+export interface ClickEvent extends EventRecord {
+  readonly type: "Click";
+  /** MouseButton. */
+  readonly mouseButton: number;
+  /** Click count. */
+  readonly clickCount: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+  /** F32[2..3] window. */
+  readonly window: readonly [number, number];
+}
+
+/** `CONTEXT_MENU`: Context menu requested (mask context_menu). */
+export interface ContextMenuEvent extends EventRecord {
+  readonly type: "ContextMenu";
+  /** 0 = pointer, 1 = keyboard, 2 = long press. */
+  readonly source: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+  /** F32[2..3] window. */
+  readonly window: readonly [number, number];
+}
+
+/** `PINCH`: Two-finger zoom (mask gestures). */
+export interface PinchEvent extends EventRecord {
+  readonly type: "Pinch";
+  /** GesturePhase. */
+  readonly gesturePhase: number;
+  /** F32[0] scale since the last event. */
+  readonly scale: number;
+  /** F32[1..2] center local. */
+  readonly centerLocal: readonly [number, number];
+}
+
+/** `ROTATE`: Two-finger rotation (mask gestures). */
+export interface RotateEvent extends EventRecord {
+  readonly type: "Rotate";
+  /** GesturePhase. */
+  readonly gesturePhase: number;
+  /** F32[0] angle in degrees since the last event. */
+  readonly angle: number;
+  /** F32[1..2] center local. */
+  readonly centerLocal: readonly [number, number];
+}
+
+/** `PEN`: Pen data, directly after the matching pointer event. */
+export interface PenEvent extends EventRecord {
+  readonly type: "Pen";
+  /** Pointer ID. */
+  readonly pointerId: number;
+  /** F32[0] pressure 0..1. */
+  readonly pressure: number;
+  /** F32[1..2] tilt in degrees. */
+  readonly tilt: readonly [number, number];
+  /** F32[3] twist. */
+  readonly twist: number;
+}
+
+/** `CURSOR_CHANGED`: Embedded mode with forwarded input: the host should show this mouse cursor. */
+export interface CursorChangedEvent extends EventRecord {
+  readonly type: "CursorChanged";
+  /** Cursor. */
+  readonly cursor: number;
+  /** Cursor_image resource or 0. */
+  readonly cursorImage: number;
+}
+
+/** `KEY_DOWN`: Key pressed (mask keys), unless consumed by input, a shortcut or focus navigation. */
+export interface KeyDownEvent extends EventRecord {
+  readonly type: "KeyDown";
+  /** 1 = repeat. */
+  readonly repeat: number;
+  /** Logical key. */
+  readonly logicalKey: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** U32[0] physical code. */
+  readonly physicalCode: number;
+  /** U32[1] location. */
+  readonly location: number;
+}
+
+/** `KEY_UP`: Key released. */
+export interface KeyUpEvent extends EventRecord {
+  readonly type: "KeyUp";
+  /** Logical key. */
+  readonly logicalKey: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** U32[0] physical code. */
+  readonly physicalCode: number;
+  /** U32[1] location. */
+  readonly location: number;
+}
+
+/** `TEXT_INPUT`: Committed text for custom editors (mask text_input), not for input nodes. */
+export interface TextInputEvent extends EventRecord {
+  readonly type: "TextInput";
+  /** UTF-8 text. */
+  readonly text: string;
+}
+
+/** `FOCUS`: The node receives focus (mask focus). */
+export interface FocusEvent extends EventRecord {
+  readonly type: "Focus";
+  /** 1 = focus ring visible. */
+  readonly focusVisible: number;
+  /** FocusReason. */
+  readonly focusReason: number;
+}
+
+/** `BLUR`: The node loses focus. */
+export interface BlurEvent extends EventRecord {
+  readonly type: "Blur";
+}
+
+/** `FOCUS_EXIT`: Tab leaves the embedded surface; the host should move focus on. */
+export interface FocusExitEvent extends EventRecord {
+  readonly type: "FocusExit";
+  /** FocusExitDirection. */
+  readonly focusExitDirection: number;
+}
+
+/** `KEY_UNHANDLED`: Embedded mode: Strata did not consume a forwarded key press; the host should handle it itself (e.g. its shortcuts). */
+export interface KeyUnhandledEvent extends EventRecord {
+  readonly type: "KeyUnhandled";
+  /** Logical key. */
+  readonly logicalKey: number;
+  /** Modifiers. */
+  readonly modifiers: number;
+  /** U32[0] physical code. */
+  readonly physicalCode: number;
+  /** U32[1] location. */
+  readonly location: number;
+}
+
+/** `ACTIVATE`: The node was triggered (activatable, shortcut, assistive technology, agent). The preferred event for buttons. */
+export interface ActivateEvent extends EventRecord {
+  readonly type: "Activate";
+  /** ActivateSource. */
+  readonly activateSource: number;
+  /** Detail (span index for links, row index for DataGrid, otherwise 0). */
+  readonly detail: number;
+}
+
+/** `VALUE_CHANGED`: A behavior (template) or assistive technology changed a value. */
+export interface ValueChangedEvent extends EventRecord {
+  readonly type: "ValueChanged";
+  /** Property ID. */
+  readonly propertyId: number;
+}
+
+/** `A11Y_ACTION`: Assistive technology or an agent requests an action that the kernel does not perform itself. */
+export interface A11yActionEvent extends EventRecord {
+  readonly type: "A11yAction";
+  /** Bit index from A11yActions. */
+  readonly action: number;
+}
+
+/** `BACK`: Back gesture or back key (Android predictive back, browser back on the web). */
+export interface BackEvent extends EventRecord {
+  readonly type: "Back";
+  /** BackPhase. */
+  readonly backPhase: number;
+}
+
+/** `DISMISS`: The overlay was closed; open is false afterwards. */
+export interface DismissEvent extends EventRecord {
+  readonly type: "Dismiss";
+  /** DismissReason. */
+  readonly dismissReason: number;
+}
+
+/** `MENU_ACTIVATED`: Menu entry chosen (native or as an overlay). */
+export interface MenuActivatedEvent extends EventRecord {
+  readonly type: "MenuActivated";
+}
+
+/** `TRAY_EVENT`: Interaction with the tray icon. */
+export interface TrayEventEvent extends EventRecord {
+  readonly type: "TrayEvent";
+  /** TrayEventKind. */
+  readonly trayEventKind: number;
+  /** F32[0..1] screen position. */
+  readonly screenPosition: readonly [number, number];
+}
+
+/** `NOTIFICATION_ACTIVATED`: The user reacted to a notification. */
+export interface NotificationActivatedEvent extends EventRecord {
+  readonly type: "NotificationActivated";
+  /** Action index, or 0xFFFFFFFF for the notification itself. */
+  readonly action: number;
+}
+
+/** `DIALOG_RESULT`: Result of FILE_DIALOG or MESSAGE_BOX. */
+export interface DialogResultEvent extends EventRecord {
+  readonly type: "DialogResult";
+  /** QueryStatus. */
+  readonly queryStatus: number;
+  /** Request ID. */
+  readonly requestId: number;
+  /** U32[0] chosen button (MESSAGE_BOX). */
+  readonly button: number;
+  /** StringList (paths for FILE_DIALOG). */
+  readonly paths: readonly string[];
+}
+
+/** `TEXT_CHANGED`: Content changed by the user. */
+export interface TextChangedEvent extends EventRecord {
+  readonly type: "TextChanged";
+  /** UTF-8 text (new content). */
+  readonly text: string;
+}
+
+/** `SELECTION_CHANGED`: Selection or caret changed (code points). */
+export interface SelectionChangedEvent extends EventRecord {
+  readonly type: "SelectionChanged";
+  /** Start. */
+  readonly start: number;
+  /** End. */
+  readonly end: number;
+}
+
+/** `SUBMIT`: Enter in an input (see submit_on_enter). */
+export interface SubmitEvent extends EventRecord {
+  readonly type: "Submit";
+}
+
+/** `COMPOSITION`: IME composition (informational; the kernel renders it itself). */
+export interface CompositionEvent extends EventRecord {
+  readonly type: "Composition";
+  /** CompositionPhase. */
+  readonly compositionPhase: number;
+  /** UTF-8 preedit text. */
+  readonly text: string;
+}
+
+/** `IME_CARET_RECT`: Embedded mode with forwarded input: caret position, so the host can place the IME candidate window. */
+export interface ImeCaretRectEvent extends EventRecord {
+  readonly type: "ImeCaretRect";
+  /** Rect in surface coordinates. */
+  readonly rect: readonly [number, number, number, number];
+}
+
+/** `SCROLL`: Scroll position changed (mask scroll), at most once per frame. */
+export interface ScrollEvent extends EventRecord {
+  readonly type: "Scroll";
+  /** F32[0..1] position. */
+  readonly position: readonly [number, number];
+  /** F32[2..3] maximum. */
+  readonly maximum: readonly [number, number];
+}
+
+/** `VISIBLE_RANGE`: The needed row range including overscan changed. */
+export interface VisibleRangeEvent extends EventRecord {
+  readonly type: "VisibleRange";
+  /** First index. */
+  readonly first: number;
+  /** Last index (inclusive). */
+  readonly last: number;
+}
+
+/** `LAYOUT`: Layout rectangle changed (mask layout), at most once per frame. */
+export interface LayoutEvent extends EventRecord {
+  readonly type: "Layout";
+  /** Rect in window coordinates. */
+  readonly rect: readonly [number, number, number, number];
+}
+
+/** `DRAG_START`: Dragging started (threshold exceeded). */
+export interface DragStartEvent extends EventRecord {
+  readonly type: "DragStart";
+}
+
+/** `DRAG_ENTER`: Dragged data enters a matching target. */
+export interface DragEnterEvent extends EventRecord {
+  readonly type: "DragEnter";
+}
+
+/** `DRAG_OVER`: Movement over the target, at most once per frame. */
+export interface DragOverEvent extends EventRecord {
+  readonly type: "DragOver";
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+}
+
+/** `DRAG_LEAVE`: Target left. */
+export interface DragLeaveEvent extends EventRecord {
+  readonly type: "DragLeave";
+}
+
+/** `DROP`: Data dropped. */
+export interface DropEvent extends EventRecord {
+  readonly type: "Drop";
+  /** DropEffect. */
+  readonly dropEffect: number;
+  /** F32[0..1] local. */
+  readonly local: readonly [number, number];
+}
+
+/** `DRAG_END`: Dragging ended. */
+export interface DragEndEvent extends EventRecord {
+  readonly type: "DragEnd";
+  /** DragResult. */
+  readonly dragResult: number;
+}
+
+/** `ANIMATION_END`: The animation of a property has ended. */
+export interface AnimationEndEvent extends EventRecord {
+  readonly type: "AnimationEnd";
+  /** Property ID. */
+  readonly propertyId: number;
+  /** 0 = finished, 1 = cancelled. */
+  readonly cancelled: number;
+}
+
+/** An event of a type this binding does not know (a newer core). */
+export interface UnknownEvent extends EventRecord {
+  readonly type: "Unknown";
+}
+
+/** A typed event: narrow it on `type` (spec 23.5). */
+export type Event =
+  | BatchAppliedEvent
+  | DiagnosticEvent
+  | CapabilitiesEvent
+  | FrameEvent
+  | MarkReachedEvent
+  | QueryResultEvent
+  | ResourceReadyEvent
+  | ResourceFailedEvent
+  | TemplateRegisteredEvent
+  | SystemSettingsEvent
+  | AppLifecycleEvent
+  | OpenUrlsEvent
+  | MonitorsChangedEvent
+  | RedrawRequestedEvent
+  | WindowCloseRequestedEvent
+  | WindowClosedEvent
+  | WindowResizedEvent
+  | WindowMovedEvent
+  | WindowStateChangedEvent
+  | WindowFocusChangedEvent
+  | WindowInsetsChangedEvent
+  | WindowOcclusionChangedEvent
+  | PointerDownEvent
+  | PointerUpEvent
+  | PointerMoveEvent
+  | PointerEnterEvent
+  | PointerLeaveEvent
+  | PointerCancelEvent
+  | WheelEvent
+  | ClickEvent
+  | ContextMenuEvent
+  | PinchEvent
+  | RotateEvent
+  | PenEvent
+  | CursorChangedEvent
+  | KeyDownEvent
+  | KeyUpEvent
+  | TextInputEvent
+  | FocusEvent
+  | BlurEvent
+  | FocusExitEvent
+  | KeyUnhandledEvent
+  | ActivateEvent
+  | ValueChangedEvent
+  | A11yActionEvent
+  | BackEvent
+  | DismissEvent
+  | MenuActivatedEvent
+  | TrayEventEvent
+  | NotificationActivatedEvent
+  | DialogResultEvent
+  | TextChangedEvent
+  | SelectionChangedEvent
+  | SubmitEvent
+  | CompositionEvent
+  | ImeCaretRectEvent
+  | ScrollEvent
+  | VisibleRangeEvent
+  | LayoutEvent
+  | DragStartEvent
+  | DragEnterEvent
+  | DragOverEvent
+  | DragLeaveEvent
+  | DropEvent
+  | DragEndEvent
+  | AnimationEndEvent
+  | UnknownEvent;
+
+/**
+ * The typed event of a record.
+ * @param r - The record.
+ * @returns The event with its named fields.
+ * @throws {ReadError} For a malformed StringList.
+ */
+function typed(r: EventRecord): Event {
+  switch (r.code) {
+    case 0x0001:
+      return { type: "BatchApplied", ...r, batchId: r.a, errors: r.b };
+    case 0x0002:
+      return { type: "Diagnostic", ...r, severity: r.sub, commandIndex: r.a, diagnosticCode: r.b, batchId: r.v[0], opcode: r.v[1], message: dataText(r) };
+    case 0x0003:
+      return { type: "Capabilities", ...r };
+    case 0x0004:
+      return { type: "Frame", ...r, timestampUs: r.a + r.b * 0x100000000, frameTimeMs: f32(r.v[0]), frameNumber: r.v[1] };
+    case 0x0005:
+      return { type: "MarkReached", ...r, marker: r.a, batchId: r.b };
+    case 0x0006:
+      return { type: "QueryResult", ...r, queryKind: r.sub, queryStatus: r.a, requestId: r.b };
+    case 0x0007:
+      return { type: "ResourceReady", ...r, naturalSize: [f32(r.v[0]), f32(r.v[1])] };
+    case 0x0008:
+      return { type: "ResourceFailed", ...r, diagnosticCode: r.b, message: dataText(r) };
+    case 0x0009:
+      return { type: "TemplateRegistered", ...r };
+    case 0x000a:
+      return { type: "SystemSettings", ...r };
+    case 0x000b:
+      return { type: "AppLifecycle", ...r, lifecyclePhase: r.sub };
+    case 0x000c:
+      return { type: "OpenUrls", ...r, urls: strings(r.data) };
+    case 0x000d:
+      return { type: "MonitorsChanged", ...r };
+    case 0x000e:
+      return { type: "RedrawRequested", ...r };
+    case 0x0010:
+      return { type: "WindowCloseRequested", ...r };
+    case 0x0011:
+      return { type: "WindowClosed", ...r };
+    case 0x0012:
+      return { type: "WindowResized", ...r, size: [f32(r.v[0]), f32(r.v[1])], scaleFactor: f32(r.v[2]) };
+    case 0x0013:
+      return { type: "WindowMoved", ...r, position: [f32(r.v[0]), f32(r.v[1])] };
+    case 0x0014:
+      return { type: "WindowStateChanged", ...r, windowState: r.a };
+    case 0x0015:
+      return { type: "WindowFocusChanged", ...r, active: r.a };
+    case 0x0016:
+      return { type: "WindowInsetsChanged", ...r };
+    case 0x0017:
+      return { type: "WindowOcclusionChanged", ...r, visible: r.a };
+    case 0x0020:
+      return { type: "PointerDown", ...r, pointerType: (r.sub >>> 8) & 0xff, button: (r.sub >>> 0) & 0xff, pointerId: r.a, modifiers: r.b, local: [f32(r.v[0]), f32(r.v[1])], window: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0021:
+      return { type: "PointerUp", ...r, pointerType: (r.sub >>> 8) & 0xff, button: (r.sub >>> 0) & 0xff, pointerId: r.a, modifiers: r.b, local: [f32(r.v[0]), f32(r.v[1])], window: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0022:
+      return { type: "PointerMove", ...r, pointerType: (r.sub >>> 8) & 0xff, pointerId: r.a, modifiers: r.b, local: [f32(r.v[0]), f32(r.v[1])], window: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0023:
+      return { type: "PointerEnter", ...r, pointerId: r.a };
+    case 0x0024:
+      return { type: "PointerLeave", ...r, pointerId: r.a };
+    case 0x0025:
+      return { type: "PointerCancel", ...r, pointerId: r.a };
+    case 0x0026:
+      return { type: "Wheel", ...r, wheelDeltaMode: r.sub, modifiers: r.b, delta: [f32(r.v[0]), f32(r.v[1])], local: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0027:
+      return { type: "Click", ...r, mouseButton: r.sub, clickCount: r.a, modifiers: r.b, local: [f32(r.v[0]), f32(r.v[1])], window: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0028:
+      return { type: "ContextMenu", ...r, source: r.a, local: [f32(r.v[0]), f32(r.v[1])], window: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0029:
+      return { type: "Pinch", ...r, gesturePhase: r.sub, scale: f32(r.v[0]), centerLocal: [f32(r.v[1]), f32(r.v[2])] };
+    case 0x002a:
+      return { type: "Rotate", ...r, gesturePhase: r.sub, angle: f32(r.v[0]), centerLocal: [f32(r.v[1]), f32(r.v[2])] };
+    case 0x002b:
+      return { type: "Pen", ...r, pointerId: r.a, pressure: f32(r.v[0]), tilt: [f32(r.v[1]), f32(r.v[2])], twist: f32(r.v[3]) };
+    case 0x002c:
+      return { type: "CursorChanged", ...r, cursor: r.a, cursorImage: r.b };
+    case 0x0030:
+      return { type: "KeyDown", ...r, repeat: r.sub, logicalKey: r.a, modifiers: r.b, physicalCode: r.v[0], location: r.v[1] };
+    case 0x0031:
+      return { type: "KeyUp", ...r, logicalKey: r.a, modifiers: r.b, physicalCode: r.v[0], location: r.v[1] };
+    case 0x0032:
+      return { type: "TextInput", ...r, text: dataText(r) };
+    case 0x0038:
+      return { type: "Focus", ...r, focusVisible: r.sub, focusReason: r.a };
+    case 0x0039:
+      return { type: "Blur", ...r };
+    case 0x003a:
+      return { type: "FocusExit", ...r, focusExitDirection: r.a };
+    case 0x003b:
+      return { type: "KeyUnhandled", ...r, logicalKey: r.a, modifiers: r.b, physicalCode: r.v[0], location: r.v[1] };
+    case 0x0040:
+      return { type: "Activate", ...r, activateSource: r.a, detail: r.b };
+    case 0x0041:
+      return { type: "ValueChanged", ...r, propertyId: r.a };
+    case 0x0042:
+      return { type: "A11yAction", ...r, action: r.a };
+    case 0x0043:
+      return { type: "Back", ...r, backPhase: r.sub };
+    case 0x0044:
+      return { type: "Dismiss", ...r, dismissReason: r.a };
+    case 0x0045:
+      return { type: "MenuActivated", ...r };
+    case 0x0046:
+      return { type: "TrayEvent", ...r, trayEventKind: r.a, screenPosition: [f32(r.v[0]), f32(r.v[1])] };
+    case 0x0047:
+      return { type: "NotificationActivated", ...r, action: r.a };
+    case 0x0048:
+      return { type: "DialogResult", ...r, queryStatus: r.a, requestId: r.b, button: r.v[0], paths: strings(r.data) };
+    case 0x0050:
+      return { type: "TextChanged", ...r, text: dataText(r) };
+    case 0x0051:
+      return { type: "SelectionChanged", ...r, start: r.a, end: r.b };
+    case 0x0052:
+      return { type: "Submit", ...r };
+    case 0x0053:
+      return { type: "Composition", ...r, compositionPhase: r.sub, text: dataText(r) };
+    case 0x0054:
+      return { type: "ImeCaretRect", ...r, rect: [f32(r.v[0]), f32(r.v[1]), f32(r.v[2]), f32(r.v[3])] };
+    case 0x0058:
+      return { type: "Scroll", ...r, position: [f32(r.v[0]), f32(r.v[1])], maximum: [f32(r.v[2]), f32(r.v[3])] };
+    case 0x0059:
+      return { type: "VisibleRange", ...r, first: r.a, last: r.b };
+    case 0x005a:
+      return { type: "Layout", ...r, rect: [f32(r.v[0]), f32(r.v[1]), f32(r.v[2]), f32(r.v[3])] };
+    case 0x0060:
+      return { type: "DragStart", ...r };
+    case 0x0061:
+      return { type: "DragEnter", ...r };
+    case 0x0062:
+      return { type: "DragOver", ...r, local: [f32(r.v[0]), f32(r.v[1])] };
+    case 0x0063:
+      return { type: "DragLeave", ...r };
+    case 0x0064:
+      return { type: "Drop", ...r, dropEffect: r.a, local: [f32(r.v[0]), f32(r.v[1])] };
+    case 0x0065:
+      return { type: "DragEnd", ...r, dragResult: r.a };
+    case 0x0068:
+      return { type: "AnimationEnd", ...r, propertyId: r.a, cancelled: r.b };
+    default:
+      return { type: "Unknown", ...r };
+  }
+}
+
 /** The event buffer is malformed. */
 export class ReadError extends Error {
   /**
@@ -180,11 +896,52 @@ export class ReadError extends Error {
 }
 
 /**
+ * A word as f32.
+ * @param word - The word.
+ * @returns The float.
+ */
+function f32(word: number): number {
+  F32_VIEW.setUint32(0, word, true);
+  return F32_VIEW.getFloat32(0, true);
+}
+
+/**
+ * Decodes a StringList (spec 04.4).
+ * @param data - The bytes, or undefined for none.
+ * @returns The strings.
+ * @throws {ReadError} For a malformed list.
+ */
+function strings(data: Uint8Array | undefined): readonly string[] {
+  if (data === undefined || data.length === 0) {
+    return [];
+  }
+  if (data.length < 4) {
+    throw new ReadError("malformed StringList");
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = view.getUint32(0, true);
+  const out: string[] = [];
+  let at = 4;
+  for (let i = 0; i < count; i++) {
+    if (at + 4 > data.length) {
+      throw new ReadError("malformed StringList");
+    }
+    const size = view.getUint32(at, true);
+    if (at + 4 + size > data.length) {
+      throw new ReadError("StringList entry outside its data");
+    }
+    out.push(decodeUtf8(data.subarray(at + 4, at + 4 + size)));
+    at += 4 + size + ((4 - (size % 4)) % 4);
+  }
+  return out;
+}
+
+/**
  * `v` of an event as four f32.
  * @param event - The event.
  * @returns The four floats.
  */
-export function vF32(event: Event): [number, number, number, number] {
+export function vF32(event: EventRecord): [number, number, number, number] {
   const view = new DataView(new ArrayBuffer(16));
   event.v.forEach((word, i) => {
     view.setUint32(4 * i, word, true);
@@ -197,7 +954,7 @@ export function vF32(event: Event): [number, number, number, number] {
  * @param event - The event.
  * @returns The text, empty without data.
  */
-export function dataText(event: Event): string {
+export function dataText(event: EventRecord): string {
   return event.data === undefined ? "" : decodeUtf8(event.data);
 }
 
@@ -248,16 +1005,17 @@ export function readEvents(buffer: Uint8Array): { flags: number; events: Event[]
       }
       data = size > 0 ? area.slice(start, start + size) : new Uint8Array(0);
     }
-    events.push({
-      type: NAMES.get(code) ?? "Unknown",
-      code,
+    events.push(
+      typed({
+        code,
       sub,
-      node: view.getUint32(at + 4, true),
-      a: view.getUint32(at + 8, true),
-      b: view.getUint32(at + 12, true),
-      v,
-      data,
-    });
+        node: view.getUint32(at + 4, true),
+        a: view.getUint32(at + 8, true),
+        b: view.getUint32(at + 12, true),
+        v,
+        data,
+      }),
+    );
   }
   return { flags, events };
 }

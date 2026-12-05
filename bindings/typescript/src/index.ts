@@ -5,5 +5,4 @@
 
 export * from "./generated/index.js";
 export * from "./protocol.js";
-export * from "./queries.js";
 export * from "./utf8.js";

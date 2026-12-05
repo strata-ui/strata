@@ -44,7 +44,10 @@ test("a batch and a query go through strata-host", { skip: !host }, async () => 
     );
     const ack = await receive();
     assert.equal(ack.kind, strata.MessageKind.HelloAck);
-    assert.equal(JSON.parse(strata.decodeUtf8(ack.payload)).ok, true);
+    const accepted = JSON.parse(strata.decodeUtf8(ack.payload));
+    assert.equal(accepted.ok, true);
+    // spec 25.4: before 1.0 host and binding speak exactly the same schema
+    strata.checkSchemaVersion(accepted.schema_version, "strata-host");
 
     const queries = new strata.Queries();
     const batch = new strata.Batch(3);
@@ -68,7 +71,7 @@ test("a batch and a query go through strata-host", { skip: !host }, async () => 
         }
       }
     }
-    assert.equal((await state).a, strata.QueryStatus.Ok);
+    assert.equal((await state).queryStatus, strata.QueryStatus.Ok);
     send(strata.MessageKind.Close, strata.encodeUtf8("done"));
   } finally {
     child.stdin.end();

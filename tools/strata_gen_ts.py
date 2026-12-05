@@ -11,6 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 import strata_gen as gen
+import strata_gen_ts_layer1 as layer1
 
 if TYPE_CHECKING:
     from strata_gen import Model
@@ -62,12 +63,15 @@ def unique(names: list[str], what: str, reserved: frozenset[str] = frozenset()) 
 # names the handwritten parts of the writer and the package already use
 WRITER_RESERVED = frozenset(
     {"record", "data", "finish", "clear", "count", "head", "setBulkF32", "setBulkF32x4"}
+    | {"commands"}
     | {"setBulkLength", "setBulkRaw", "batchId", "flags", "constructor"}
 )
 PACKAGE_RESERVED = frozenset(
     {"Batch", "BulkError", "Event", "EventName", "ReadError", "MessageKind", "Message"}
     | {"Queries", "Deframer", "FramingError", "HelloConfig", "Vec4", "Vec2", "GridLine"}
-    | {"Op", "Prop", "EventType", "Diagnostic", "PROPERTIES"}
+    | {"Op", "Prop", "EventType", "Diagnostic", "PROPERTIES", "EventRecord", "UnknownEvent"}
+    | {"IdAllocator", "Diagnostics", "DiagnosticError", "DiagnosticsOptions", "Logger"}
+    | {"VersionError", "checkSchemaVersion"}
 )
 
 
@@ -128,6 +132,13 @@ def ts_ids(m: Model) -> str:
     out.append(f"/** Record size in bytes. */\nexport const RECORD_SIZE = {meta['record_size']};")
     out.append(
         f"/** The app node. */\nexport const APP_NODE_ID = 0x{int(str(meta['app_node_id'])):08x};"
+    )
+    first, last = gen.app_id_range(m)
+    out.append(
+        f"/** The first node ID of the app range. */\nexport const APP_ID_FIRST = 0x{first:08x};"
+    )
+    out.append(
+        f"/** The last node ID of the app range. */\nexport const APP_ID_LAST = 0x{last:08x};"
     )
     unique([gen.ENUM_RENAMES.get(n, n) for n in m.schema.enums], "enums", PACKAGE_RESERVED)
     for name, enum in sorted(m.schema.enums.items()):
@@ -273,6 +284,19 @@ export class Batch {
    */
   get count(): number {
     return this.used / RECORD_SIZE;
+  }
+
+  /**
+   * Opcode and property of every record so far, for diagnostics (spec 24.2).
+   *
+   * @returns One pair per record.
+   */
+  commands(): (readonly [number, number])[] {
+    const out: (readonly [number, number])[] = [];
+    for (let at = 0; at < this.used; at += RECORD_SIZE) {
+      out.push([this.view.getUint16(at, true), this.view.getUint16(at + 2, true)]);
+    }
+    return out;
   }
 
   /** Empties the buffer for the next batch. */
@@ -574,19 +598,14 @@ import { EVENT_MAGIC, FORMAT_VERSION, HEADER_SIZE, RECORD_SIZE } from "./ids.js"
 const DATA_ALWAYS: ReadonlySet<number> = new Set([{always}]);
 const DATA_QUERIES: ReadonlySet<number> = new Set([{queries}]);
 const QUERY_RESULT = 0x{query_result:04x};
+const F32_VIEW = new DataView(new ArrayBuffer(4));
 
 /** The name of an event type (spec 23.5: `TextChanged`). */
 export type EventName =
 {names};
 
-const NAMES: ReadonlyMap<number, EventName> = new Map([
-{table}
-]);
-
-/** An event; `data` holds a copy of the bytes its DataRef points to. */
-export interface Event {
-  /** The event type by name, or `Unknown` for a type this binding does not know. */
-  readonly type: EventName | "Unknown";
+/** The raw fields every event has; `data` holds a copy of the bytes its DataRef points to. */
+export interface EventRecord {
   /** The event type's number. */
   readonly code: number;
   /** The `sub` field. */
@@ -615,12 +634,55 @@ export class ReadError extends Error {
 }
 
 /**
+ * A word as f32.
+ *
+ * @param word - The word.
+ * @returns The float.
+ */
+function f32(word: number): number {
+  F32_VIEW.setUint32(0, word, true);
+  return F32_VIEW.getFloat32(0, true);
+}
+
+/**
+ * Decodes a StringList (spec 04.4).
+ *
+ * @param data - The bytes, or undefined for none.
+ * @returns The strings.
+ * @throws {ReadError} For a malformed list.
+ */
+function strings(data: Uint8Array | undefined): readonly string[] {
+  if (data === undefined || data.length === 0) {
+    return [];
+  }
+  if (data.length < 4) {
+    throw new ReadError("malformed StringList");
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = view.getUint32(0, true);
+  const out: string[] = [];
+  let at = 4;
+  for (let i = 0; i < count; i++) {
+    if (at + 4 > data.length) {
+      throw new ReadError("malformed StringList");
+    }
+    const size = view.getUint32(at, true);
+    if (at + 4 + size > data.length) {
+      throw new ReadError("StringList entry outside its data");
+    }
+    out.push(decodeUtf8(data.subarray(at + 4, at + 4 + size)));
+    at += 4 + size + ((4 - (size % 4)) % 4);
+  }
+  return out;
+}
+
+/**
  * `v` of an event as four f32.
  *
  * @param event - The event.
  * @returns The four floats.
  */
-export function vF32(event: Event): [number, number, number, number] {
+export function vF32(event: EventRecord): [number, number, number, number] {
   const view = new DataView(new ArrayBuffer(16));
   event.v.forEach((word, i) => {
     view.setUint32(4 * i, word, true);
@@ -634,7 +696,7 @@ export function vF32(event: Event): [number, number, number, number] {
  * @param event - The event.
  * @returns The text, empty without data.
  */
-export function dataText(event: Event): string {
+export function dataText(event: EventRecord): string {
   return event.data === undefined ? "" : decodeUtf8(event.data);
 }
 
@@ -686,16 +748,17 @@ export function readEvents(buffer: Uint8Array): { flags: number; events: Event[]
       }
       data = size > 0 ? area.slice(start, start + size) : new Uint8Array(0);
     }
-    events.push({
-      type: NAMES.get(code) ?? "Unknown",
-      code,
+    events.push(
+      typed({
+        code,
       sub,
-      node: view.getUint32(at + 4, true),
-      a: view.getUint32(at + 8, true),
-      b: view.getUint32(at + 12, true),
-      v,
-      data,
-    });
+        node: view.getUint32(at + 4, true),
+        a: view.getUint32(at + 8, true),
+        b: view.getUint32(at + 12, true),
+        v,
+        data,
+      }),
+    );
   }
   return { flags, events };
 }
@@ -713,7 +776,11 @@ def ts_reader(m: Model) -> str:
         .replace("{queries}", ", ".join(str(q) for q in m.data_queries()))
         .replace("{query_result:04x}", f"{query_result:04x}")
         .replace("{names}", "\n".join(f'  | "{pascal(e.name)}"' for e in events) + "")
-        .replace("{table}", "\n".join(f'  [0x{e.id:04x}, "{pascal(e.name)}"],' for e in events))
+    )
+    text = text.replace(
+        "\n/** The event buffer is malformed. */",
+        layer1.ts_events(m.schema) + "\n/** The event buffer is malformed. */",
+        1,
     )
     text = text.replace("export type EventName =\n  | ", "export type EventName =\n  | ", 1)
     return m.header("//") + text.replace(
@@ -725,13 +792,16 @@ def files(m: Model) -> dict[str, str]:
     """All files of the TypeScript backend."""
     index = m.header("//") + (
         "/** Generated layers 0 and 1 (spec 23.2). */\n\n"
-        'export * from "./ids.js";\nexport * from "./reader.js";\nexport * from "./writer.js";\n'
+        'export * from "./allocator.js";\nexport * from "./diagnostics.js";\n'
+        'export * from "./ids.js";\nexport * from "./queries.js";\nexport * from "./reader.js";\n'
+        'export * from "./version.js";\nexport * from "./writer.js";\n'
     )
     out = {
         "index.ts": index,
         "ids.ts": ts_ids(m),
         "writer.ts": ts_writer(m),
         "reader.ts": ts_reader(m),
+        **layer1.files(m.header("//")),
     }
     # TSDoc style of eslint.config.js: no blank line between the description and the tags
     return {name: _TAG_GAP.sub(r"\n\1", text) for name, text in out.items()}

@@ -21,6 +21,10 @@ export const HEADER_SIZE = 32;
 export const RECORD_SIZE = 32;
 /** The app node. */
 export const APP_NODE_ID = 0xffffffff;
+/** The first node ID of the app range. */
+export const APP_ID_FIRST = 0x00000001;
+/** The last node ID of the app range. */
+export const APP_ID_LAST = 0x7fffffff;
 
 /** `A11yActions` from the schema. */
 export const A11yActions = {

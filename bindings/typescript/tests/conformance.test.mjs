@@ -108,6 +108,12 @@ test("the reader decodes the expected events", () => {
       assert.deepEqual([got.sub, got.node, got.a, got.b], [want.sub, want.node, want.a, want.b]);
       assert.deepEqual([...got.v], want.v, c.id);
       assert.equal(got.data === undefined ? null : hex(got.data), want.data, c.id);
+      // spec 23.3, 23.5: typed events carry their named fields in camelCase
+      for (const [field, value] of Object.entries(want.fields ?? {})) {
+        const name = field.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase());
+        const found = Array.isArray(got[name]) ? [...got[name]] : got[name];
+        assert.deepEqual(found, value, `${c.id}: ${name}`);
+      }
     });
   }
 });
