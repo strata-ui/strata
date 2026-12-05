@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::layout::Rect;
+use crate::parser::draw_list::{self, DrawOp};
 use crate::resource::Image;
 use crate::schema::enums::{border_style, image_rendering, object_fit};
 use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
@@ -70,6 +71,32 @@ pub trait Source {
         let _ = id;
         None
     }
+    /// Whether a node is a `canvas` (spec 05.1).
+    fn is_canvas(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+    /// One line of text of a canvas's `TEXT` command (spec 14.7): glyph runs with the start
+    /// at x = 0 and the baseline at y = 0.
+    fn text_line(&self, id: u32, line: &TextLine<'_>) -> Vec<GlyphRun> {
+        let _ = (id, line);
+        Vec::new()
+    }
+}
+
+/// What a canvas's `TEXT` command shapes (spec 14.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextLine<'a> {
+    /// The text.
+    pub text: &'a str,
+    /// Size in px.
+    pub size: f32,
+    /// Weight 1..1000.
+    pub weight: u32,
+    /// Font families, first choice first.
+    pub families: &'a [String],
+    /// The color.
+    pub color: Color,
 }
 
 /// Scrollbar thumbs: thickness, distance from the edge and color (spec 11, `scrollbar`).
@@ -439,6 +466,8 @@ pub enum Item {
     /// Draw a `path` node's SVG path data (spec 05.1 `path`): `view_box` mapped into `dest`
     /// keeping its aspect ratio, centered; fill, then stroke.
     Path(Box<PathDraw>),
+    /// Draw a `canvas` (spec 14.7, 14.1 step 8).
+    Canvas(Box<CanvasDraw>),
     /// Draw glyph runs whose positions are relative to `origin` (spec 14.1 step 8).
     Glyphs {
         /// Top left of the content box.
@@ -486,6 +515,49 @@ pub struct PathDraw {
     pub join: u32,
     /// `stroke_dash`: offset and alternating dash and gap lengths.
     pub dash: Option<(f32, Vec<f32>)>,
+}
+
+/// What a `canvas` draws in its content box, which also clips it (spec 14.7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasDraw {
+    /// The content box; the commands' coordinates count from its top left.
+    pub content: Rect,
+    /// `canvas_image` when it is ready, stretched over the content box below the commands.
+    pub image: Option<Image>,
+    /// The `draw_list` commands in order.
+    pub ops: Vec<CanvasOp>,
+}
+
+/// One command of a canvas, with what it refers to looked up.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanvasOp {
+    /// A command that refers to nothing outside the list.
+    Draw(DrawOp),
+    /// `FILL_PAINT`: the paint in the canvas's coordinates, its box the content box.
+    FillPaint {
+        /// The fill.
+        paint: Box<Paint>,
+        /// The entry's opacity 0..1.
+        opacity: f32,
+        /// `FillRule evenodd`.
+        even_odd: bool,
+    },
+    /// `IMAGE` with a ready image.
+    Image {
+        /// The image pixels.
+        image: Image,
+        /// Where it lands: x, y, w, h.
+        rect: [f32; 4],
+        /// Opacity 0..1.
+        opacity: f32,
+    },
+    /// `TEXT`, shaped.
+    Text {
+        /// Start x and baseline y.
+        origin: [f32; 2],
+        /// The runs, relative to `origin`.
+        runs: Vec<GlyphRun>,
+    },
 }
 
 /// The drawing operations of one window.
@@ -684,6 +756,78 @@ fn paint_entry(src: &impl Source, r: Rect, kind: u32, body: &[u8]) -> Option<Pai
         }
         _ => None,
     }
+}
+
+/// A canvas's `canvas_image` and `draw_list` (spec 14.7) in its content box; `None` when it
+/// draws nothing. Images that are not ready and paints that draw nothing are left out
+/// (spec 05.6: as if no resource were set).
+fn canvas(src: &impl Source, id: u32, content: Rect) -> Option<CanvasDraw> {
+    let image = match src.fixed(id, prop::CANVAS_IMAGE)[0] {
+        0 => None,
+        r => src.resource_image(r),
+    };
+    // SET_DATA stored the list self-contained (parser::draw_list::encode)
+    let list = draw_list::decode_stored(&src.bytes(id, prop::DRAW_LIST));
+    let local = Shape {
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: content.width,
+            height: content.height,
+        },
+        radii: [[0.0; 2]; 4],
+    };
+    let ops: Vec<CanvasOp> = list
+        .ops
+        .into_iter()
+        .filter_map(|op| match op {
+            DrawOp::FillPaint { paint, even_odd } => {
+                match paints(src, local, &paint).into_iter().next() {
+                    Some(Item::Paint { paint, opacity, .. }) => Some(CanvasOp::FillPaint {
+                        paint,
+                        opacity,
+                        even_odd,
+                    }),
+                    _ => None,
+                }
+            }
+            DrawOp::Image {
+                resource,
+                rect,
+                opacity,
+            } => src.resource_image(resource).map(|image| CanvasOp::Image {
+                image,
+                rect,
+                opacity,
+            }),
+            DrawOp::Text {
+                text,
+                origin,
+                size,
+                color,
+                weight,
+                families,
+            } => {
+                let line = TextLine {
+                    text: &text,
+                    size,
+                    weight,
+                    families: &families,
+                    color,
+                };
+                Some(CanvasOp::Text {
+                    origin,
+                    runs: src.text_line(id, &line),
+                })
+            }
+            other => Some(CanvasOp::Draw(other)),
+        })
+        .collect();
+    (image.is_some() || !ops.is_empty()).then_some(CanvasDraw {
+        content,
+        image,
+        ops,
+    })
 }
 
 /// The stops of a gradient body whose stop count is word `count_at`. Positions are held to
@@ -1062,6 +1206,12 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                     dash: dash_array(&dash),
                 })));
             }
+        }
+        if src.is_canvas(id)
+            && let Some(content) = src.content(id)
+            && let Some(draw) = canvas(src, id, content)
+        {
+            items.push(Item::Canvas(Box::new(draw)));
         }
         if let Some(content) = src.content(id)
             && let Some(input) = src.input(id, content.width)

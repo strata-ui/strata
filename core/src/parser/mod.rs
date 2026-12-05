@@ -4,6 +4,7 @@
 //! Every function here is total (N6, spec 26.2): any input yields a value or an error, never a
 //! panic, and work is bounded by the input length.
 
+pub mod draw_list;
 pub mod formats;
 
 use crate::schema::{COMMAND_MAGIC, FORMAT_VERSION, HEADER_SIZE, RECORD_SIZE};

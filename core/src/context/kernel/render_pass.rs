@@ -134,6 +134,17 @@ impl scene::Source for Source<'_> {
         self.kernel.resource_image(id).cloned()
     }
 
+    fn is_canvas(&self, id: u32) -> bool {
+        let k = self.kernel;
+        k.nodes
+            .slot(NodeId(id))
+            .is_some_and(|s| k.nodes.node_type(s) == Some(NodeType::Canvas))
+    }
+
+    fn text_line(&self, id: u32, line: &scene::TextLine<'_>) -> Vec<GlyphRun> {
+        self.kernel.canvas_text(id, line)
+    }
+
     fn image(&self, id: u32) -> Option<Image> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;

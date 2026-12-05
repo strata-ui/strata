@@ -1,4 +1,6 @@
 use super::*;
+use crate::parser::draw_list::DrawOp;
+use crate::scene::{CanvasDraw, CanvasOp};
 
 /// Renders on the exact path with a fresh image cache.
 fn draw(scene: &Scene, width: u16, height: u16, scale: f32, clear: Color) -> Frame {
@@ -179,4 +181,75 @@ fn path_data_is_parsed_with_bounded_work() {
     assert!(parse_path("M0 0L4 4 not a path").is_none());
     let many = "L1 1".repeat(200_000);
     assert!(parse_path(&format!("M0 0{many}")).is_none());
+}
+
+/// A canvas over the whole 16 x 16 frame with these commands.
+fn canvas(ops: Vec<DrawOp>) -> Scene {
+    Scene {
+        items: vec![Item::Canvas(Box::new(CanvasDraw {
+            content: rect(0.0, 0.0, 16.0, 16.0).rect,
+            image: None,
+            ops: ops.into_iter().map(CanvasOp::Draw).collect(),
+        }))],
+    }
+}
+
+const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
+
+#[test]
+fn canvas_segments_without_a_subpath_start_one() {
+    // kurbo asserts on a segment before any MoveTo; the canvas starts a subpath instead
+    let scene = canvas(vec![
+        DrawOp::Close,
+        DrawOp::LineTo([0.0, 8.0]),
+        DrawOp::QuadTo([8.0, 0.0, 16.0, 8.0]),
+        DrawOp::CubicTo([16.0, 16.0, 0.0, 16.0, 0.0, 8.0]),
+        DrawOp::Close,
+        DrawOp::LineTo([4.0, 4.0]),
+        DrawOp::Fill {
+            color: BLACK,
+            even_odd: false,
+        },
+    ]);
+    let f = draw(&scene, 16, 16, 1.0, [1.0; 4]);
+    assert_eq!(px(&f, 8, 10), [0, 0, 0, 255]);
+}
+
+#[test]
+fn canvas_arcs_and_degenerate_transforms_draw_safely() {
+    let arc = |radii: [f32; 2], to: [f32; 2]| DrawOp::ArcTo {
+        radii,
+        rotation: 30.0,
+        large: true,
+        sweep: false,
+        to,
+    };
+    let scene = canvas(vec![
+        // an arc without a current point, one with radii too small to reach (scaled up), one
+        // with zero radii (a line) and one to its own start (nothing)
+        arc([4.0, 4.0], [8.0, 2.0]),
+        arc([1.0, 1.0], [8.0, 14.0]),
+        arc([0.0, 0.0], [2.0, 8.0]),
+        arc([1.0e6, 1.0e6], [2.0, 8.0]),
+        DrawOp::Fill {
+            color: BLACK,
+            even_odd: true,
+        },
+        // a transform that collapses the plane draws nothing, nor does its clip
+        DrawOp::Save,
+        DrawOp::Transform([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        DrawOp::Clip { even_odd: false },
+        DrawOp::Fill {
+            color: [1.0, 0.0, 0.0, 1.0],
+            even_odd: false,
+        },
+        DrawOp::Restore,
+        // RESTORE without SAVE (the decoder drops it; the renderer stays balanced anyway)
+        DrawOp::Restore,
+        DrawOp::Clip { even_odd: false },
+    ]);
+    let f = draw(&scene, 16, 16, 1.0, [1.0; 4]);
+    let all = || (0..16).flat_map(|y| (0..16).map(move |x| (x, y)));
+    assert!(all().any(|(x, y)| px(&f, x, y) == [0, 0, 0, 255]));
+    assert!(all().all(|(x, y)| px(&f, x, y)[1] == px(&f, x, y)[0]));
 }

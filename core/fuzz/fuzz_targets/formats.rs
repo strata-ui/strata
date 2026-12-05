@@ -1,7 +1,10 @@
-//! Any bytes through the validation of every sub-format of the data area (spec 04.4).
+//! Any bytes through the validation of every sub-format of the data area (spec 04.4), and
+//! through the draw list decoder (spec 14.7): what it keeps encodes and decodes again to the
+//! same commands.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use strata::parser::draw_list::{decode, decode_stored, encode};
 use strata::parser::formats::validate;
 use strata::schema::DataFormat;
 
@@ -25,5 +28,13 @@ fuzz_target!(|data: &[u8]| {
         let format = FORMATS[usize::from(pick) % FORMATS.len()];
         // the entry is also the whole data area, so DataRefs inside it can point anywhere
         let _ = validate(format, rest, rest);
+        if format == DataFormat::DrawList {
+            let list = decode(rest, rest);
+            if let Ok(stored) = encode(&list.ops) {
+                let again = decode_stored(&stored);
+                assert_eq!(again.ops, list.ops);
+                assert_eq!(again.problem(), None);
+            }
+        }
     }
 });

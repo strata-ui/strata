@@ -133,9 +133,14 @@ pub fn validate(format: DataFormat, entry: &[u8], area: &[u8]) -> Result<(), Dat
         DataFormat::ClipboardData => ref_list(&mut c, area, 20),
         DataFormat::FormatList => ref_list(&mut c, area, 12),
         DataFormat::SurfaceHandle => c.take(24).and_then(|_| c.finish()),
-        // spec 14: the draw list is decoded by the renderer, which reads it with the same
-        // bounds-checked cursor; only the 4-byte framing is checked here.
-        DataFormat::DrawList => Ok(()),
+        // spec 14.7: the first command that ends the list early
+        DataFormat::DrawList => match super::draw_list::decode(entry, area).end {
+            Some(super::draw_list::Problem {
+                kind: super::draw_list::ProblemKind::End(e),
+                ..
+            }) => Err(e),
+            _ => Ok(()),
+        },
     }
 }
 

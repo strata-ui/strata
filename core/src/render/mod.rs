@@ -19,6 +19,7 @@ use vello_cpu::{
 use crate::layout::Rect;
 use crate::resource::Image;
 use crate::scene::{Color, Item, Paint, PathDraw, Scene, Shape, Stop, inner};
+use crate::text::GlyphRun;
 
 /// Rendered pixels: sRGB, RGBA8, rows top to bottom. Kept premultiplied as the renderer
 /// produces them; presenting over an opaque background needs nothing else, and straight alpha
@@ -408,36 +409,12 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 draw_image(&mut ctx, cache, image, *dest, *clip, *smooth, *tint);
             }
             Item::Glyphs { origin, runs } => {
-                ctx.set_fill_rule(Fill::NonZero);
-                for run in runs {
-                    ctx.set_paint(paint(run.color));
-                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions;
-                    // under a transform the snap happens before it (transforms are not rounded)
-                    let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
-                        id: g.id,
-                        x: origin[0] + g.x,
-                        y: baseline(origin[1] + g.y, scale),
-                    });
-                    let mut builder = ctx
-                        .glyph_run(&mut resources, &run.font.0)
-                        .font_size(run.size)
-                        .hint(false);
-                    // faces the family lacks are synthesized (Parley decides, spec 12.1)
-                    if let Some(angle) = run.skew {
-                        builder = builder.glyph_transform(Affine::skew(
-                            f64::from(angle.to_radians().tan()),
-                            0.0,
-                        ));
-                    }
-                    if run.embolden {
-                        // the strength browsers use: 1/48 of the font size per side
-                        let amount = f64::from(run.size) / 48.0;
-                        builder = builder.font_embolden(glifo::FontEmbolden::new(
-                            kurbo::Diagonal2::new(amount, amount),
-                        ));
-                    }
-                    let _ = builder.fill_glyphs(glyphs);
-                }
+                draw_glyphs(&mut ctx, &mut resources, *origin, runs, Some(scale), 1.0);
+            }
+            Item::Canvas(c) => {
+                let outer = transforms.last().copied().unwrap_or(base);
+                canvas::draw(&mut ctx, cache, &mut resources, c, outer);
+                ctx.set_transform(outer);
             }
             Item::Pop => {
                 if depth > 0 {
@@ -513,7 +490,17 @@ fn draw_paint(
     opacity: f32,
 ) {
     ctx.set_fill_rule(Fill::NonZero);
-    let outline = path(shape);
+    fill_paint(ctx, cache, &path(shape), fill, opacity);
+}
+
+/// Fills `outline` with a paint, with the fill rule in effect.
+fn fill_paint(
+    ctx: &mut RenderContext,
+    cache: &mut ImageCache,
+    outline: &kurbo::BezPath,
+    fill: &Paint,
+    opacity: f32,
+) {
     // gradients: the stops' space mapped onto the box by the paint transform
     let gradient = |kind: vello_cpu::peniko::GradientKind, stops: &[Stop]| Gradient {
         kind,
@@ -523,7 +510,7 @@ fn draw_paint(
     match fill {
         Paint::Solid(c) => {
             ctx.set_paint(paint([c[0], c[1], c[2], c[3] * opacity]));
-            ctx.fill_path(&outline);
+            ctx.fill_path(outline);
         }
         Paint::Linear { start, end, stops } => {
             let line = vello_cpu::peniko::LinearGradientPosition::new(
@@ -531,13 +518,13 @@ fn draw_paint(
                 (f64::from(end[0]), f64::from(end[1])),
             );
             ctx.set_paint(gradient(line.into(), stops));
-            ctx.fill_path(&outline);
+            ctx.fill_path(outline);
         }
         Paint::Radial { transform, stops } => {
             let circle = vello_cpu::peniko::RadialGradientPosition::new((0.0, 0.0), 1.0);
             ctx.set_paint(gradient(circle.into(), stops));
             ctx.set_paint_transform(Affine::new(*transform));
-            ctx.fill_path(&outline);
+            ctx.fill_path(outline);
             ctx.reset_paint_transform();
         }
         Paint::Conic { transform, stops } => {
@@ -548,7 +535,7 @@ fn draw_paint(
             );
             ctx.set_paint(gradient(turn.into(), stops));
             ctx.set_paint_transform(Affine::new(*transform));
-            ctx.fill_path(&outline);
+            ctx.fill_path(outline);
             ctx.reset_paint_transform();
         }
         Paint::Image {
@@ -579,7 +566,7 @@ fn draw_paint(
                     * Affine::scale_non_uniform(sx, sy),
             );
             if *repeat {
-                ctx.fill_path(&outline);
+                ctx.fill_path(outline);
             } else {
                 // one copy: the image's rectangle, inside the shape
                 let (x0, y0) = (f64::from(dest.x), f64::from(dest.y));
@@ -589,7 +576,7 @@ fn draw_paint(
                     x0 + f64::from(dest.width),
                     y0 + f64::from(dest.height),
                 );
-                ctx.push_clip_layer(&outline);
+                ctx.push_clip_layer(outline);
                 ctx.fill_rect(&r);
                 ctx.pop_layer();
             }
@@ -861,6 +848,47 @@ fn draw_image(
     ctx.reset_paint_transform();
 }
 
+/// Draws glyph runs whose positions are relative to `origin`, their alpha times `alpha`. With
+/// `snap` (the scale factor) baselines sit on physical pixels (spec 11.7).
+fn draw_glyphs(
+    ctx: &mut RenderContext,
+    resources: &mut Resources,
+    origin: [f32; 2],
+    runs: &[GlyphRun],
+    snap: Option<f64>,
+    alpha: f32,
+) {
+    ctx.set_fill_rule(Fill::NonZero);
+    for run in runs {
+        let c = run.color;
+        ctx.set_paint(paint([c[0], c[1], c[2], c[3] * alpha]));
+        // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions;
+        // under a transform the snap happens before it (transforms are not rounded)
+        let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
+            id: g.id,
+            x: origin[0] + g.x,
+            y: snap.map_or(origin[1] + g.y, |scale| baseline(origin[1] + g.y, scale)),
+        });
+        let mut builder = ctx
+            .glyph_run(resources, &run.font.0)
+            .font_size(run.size)
+            .hint(false);
+        // faces the family lacks are synthesized (Parley decides, spec 12.1)
+        if let Some(angle) = run.skew {
+            builder =
+                builder.glyph_transform(Affine::skew(f64::from(angle.to_radians().tan()), 0.0));
+        }
+        if run.embolden {
+            // the strength browsers use: 1/48 of the font size per side
+            let amount = f64::from(run.size) / 48.0;
+            builder = builder.font_embolden(glifo::FontEmbolden::new(kurbo::Diagonal2::new(
+                amount, amount,
+            )));
+        }
+        let _ = builder.fill_glyphs(glyphs);
+    }
+}
+
 /// A baseline rounded to the physical pixel grid.
 fn baseline(y: f32, scale: f64) -> f32 {
     #[expect(
@@ -891,6 +919,8 @@ fn unpremultiply(premul: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+mod canvas;
 
 #[cfg(test)]
 mod tests;

@@ -406,31 +406,18 @@ impl TextEngine {
         width: f32,
     ) -> Vec<GlyphRun> {
         let layout = self.layout(node, text, style, Some(width));
-        let mut runs = Vec::new();
-        for line in layout.lines() {
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
-                };
-                let glyphs = run
-                    .positioned_glyphs()
-                    .map(|g| Glyph {
-                        id: g.id,
-                        x: g.x,
-                        y: g.y,
-                    })
-                    .collect();
-                let synthesis = run.run().synthesis();
-                runs.push(GlyphRun {
-                    font: Font(run.run().font().clone()),
-                    size: run.run().font_size(),
-                    skew: synthesis.skew(),
-                    embolden: synthesis.embolden(),
-                    // the color is not part of the shaped text, so changing it reshapes nothing
-                    color: style.color,
-                    glyphs,
-                });
-            }
+        runs_of(layout, style.color)
+    }
+
+    /// Glyph runs of a text that belongs to no node on one line, not cached: the start at
+    /// x = 0 and the first baseline at y = 0 (canvas `TEXT`, spec 14.7).
+    pub fn line_runs(&mut self, text: &str, style: &Style) -> Vec<GlyphRun> {
+        let mut layout = self.shape(text, style);
+        layout.break_all_lines(None);
+        let baseline = layout.lines().next().map_or(0.0, |l| l.metrics().baseline);
+        let mut runs = runs_of(&layout, style.color);
+        for g in runs.iter_mut().flat_map(|r| r.glyphs.iter_mut()) {
+            g.y -= baseline;
         }
         runs
     }
@@ -453,6 +440,37 @@ fn same_shape(a: &Style, b: &Style) -> bool {
         color: b.color,
         ..a.clone()
     } == *b
+}
+
+/// The glyph runs of a laid-out text, in `color`.
+fn runs_of(layout: &Layout<Color>, color: Color) -> Vec<GlyphRun> {
+    let mut runs = Vec::new();
+    for line in layout.lines() {
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(run) = item else {
+                continue;
+            };
+            let glyphs = run
+                .positioned_glyphs()
+                .map(|g| Glyph {
+                    id: g.id,
+                    x: g.x,
+                    y: g.y,
+                })
+                .collect();
+            let synthesis = run.run().synthesis();
+            runs.push(GlyphRun {
+                font: Font(run.run().font().clone()),
+                size: run.run().font_size(),
+                skew: synthesis.skew(),
+                embolden: synthesis.embolden(),
+                // the color is not part of the shaped text, so changing it reshapes nothing
+                color,
+                glyphs,
+            });
+        }
+    }
+    runs
 }
 
 fn metrics(layout: &Layout<Color>) -> Metrics {

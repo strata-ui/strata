@@ -115,6 +115,7 @@ fn background_border_and_paint_order() {
             Item::InsetShadow { .. } => "inset-shadow",
             Item::Paint { .. } => "paint",
             Item::StyledBorder { .. } => "styled-border",
+            Item::Canvas(_) => "canvas",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);

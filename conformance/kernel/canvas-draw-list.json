@@ -1,0 +1,31 @@
+{
+  "id": "kernel/canvas-draw-list",
+  "spec": "14-rendering.md#147-draw-lists-draw_list",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 2, "type": "canvas" },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["BEGIN_PATH"], ["WORDS", 99], ["CLOSE"]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["WORDS", 2, 0]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["RECT", 0, 0, 1, 1], ["FILL", 0, 0, 0, 1, 7], ["FILL", 0, 0, 0, 1, 9]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["RESTORE"], ["SAVE"], ["RESTORE"]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["WORDS", 12, 4096, 28, 0]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["WORDS", 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["MOVE_TO", 1, 1], ["LINE_TO", 2000000, 0], ["STROKE", 0, 0, 0, 1, 1, "butt", "miter", 4]] },
+        { "op": "SET_DATA", "node": 2, "prop": "draw_list", "value": [["RECT", 0, 0, 4, 4], ["FILL", 0, 0, 0, 1, "evenodd"]] }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "MALFORMED_DATA", "a": 1, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "MALFORMED_DATA", "a": 2, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 3, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 4, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "DATA_OUT_OF_RANGE", "a": 5, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "LIMIT_EXCEEDED", "a": 6, "node": 2 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "a": 7, "node": 2 },
+    { "type": "BATCH_APPLIED", "a": 1, "b": 7 }
+  ]
+}

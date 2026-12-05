@@ -205,6 +205,34 @@ impl Kernel {
         })
     }
 
+    /// One line of a canvas's `TEXT` command (spec 14.7), in the direction of the canvas's
+    /// `layout_direction`; the start at x = 0, the baseline at y = 0.
+    pub(super) fn canvas_text(&self, id: u32, line: &crate::scene::TextLine<'_>) -> Vec<GlyphRun> {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return Vec::new();
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the decoder holds weights to 1..=1000"
+        )]
+        let weight = line.weight as f32;
+        let style = Style {
+            families: css_families(line.families.iter().map(String::as_str)),
+            size: line.size,
+            weight,
+            italic: false,
+            line_height: None,
+            letter_spacing: 0.0,
+            color: line.color,
+            align: crate::schema::enums::text_align::START,
+            wrap: false,
+            rtl: self.words(slot, prop::LAYOUT_DIRECTION)[0] == layout_direction::RTL,
+        };
+        self.text.get().map_or_else(Vec::new, |engine| {
+            engine.borrow_mut().line_runs(line.text, &style)
+        })
+    }
+
     /// `font_families` (spec 09.3).
     pub(super) fn font_families(&self) -> Vec<String> {
         self.text

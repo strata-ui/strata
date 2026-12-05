@@ -11,8 +11,8 @@ use super::events::{Event, EventQueue, Payload};
 use super::platform_info;
 use crate::layout::Layout;
 use crate::nodes::{NodeTable, Slot, TreeError};
-use crate::parser::formats;
 use crate::parser::{Batch, DataError, DataRef, Record, flags, utf8};
+use crate::parser::{draw_list, formats};
 use crate::platform::{PlatformInfo, ThreadBound, WindowOp};
 use crate::schema::{
     DiagnosticCode as D, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, enums,
@@ -135,6 +135,23 @@ fn data_diag(e: DataError, node: u32, what: &str) -> Diagnostic {
             D::LimitExceeded,
             node,
             format!("node {node}: {what} exceeds a limit of spec 05.7"),
+        ),
+    }
+}
+
+/// The diagnostic of a draw list's first problem (spec 14.7).
+fn draw_list_diag(p: draw_list::Problem, node: u32) -> Diagnostic {
+    let what = format!("draw_list command {} (op {})", p.index, p.op);
+    match p.kind {
+        draw_list::ProblemKind::End(e) => {
+            let mut d = data_diag(e, node, &what);
+            d.message.push_str("; the list ends before it");
+            d
+        }
+        draw_list::ProblemKind::Invalid => diag(
+            D::InvalidValue,
+            node,
+            format!("node {node}: {what} has an invalid argument and is skipped"),
         ),
     }
 }
@@ -701,7 +718,7 @@ impl Kernel {
             opcode::DETACH => self.detach(r),
             opcode::DESTROY_CHILDREN => self.destroy_children(r),
             opcode::SET => self.set(r),
-            opcode::SET_DATA => self.set_data(batch, r),
+            opcode::SET_DATA => self.set_data(batch, r, st, index),
             opcode::RESET => self.reset(r),
             opcode::SET_BULK => self.set_bulk(batch, r, st, index),
             opcode::MARK => {
@@ -1161,7 +1178,13 @@ impl Kernel {
         self.set_fixed(r.node, r.prop, r.b, r.v_words()).map(|_| ())
     }
 
-    fn set_data(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
+    fn set_data(
+        &mut self,
+        batch: &Batch,
+        r: Record,
+        st: &mut BatchState,
+        index: u32,
+    ) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
         if self.is_instance(r.node) && r.prop >= crate::resource::template::DYNAMIC_FIRST {
             Self::mask_base(r.node, r.b)?;
@@ -1179,7 +1202,16 @@ impl Kernel {
         let bytes = batch
             .data(r.data_ref())
             .map_err(|e| data_diag(e, r.node, info.name))?;
+        // spec 14.7: a draw list keeps the commands before one that ends it early and drops
+        // the ones it skips; it is stored self-contained and its first problem reported once
+        let mut drawing = None;
         match info.ty {
+            ValueType::Data(crate::schema::DataFormat::DrawList) if !bytes.is_empty() => {
+                let list = draw_list::decode(bytes, batch.data_area());
+                let stored =
+                    draw_list::encode(&list.ops).map_err(|e| data_diag(e, r.node, info.name))?;
+                drawing = Some((stored, list.problem()));
+            }
             ValueType::String => drop(utf8(bytes).map_err(|e| data_diag(e, r.node, info.name))?),
             ValueType::Data(format) => {
                 if !bytes.is_empty() {
@@ -1192,16 +1224,19 @@ impl Kernel {
         // lists with references into the batch's data area (ClipboardData, FormatList) are
         // stored with what they point to: the batch's area is gone after this batch
         let owned;
-        let bytes = match info.ty {
-            ValueType::Data(format) if !bytes.is_empty() => match formats::ref_entry_size(format) {
-                Some(size) => {
-                    owned = formats::self_contained(bytes, batch.data_area(), size)
-                        .map_err(|e| data_diag(e, r.node, info.name))?
-                        .0;
-                    owned.as_slice()
+        let bytes = match (&drawing, info.ty) {
+            (Some((stored, _)), _) => stored.as_slice(),
+            (None, ValueType::Data(format)) if !bytes.is_empty() => {
+                match formats::ref_entry_size(format) {
+                    Some(size) => {
+                        owned = formats::self_contained(bytes, batch.data_area(), size)
+                            .map_err(|e| data_diag(e, r.node, info.name))?
+                            .0;
+                        owned.as_slice()
+                    }
+                    None => bytes,
                 }
-                None => bytes,
-            },
+            }
             _ => bytes,
         };
         self.touch(slot, r.prop);
@@ -1220,6 +1255,10 @@ impl Kernel {
         }
         if mask == StateMask::BASE {
             let _ = self.instance_set(r.node, r.prop, &Value::Data(Arc::from(bytes)));
+        }
+        if let Some((_, Some(problem))) = drawing {
+            let d = draw_list_diag(problem, r.node);
+            self.report(st, index, opcode::SET_DATA, &d);
         }
         Ok(())
     }

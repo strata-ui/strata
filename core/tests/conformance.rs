@@ -252,6 +252,80 @@ impl Writer {
 
     /// spec 04.4 `ClipboardData` from `[{"format", "mime" (custom), "text" or "list"}]`; the
     /// bytes it refers to go into the data area.
+    /// spec 14.7 `DrawList`: `[name, args...]` per command, in the order of the spec table.
+    /// Argument kinds: `f` f32, `u` u32, `R` `FillRule`, `C` `StrokeCap`, `J` `StrokeJoin`,
+    /// `P` a `PaintList` as hex, `S` a UTF-8 text, `L` a `StringList`; all three placed in the
+    /// data area before the list. `["WORDS", n...]` writes raw u32 words (malformed lists).
+    fn draw_list(&mut self, items: &[Json]) -> Vec<u8> {
+        const OPS: [(&str, &str); 20] = [
+            ("BEGIN_PATH", ""),
+            ("MOVE_TO", "ff"),
+            ("LINE_TO", "ff"),
+            ("QUAD_TO", "ffff"),
+            ("CUBIC_TO", "ffffff"),
+            ("ARC_TO", "fffuuff"),
+            ("CLOSE", ""),
+            ("RECT", "ffff"),
+            ("ROUNDED_RECT", "ffffffff"),
+            ("ELLIPSE", "ffff"),
+            ("FILL", "ffffR"),
+            ("FILL_PAINT", "PR"),
+            ("STROKE", "fffffCJf"),
+            ("SAVE", ""),
+            ("RESTORE", ""),
+            ("TRANSFORM", "ffffff"),
+            ("CLIP", "R"),
+            ("IMAGE", "ufffff"),
+            ("TEXT", "SfffffffuL"),
+            ("SET_OPACITY", "f"),
+        ];
+        let mut out = Vec::new();
+        for item in items {
+            let item = item.as_array().unwrap();
+            let name = item[0].as_str().unwrap();
+            if name == "WORDS" {
+                for w in &item[1..] {
+                    out.extend(u32::try_from(w.as_u64().unwrap()).unwrap().to_le_bytes());
+                }
+                continue;
+            }
+            let at = OPS
+                .iter()
+                .position(|(n, _)| *n == name)
+                .unwrap_or_else(|| panic!("runner: unknown draw command {name}"));
+            out.extend((u32::try_from(at).unwrap() + 1).to_le_bytes());
+            let kinds = OPS[at].1;
+            assert_eq!(kinds.len(), item.len() - 1, "runner: arguments of {name}");
+            for (kind, arg) in kinds.chars().zip(&item[1..]) {
+                let words: Vec<u32> = match kind {
+                    'f' => vec![(arg.as_f64().unwrap() as f32).to_bits()],
+                    'u' => vec![u32::try_from(arg.as_u64().unwrap()).unwrap()],
+                    'R' => vec![enum_value("FillRule", arg)],
+                    'C' => vec![enum_value("StrokeCap", arg)],
+                    'J' => vec![enum_value("StrokeJoin", arg)],
+                    'P' => self.data(&hex(arg.as_str().unwrap())).to_vec(),
+                    'S' => self.data(arg.as_str().unwrap().as_bytes()).to_vec(),
+                    'L' => {
+                        let names = arg.as_array().unwrap();
+                        let mut list = u32::try_from(names.len()).unwrap().to_le_bytes().to_vec();
+                        for n in names {
+                            let n = n.as_str().unwrap().as_bytes();
+                            list.extend(u32::try_from(n.len()).unwrap().to_le_bytes());
+                            list.extend(n);
+                            list.resize(list.len().next_multiple_of(4), 0);
+                        }
+                        self.data(&list).to_vec()
+                    }
+                    other => panic!("runner: argument kind {other}"),
+                };
+                for w in words {
+                    out.extend(w.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
     fn clipboard_list(&mut self, items: &[Json]) -> Vec<u8> {
         let mut entries = Vec::new();
         for item in items {
@@ -359,6 +433,11 @@ impl Writer {
                         if info.ty == ValueType::Data(strata::schema::DataFormat::FormatList) =>
                     {
                         self.format_list(items)
+                    }
+                    Json::Array(items)
+                        if info.ty == ValueType::Data(strata::schema::DataFormat::DrawList) =>
+                    {
+                        self.draw_list(items)
                     }
                     // spec 04.4 KeyChordList: [[key, modifiers], ...]
                     Json::Array(items)
