@@ -1,0 +1,21 @@
+strata-template version=1
+
+// the outer template's transition on the nested instance wins over the inner template's own,
+// like its `set` and `bind`: Tint fades over 200 ms, not 100 ms
+template "NestedFade" {
+    param "shown" type="bool" default=#true id=0x8001
+    root {
+        set align_items="start"
+        node "template" use="Tint" {
+            bind opacity="shown ? 1 : 0"
+            transition "opacity" duration=200 easing="linear"
+        }
+    }
+}
+
+template "Tint" {
+    root {
+        set width="20px" height="20px" background_color="#000000"
+        transition "opacity" duration=100 easing="linear"
+    }
+}

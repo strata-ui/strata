@@ -1,0 +1,8 @@
+strata-template version=1
+
+// defines Swatch again, 40 px wide: a file with a lower resource ID than library.kdl wins
+template "Swatch" {
+    root {
+        set width="40px" height="10px"
+    }
+}

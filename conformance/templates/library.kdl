@@ -1,6 +1,7 @@
 strata-template version=1
 
-// two templates in one file: both are registered, other files nest them by name
+// two templates in one file: other files nest both by name (only the first is reported by
+// TEMPLATE_REGISTERED, see the open questions in docs/implementation-status.md)
 template "Swatch" {
     root {
         set width="10px" height="10px"

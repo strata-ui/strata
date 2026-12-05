@@ -515,7 +515,12 @@ impl Kernel {
 
     pub(super) fn push_load_diag(&mut self, d: &Diagnostic) {
         let mut e = Event::new(event_type::DIAGNOSTIC);
-        e.sub = u16::try_from(d.code.severity()).unwrap_or(0);
+        let severity = if d.warning {
+            crate::schema::enums::severity::WARNING
+        } else {
+            d.code.severity()
+        };
+        e.sub = u16::try_from(severity).unwrap_or(0);
         e.node = d.node;
         e.b = d.code as u32;
         e.data = Some(Payload::plain(d.message.as_bytes()));

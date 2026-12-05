@@ -1,0 +1,124 @@
+{
+  "id": "kernel/template-uses-budget",
+  "spec": "21-templates-widgets.md#211-template-files",
+  "note": "FanA (fan-a.kdl) nests 16 FanB, which nest 16 FanC, which nest 16 FanD of 17 nodes; each file is registered only after the instance was built, so every level is built when its file registers. All of these builds count against the 65 536 nodes of the one instance the app created: 16 + 256 + 4096 nodes before fan-d.kdl, then 4096 builds of 17 nodes stop at the limit with one LIMIT_EXCEEDED for node 10. Uses of a template no registered resource defines yet are reported once as a TEMPLATE_ERROR warning.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 60,
+          "kind": "template",
+          "path": "templates/fan-a.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 60
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 61,
+          "kind": "template",
+          "path": "templates/fan-b.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 62,
+          "kind": "template",
+          "path": "templates/fan-c.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 63,
+          "kind": "template",
+          "path": "templates/fan-d.kdl"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 60
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "TEMPLATE_ERROR",
+      "severity": "warning",
+      "node": 10
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 61
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 62
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 63
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "LIMIT_EXCEEDED",
+      "node": 10
+    }
+  ]
+}

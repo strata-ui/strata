@@ -1,0 +1,120 @@
+{
+  "id": "render/template-transition-nested",
+  "spec": "21-templates-widgets.md#211-template-files",
+  "note": "nested-fade.kdl: NestedFade's `transition` on its nested Tint (200 ms, linear) wins over Tint's own (100 ms). 50 ms after `shown` turns false the black 20 x 20 box has opacity 0.75 over the white window (0.5 if Tint's own transition ran).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            40,
+            20
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/nested-fade.kdl"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 2,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 2,
+          "id": 32769,
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "template-transition-nested.png",
+    "pixels": [
+      [
+        10,
+        10,
+        [
+          64,
+          64,
+          64,
+          255
+        ]
+      ],
+      [
+        30,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

@@ -39,6 +39,11 @@ pub(super) struct Instance {
     name: Option<String>,
     /// How deep it is nested in an instance the app created (0 for those).
     depth: usize,
+    /// The instance the app created that it is nested in (itself for those): its nodes count
+    /// against that one's `MAX_EXPANDED`.
+    root: u32,
+    /// The nodes its own build created (nested instances count their own).
+    charged: usize,
     /// A nested instance whose template comes from another resource than its outer one's:
     /// built again when that resource is reloaded.
     foreign: bool,
@@ -67,6 +72,18 @@ pub(super) struct Instance {
     app_params: Vec<String>,
 }
 
+/// What the builds of an instance the app created add up to, nested instances of every
+/// resource included.
+#[derive(Clone, Copy, Debug, Default)]
+struct RootSize {
+    /// The nodes its builds created.
+    nodes: usize,
+    /// Running out of `MAX_EXPANDED` was reported (again once it shrinks below).
+    full_reported: bool,
+    /// A nested template no resource defines was reported (again after a rebuild).
+    missing_reported: bool,
+}
+
 /// The instances of a kernel.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Instances {
@@ -85,11 +102,9 @@ pub(super) struct Instances {
     doomed: Vec<u32>,
     /// The instances of the native component DataGrid (spec 21.5).
     pub(super) grids: IdMap<u32, super::datagrid::Grid>,
-    /// Nodes the instance being built may still create, nested templates of other resources
-    /// included (`MAX_EXPANDED`).
-    budget: usize,
-    /// How many builds run inside each other.
-    building: u32,
+    /// Per instance the app created: what its builds add up to. A fan-out of builds reports
+    /// each problem once, not once per build.
+    sizes: IdMap<u32, RootSize>,
 }
 
 impl Instances {
@@ -336,6 +351,8 @@ impl Kernel {
                 resource: r.a,
                 name: None,
                 depth: 0,
+                root: r.node,
+                charged: 0,
                 foreign: false,
                 transitions: Vec::new(),
                 file: None,
@@ -465,8 +482,15 @@ impl Kernel {
             prop::VALUE_MAX,
         ]);
         let app_props = inst.app_props.clone();
+        let (root, charged) = (inst.root, inst.charged);
         for p in inst.transitions.clone() {
             self.template_transition_removed(id, p);
+        }
+        self.uncharge(root, charged);
+        if root == id
+            && let Some(size) = self.instances.sizes.get_mut(&root)
+        {
+            size.missing_reported = false;
         }
         if slots.len() > new_slots {
             self.instance_diag(
@@ -529,6 +553,7 @@ impl Kernel {
             inst.pending = pending;
             inst.app_params.clear();
             inst.transitions.clear();
+            inst.charged = 0;
         }
     }
 
@@ -561,20 +586,25 @@ impl Kernel {
         Some(id)
     }
 
-    /// Creates the internal nodes of an instance and evaluates it. Nested builds share one
-    /// budget of `MAX_EXPANDED` nodes, so templates of several resources that use each other
-    /// stay bounded (spec 26.2).
-    fn build_instance(&mut self, id: u32, file: &Arc<TemplateFile>) {
-        if self.instances.building == 0 {
-            self.instances.budget = MAX_EXPANDED;
+    /// Takes `n` nodes of an instance off the size of the instance the app created.
+    fn uncharge(&mut self, root: u32, n: usize) {
+        if let Some(size) = self.instances.sizes.get_mut(&root) {
+            size.nodes = size.nodes.saturating_sub(n);
+            size.full_reported &= size.nodes >= MAX_EXPANDED;
         }
-        self.instances.building += 1;
-        self.build_instance_in(id, file);
-        self.instances.building -= 1;
     }
 
-    fn build_instance_in(&mut self, id: u32, file: &Arc<TemplateFile>) {
-        let Some(name) = self.instances.map.get(&id).map(|i| i.name.clone()) else {
+    /// Creates the internal nodes of an instance and evaluates it. All builds of an instance
+    /// the app created, nested ones of other resources and later ones included, share its
+    /// `MAX_EXPANDED` nodes, so templates of several resources that use each other stay
+    /// bounded (spec 26.2).
+    fn build_instance(&mut self, id: u32, file: &Arc<TemplateFile>) {
+        let Some((name, root)) = self
+            .instances
+            .map
+            .get(&id)
+            .map(|i| (i.name.clone(), i.root))
+        else {
             return;
         };
         let Some(t) = template_of(file, name.as_deref()) else {
@@ -600,6 +630,8 @@ impl Kernel {
         let mut nested = Vec::new();
         let mut overlays: Vec<(u32, u32, Option<String>)> = Vec::new();
         let mut exhausted = false;
+        let mut full = false;
+        let mut charged = 0;
         for (i, (e, parent)) in order.iter().enumerate().skip(1) {
             let parent_node = nodes[*parent];
             let node_type = match &e.kind {
@@ -612,15 +644,18 @@ impl Kernel {
             let (Some(node_type), true) = (node_type, parent_node != 0) else {
                 continue;
             };
-            if self.instances.budget == 0 {
-                exhausted = true;
+            if self.instances.sizes.entry(root).or_default().nodes >= MAX_EXPANDED {
+                full = true;
                 continue;
             }
             let Some(node) = self.alloc_internal() else {
                 exhausted = true;
                 continue;
             };
-            self.instances.budget -= 1;
+            if let Some(size) = self.instances.sizes.get_mut(&root) {
+                size.nodes += 1;
+            }
+            charged += 1;
             // a template overlay is a root of its own, opened in the instance's window
             if let Kind::Overlay { kind, anchor } = &e.kind {
                 if self.new_node(node, NodeType::Overlay).is_err() {
@@ -655,6 +690,23 @@ impl Kernel {
                 }
                 Kind::Use(name) => nested.push((node, name.clone())),
                 _ => {}
+            }
+        }
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.charged += charged;
+        }
+        if full && let Some(size) = self.instances.sizes.get_mut(&root) {
+            let first = !size.full_reported;
+            size.full_reported = true;
+            if first {
+                self.instance_diag(
+                    D::LimitExceeded,
+                    root,
+                    format!(
+                        "node {root}: the instance's nodes, nested templates included, exceed \
+                         {MAX_EXPANDED}"
+                    ),
+                );
             }
         }
         if exhausted {
@@ -725,6 +777,7 @@ impl Kernel {
             .map
             .get(&id)
             .map_or((0, 0), |i| (i.resource, i.depth + 1));
+        let mut missing: Vec<String> = Vec::new();
         for (node, name) in nested {
             // spec 21.1: the template comes from this file or another registered resource;
             // one no resource defines yet is built when one does
@@ -736,8 +789,10 @@ impl Kernel {
                     resource: found.as_ref().filter(|_| !deep).map_or(0, |f| f.0),
                     foreign: found.as_ref().is_some_and(|f| f.0 != resource),
                     // too deep: never built
-                    name: (!deep).then_some(name),
+                    name: (!deep).then(|| name.clone()),
                     depth,
+                    root,
+                    charged: 0,
                     transitions: Vec::new(),
                     file: None,
                     nodes: Vec::new(),
@@ -758,8 +813,30 @@ impl Kernel {
                     format!("node {node}: templates nest more than {MAX_NESTING} deep"),
                 ),
                 Some((_, nested_file)) => self.build_instance(node, &nested_file),
-                None => {}
+                None => missing.push(name),
             }
+        }
+        let report = !missing.is_empty()
+            && self
+                .instances
+                .sizes
+                .get_mut(&root)
+                .is_some_and(|size| !std::mem::replace(&mut size.missing_reported, true));
+        if let Some(first) = missing.first().filter(|_| report) {
+            let more = match missing.len() - 1 {
+                0 => String::new(),
+                n => format!(" (and {n} more uses)"),
+            };
+            let mut d = diag(
+                D::TemplateError,
+                root,
+                format!(
+                    "node {root}: no registered template resource defines `{first}`{more}; it is \
+                     built when one does"
+                ),
+            );
+            d.warning = true;
+            self.push_load_diag(&d);
         }
         self.evaluate(id);
         self.template_transitions(id, t);
@@ -785,6 +862,9 @@ impl Kernel {
                 continue;
             }
             for tr in &e.transitions {
+                if node != id {
+                    self.nested_transition_replaced(node, tr.prop);
+                }
                 if self.template_transition(node, tr) && node == id {
                     own.push(tr.prop);
                 }
@@ -792,6 +872,27 @@ impl Kernel {
         }
         if let Some(inst) = self.instances.map.get_mut(&id) {
             inst.transitions = own;
+        }
+    }
+
+    /// An outer template's `transition` on a nested instance wins over the one the nested
+    /// template installed there, like its `set` and `bind` do.
+    fn nested_transition_replaced(&mut self, node: u32, prop: u16) {
+        let Some(inst) = self.instances.map.get_mut(&node) else {
+            return;
+        };
+        let before = inst.transitions.len();
+        inst.transitions.retain(|p| *p != prop);
+        if inst.transitions.len() != before {
+            self.template_transition_removed(node, prop);
+        }
+    }
+
+    /// A transition the app set or removed on an instance (`SET_TRANSITION`) wins over the
+    /// template's, also when the instance is built again.
+    pub(super) fn instance_transition_taken(&mut self, node: u32, prop: u16) {
+        if let Some(inst) = self.instances.map.get_mut(&node) {
+            inst.transitions.retain(|p| *p != prop);
         }
     }
 
@@ -1172,7 +1273,10 @@ impl Kernel {
 
     /// Forgets a destroyed node.
     pub(super) fn instance_removed(&mut self, id: u32) {
-        self.instances.map.remove(&id);
+        if let Some(inst) = self.instances.map.remove(&id) {
+            self.uncharge(inst.root, inst.charged);
+        }
+        self.instances.sizes.remove(&id);
         self.grid_removed(id);
         self.instances.drags.retain(|(_, i)| *i != id);
         // its overlays are roots of their own: they go after it

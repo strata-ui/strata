@@ -1,7 +1,7 @@
 {
   "id": "interaction/template-behavior-settings",
   "spec": "21-templates-widgets.md#213-behavior-building-blocks",
-  "note": "picker.kdl: PickA and PickB lie beside their group and name it with `group=\"group\"`; a checked choice is 15 px wide, the group 20 px, or 40 px once it holds `b`: 45 px (request 1), and 65 px after a click on PickB (request 2). slider.kdl: `drag_value` sets value_now, value_min and value_max (requests 3 to 5, and 6 after the End key). hover-pop.kdl: the popover is open (expanded) while the pointer is over the trigger (request 7), a click there keeps it open (request 8), elsewhere it closes (request 9). press-pop.kdl: the press opens it before the release (request 10), the release keeps it (request 11), the next press closes it (request 12).",
+  "note": "picker.kdl: PickA and PickB lie beside their group and name it with `group=\"group\"`; a checked choice is 15 px wide, the group 20 px, or 40 px once it holds `b`: 45 px (request 1), and 65 px after a click on PickB (request 2). slider.kdl: `drag_value` sets value_now, value_min and value_max (requests 3 to 5, and 6 after the End key). hover-pop.kdl: the popover is open (expanded) while the pointer is over the trigger (request 7), a click there keeps it open (request 8), elsewhere it closes (request 9). press-pop.kdl: the press opens it before the release (request 10), the release keeps it (request 11), the next press closes it (request 12). Touch does not hover: a touch tap on hover-pop.kdl opens it (request 13) and the next one closes it (request 14).",
   "batches": [
     {
       "batch_id": 1,
@@ -432,6 +432,101 @@
           "request": 12
         }
       ]
+    },
+    {
+      "batch_id": 23,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 190
+        }
+      ]
+    },
+    {
+      "batch_id": 24,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 5,
+          "y": 25,
+          "button": "primary",
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 5,
+          "y": 25,
+          "button": "primary",
+          "pointer": "touch"
+        }
+      ]
+    },
+    {
+      "batch_id": 25,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_state",
+          "request": 13
+        }
+      ]
+    },
+    {
+      "batch_id": 26,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 5,
+          "y": 25,
+          "button": "primary",
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 5,
+          "y": 25,
+          "button": "primary",
+          "pointer": "touch"
+        }
+      ]
+    },
+    {
+      "batch_id": 27,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_state",
+          "request": 14
+        }
+      ]
     }
   ],
   "expect": [
@@ -620,6 +715,41 @@
       "v": [
         {
           "u32": 1
+        }
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 12
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 13,
+      "v": [
+        {
+          "u32": 128
+        }
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 12
+    },
+    {
+      "type": "DISMISS",
+      "node": 12,
+      "a": 5
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 14,
+      "v": [
+        {
+          "u32": 0
         }
       ]
     }

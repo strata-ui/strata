@@ -913,3 +913,132 @@ fn hot_reload_keeps_only_what_the_app_set() {
     assert_eq!(size(&ctx, 3), Some((12.0, 12.0)));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn hot_reload_rebuilds_nested_templates_of_other_files_and_keeps_app_transitions() {
+    use crate::schema::enums::{easing, query_kind, resource_flags, resource_kind};
+    use crate::schema::{event_type, opcode, prop};
+    let dir = std::env::temp_dir().join(format!("strata-hot3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.kdl");
+    let comp = dir.join("comp.kdl");
+    // Fade (the file's first template) fades over 100 ms; Swatch is nested by comp.kdl
+    let write_lib = |swatch: u32, stamp: u64| {
+        std::fs::write(
+            &lib,
+            format!(
+                "strata-template version=1\ntemplate \"Fade\" {{\n    param \"shown\" type=\"bool\" default=#true id=0x8001\n    root {{\n        set width=\"10px\" height=\"10px\"\n        bind opacity=\"shown ? 1 : 0\"\n        transition \"opacity\" duration=100 easing=\"linear\"\n    }}\n}}\ntemplate \"Swatch\" {{\n    root {{\n        set width=\"{swatch}px\" height=\"10px\"\n    }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        let at = std::time::SystemTime::now() + Duration::from_secs(stamp);
+        std::fs::File::options()
+            .write(true)
+            .open(&lib)
+            .and_then(|f| f.set_modified(at))
+            .unwrap();
+    };
+    write_lib(10, 0);
+    std::fs::write(
+        &comp,
+        "strata-template version=1\ntemplate \"Composite\" {\n    root {\n        set align_items=\"start\"\n        node \"template\" use=\"Swatch\"\n    }\n}\n",
+    )
+    .unwrap();
+    let ctx = Context::new(&Config {
+        flags: init_flags::HEADLESS | init_flags::DEBUG,
+        ..config()
+    })
+    .unwrap();
+    ctx.frame(0, &mut vec![0u8; MIN_EVENT_BUFFER]).unwrap();
+    let mut b = Buf::new(1);
+    // spec 06 DEBUG_SET bit 5: the manual clock
+    b.rec(opcode::DEBUG_SET, 0, 0, 1 << 5, 0, [0; 4]);
+    for (id, file) in [(50, &lib), (51, &comp)] {
+        let path = b.data(file.to_string_lossy().as_bytes());
+        b.rec(
+            opcode::RESOURCE_CREATE,
+            0,
+            id,
+            resource_kind::TEMPLATE,
+            resource_flags::DATA_IS_PATH,
+            [path[0], path[1], 0, 0],
+        );
+    }
+    b.create(1, nt::WINDOW);
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [crate::schema::enums::align_items::START, 0, 0, 0],
+    );
+    run(&ctx, &b);
+    let mut b = Buf::new(2);
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 10, 51, 0, [0; 4]);
+    b.append(1, 10);
+    b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 11, 50, 0, [0; 4]);
+    b.append(1, 11);
+    // the app's transition on the instance: 500 ms instead of the template's 100 ms
+    let mut spec = Vec::new();
+    for w in [500f32.to_bits(), 0, easing::LINEAR, 0, 0, 0, 0, 0] {
+        spec.extend(w.to_le_bytes());
+    }
+    let [o, l] = b.data(&spec);
+    b.rec(
+        opcode::SET_TRANSITION,
+        prop::OPACITY,
+        11,
+        0,
+        0,
+        [o, l, 0, 0],
+    );
+    run(&ctx, &b);
+    let query = |ctx: &Context, batch: u32, node: u32, kind: u32, v0: u32| {
+        let mut b = Buf::new(batch);
+        b.rec(opcode::QUERY, 0, node, kind, batch, [v0, 0, 0, 0]);
+        run(ctx, &b)
+            .iter()
+            .find(|e| e.ty == event_type::QUERY_RESULT && e.b == batch)
+            .map(|e| e.v.map(f32::from_bits))
+    };
+    assert_eq!(
+        query(&ctx, 3, 10, query_kind::NODE_RECT, 0).map(|v| v[2]),
+        Some(10.0)
+    );
+    // library.kdl changes: the Swatch nested in comp.kdl's instance is built again
+    write_lib(25, 2);
+    {
+        let mut k = ctx.kernel().unwrap();
+        ctx.poll_reloads(&mut k, true);
+    }
+    assert_eq!(
+        query(&ctx, 4, 10, query_kind::NODE_RECT, 0).map(|v| v[2]),
+        Some(25.0)
+    );
+    // the app's transition still runs after the rebuild: 1 - 50 / 500 after 50 ms
+    let mut b = Buf::new(5);
+    b.set(11, 0x8001, 0, [0; 4]);
+    run(&ctx, &b);
+    let mut b = Buf::new(6);
+    b.rec(
+        opcode::DEBUG_ADVANCE_TIME,
+        0,
+        0,
+        0,
+        0,
+        [50f32.to_bits(), 0, 0, 0],
+    );
+    run(&ctx, &b);
+    let opacity = query(
+        &ctx,
+        7,
+        11,
+        query_kind::PROPERTY_VALUE,
+        u32::from(prop::OPACITY),
+    )
+    .map(|v| v[0]);
+    assert!(
+        opacity.is_some_and(|o| (o - 0.9).abs() < 1e-3),
+        "{opacity:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

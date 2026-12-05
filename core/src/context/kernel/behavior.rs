@@ -7,7 +7,8 @@ use super::focus::key;
 use super::input::PointerInput;
 use crate::resource::template::{Fixed, ParamType};
 use crate::schema::enums::{
-    focus_scope, focusable, host_pointer_kind, modifiers, mouse_button, role, state_mask,
+    focus_scope, focusable, host_pointer_kind, modifiers, mouse_button, pointer_type, role,
+    state_mask,
 };
 use crate::schema::{EnumInfo, NodeId, PropertyId, StateMask, prop};
 use crate::style::Value;
@@ -416,8 +417,9 @@ impl Kernel {
     }
 
     /// `ACTIVATE` on an instance: `toggle` and `disclosure` flip their parameter, a `choice`
-    /// sets its group's (spec 21.3). `by_pointer`: a click activated it.
-    pub(super) fn behavior_activated(&mut self, id: u32, by_pointer: bool) {
+    /// sets its group's (spec 21.3). `pointer`: the `PointerType` of the click that activated
+    /// it.
+    pub(super) fn behavior_activated(&mut self, id: u32, pointer: Option<u32>) {
         let Some(facts) = self.instance_facts(id) else {
             return;
         };
@@ -426,9 +428,15 @@ impl Kernel {
             match b.name.as_str() {
                 // spec 21.3: opens and closes the template's overlay part; with `mode` `hover`
                 // or `press` the pointer does that by hovering or pressing, keys and assistive
-                // technology still trigger it
+                // technology still trigger it, and so does a touch tap with `hover` (touch
+                // does not hover)
                 "overlay_trigger" => {
-                    if by_pointer && trigger_mode(s) != "click" {
+                    let skip = match (trigger_mode(s), pointer) {
+                        (_, None) | ("click", _) => false,
+                        ("hover", Some(t)) => t != pointer_type::TOUCH,
+                        _ => true,
+                    };
+                    if skip {
                         continue;
                     }
                     if let Some(o) = setting(s, "overlay").and_then(|part| self.part_node(id, part))

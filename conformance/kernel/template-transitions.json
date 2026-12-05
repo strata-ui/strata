@@ -1,7 +1,7 @@
 {
   "id": "kernel/template-transitions",
   "spec": "21-templates-widgets.md#211-template-files",
-  "note": "faded.kdl binds the instance's opacity to `shown` with `transition \"opacity\" duration=100 easing=\"linear\"`. The values the build gives are no change (request 1: 1 at once); after `shown` turns false the opacity moves linearly: 1 right after the change, 0.5 after 50 ms, 0 after 100 ms.",
+  "note": "faded.kdl binds the instance's opacity to `shown` with `transition \"opacity\" duration=100 easing=\"linear\"`. The values the build gives are no change (request 1: 1 at once); after `shown` turns false the opacity moves linearly: 1 right after the change, 0.5 after 50 ms, 0 after 100 ms. Values set in the frame of the build are no change too: instance 11 gets `shown` false right after its build and is 0 at once (request 5). A transition the app sets on the instance wins over the template's: after the build (instance 12) and before it (instance 13 of resource 51, which is still loading), both 200 ms linear, so 0.75 after 50 ms (requests 6 and 7).",
   "batches": [
     {
       "batch_id": 1,
@@ -146,6 +146,147 @@
           "prop": "opacity"
         }
       ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 11,
+          "id": 32769,
+          "value": false
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "property_value",
+          "request": 5,
+          "prop": "opacity"
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "path": "templates/faded.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 13,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 13,
+          "prop": "opacity",
+          "duration": 200,
+          "easing": "linear"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_TRANSITION",
+          "node": 12,
+          "prop": "opacity",
+          "duration": 200,
+          "easing": "linear"
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 12,
+          "id": 32769,
+          "value": false
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 13,
+          "id": 32769,
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "property_value",
+          "request": 6,
+          "prop": "opacity"
+        },
+        {
+          "op": "QUERY",
+          "node": 13,
+          "kind": "property_value",
+          "request": 7,
+          "prop": "opacity"
+        }
+      ]
     }
   ],
   "expect": [
@@ -196,6 +337,46 @@
       "b": 4,
       "v": [
         0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 11,
+      "a": 0,
+      "b": 5,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 6,
+      "v": [
+        0.75,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 13,
+      "a": 0,
+      "b": 7,
+      "v": [
+        0.75,
         0,
         0,
         0

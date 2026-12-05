@@ -1,0 +1,24 @@
+strata-template version=1
+
+// 16 uses of FanB of fan-b.kdl, registered later; FanB, FanC and FanD fan out the same way:
+// 16 x 16 x 16 x 17 nodes, more than the 65 536 one instance may have
+template "FanA" {
+    root {
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+        node "template" use="FanB"
+    }
+}

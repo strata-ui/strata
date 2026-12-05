@@ -4,7 +4,7 @@
 
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
-use crate::nodes::{IdMap, Slot};
+use crate::nodes::{IdMap, IdSet, Slot};
 use crate::parser::formats::Cursor;
 use crate::parser::{Batch, Record};
 use crate::schema::enums::{animation_flags, easing};
@@ -72,7 +72,7 @@ pub(super) struct Animations {
     running: IdMap<u64, Running>,
     /// Template transitions installed in this frame: the values their nodes get while the
     /// instance is built and first resolved are no change (spec 21.1).
-    fresh: Vec<u64>,
+    fresh: IdSet<u64>,
 }
 
 impl Animations {
@@ -140,6 +140,7 @@ impl Kernel {
             .map_err(|e| super::data_diag(e, r.node, "TransitionSpec"))?;
         let k = key(r.node, r.prop);
         if bytes.is_empty() {
+            self.app_transition_set(k, r);
             // running transitions jump to their target
             self.animations.transitions.remove(&k);
             if self
@@ -175,10 +176,18 @@ impl Kernel {
             flags,
         };
         let target = self.base_words(slot, info);
+        self.app_transition_set(k, r);
         self.animations
             .transitions
             .insert(k, Transition { spec, target });
         Ok(())
+    }
+
+    /// The app's transition replaces one its instance's template installed, also when the
+    /// instance is built again.
+    fn app_transition_set(&mut self, k: u64, r: Record) {
+        self.animations.fresh.remove(&k);
+        self.instance_transition_taken(r.node, r.prop);
     }
 
     /// `ANIMATE` (spec 06, 15.4): the base value becomes the target at once, the displayed
@@ -647,7 +656,7 @@ impl Kernel {
         self.animations
             .transitions
             .insert(k, Transition { spec, target });
-        self.animations.fresh.push(k);
+        self.animations.fresh.insert(k);
         true
     }
 
@@ -655,7 +664,7 @@ impl Kernel {
     pub(super) fn template_transition_removed(&mut self, node: u32, prop: u16) {
         let k = key(node, prop);
         self.animations.transitions.remove(&k);
-        self.animations.fresh.retain(|f| *f != k);
+        self.animations.fresh.remove(&k);
         if self
             .animations
             .running

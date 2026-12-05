@@ -1,7 +1,7 @@
 {
   "id": "kernel/template-uses",
   "spec": "21-templates-widgets.md#211-template-files",
-  "note": "library.kdl holds two templates, Swatch (10 x 10) and Chip (20 x 10); composite.kdl nests both and Late of late.kdl in a row. Before late.kdl is registered the Composite is 30 px wide (request 1), after it 60 px (request 2). RingA of ring-a.kdl and RingB of ring-b.kdl nest each other: the build stops more than 32 levels deep with TEMPLATE_ERROR.",
+  "note": "library.kdl holds two templates, Swatch (10 x 10) and Chip (20 x 10); composite.kdl nests both and Late of late.kdl in a row. Before late.kdl is registered the Composite is 30 px wide (request 1), after it 60 px (request 2). RingA of ring-a.kdl and RingB of ring-b.kdl nest each other: the build stops more than 32 levels deep with TEMPLATE_ERROR. Composite's use of Late, which no registered resource defines yet, is a TEMPLATE_ERROR warning. swatch-wide.kdl, created later with the lower ID 45, defines Swatch again 40 px wide: a Composite built after it is 90 px wide (request 3).",
   "batches": [
     {
       "batch_id": 1,
@@ -138,6 +138,52 @@
           "child": 11
         }
       ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 45,
+          "kind": "template",
+          "path": "templates/swatch-wide.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
     }
   ],
   "expect": [
@@ -156,6 +202,12 @@
     {
       "type": "TEMPLATE_REGISTERED",
       "node": 54
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "TEMPLATE_ERROR",
+      "severity": "warning",
+      "node": 10
     },
     {
       "type": "QUERY_RESULT",
@@ -189,6 +241,22 @@
       "type": "DIAGNOSTIC",
       "code": "TEMPLATE_ERROR",
       "node": 11
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 45
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 3,
+      "v": [
+        0,
+        10,
+        90,
+        10
+      ]
     }
   ]
 }

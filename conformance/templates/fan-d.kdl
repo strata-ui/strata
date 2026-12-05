@@ -1,0 +1,23 @@
+strata-template version=1
+
+// 17 nodes: the root and 16 boxes
+template "FanD" {
+    root {
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+        node "box"
+    }
+}

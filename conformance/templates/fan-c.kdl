@@ -1,0 +1,22 @@
+strata-template version=1
+
+template "FanC" {
+    root {
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+        node "template" use="FanD"
+    }
+}

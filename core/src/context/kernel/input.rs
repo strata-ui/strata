@@ -777,7 +777,7 @@ impl Kernel {
                 e.a = activate_source::POINTER;
                 self.events.push(e);
                 if let Some(n) = node {
-                    self.behavior_activated(n, true);
+                    self.behavior_activated(n, Some(input.pointer_type));
                 }
             }
         }
