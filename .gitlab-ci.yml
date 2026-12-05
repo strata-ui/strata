@@ -83,5 +83,19 @@ python:core:
     - python3 examples/python/counter.py --auto 3
     - python3 bench/python_10k_animate.py --frames 30
 
+c:ffi:
+  # The C test program of the C interface (spec 29.5 step 6): strata.h against the built core,
+  # compiled with gcc -Wall -Wextra -Werror; every schema ID comes from the schema (N3).
+  extends: .strata-rust
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - core/tests/c/run.py
+  script:
+    - rustup toolchain install # the version pinned in rust-toolchain.toml
+    - cargo build -p strata-core --locked
+    - python3 core/tests/c/run.py --library target/debug/libstrata.so
+
 # Planned: the 5 % regression gate of spec 27.2 for the benchmarks in bench/; it needs the
 # reference machine and a stored baseline (docs/rules/performance.md, "Measuring").

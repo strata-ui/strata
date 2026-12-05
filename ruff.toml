@@ -8,7 +8,7 @@ line-length = 100
 # strata repo only (no effect in satellites): the spec is Markdown, not Python code.
 extend-exclude = ["spec"]
 # Repository tooling may use Python 3.11 (tomllib); shipped binding code stays on 3.10.
-per-file-target-version = { "**/scripts/**" = "py311", "**/tools/**" = "py311" }
+per-file-target-version = { "**/scripts/**" = "py311", "**/tools/**" = "py311", "core/tests/c/**" = "py311" }
 
 [format]
 # Generated code is linted but not formatted: its layout is the generator's (rule N4).
