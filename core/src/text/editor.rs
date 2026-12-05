@@ -452,6 +452,12 @@ impl TextEngine {
                     size: run.run().font_size(),
                     skew: synthesis.skew(),
                     embolden: synthesis.embolden(),
+                    coords: run
+                        .run()
+                        .normalized_coords()
+                        .iter()
+                        .map(|c| c.to_bits())
+                        .collect(),
                     color: style.color,
                     glyphs: run
                         .positioned_glyphs()

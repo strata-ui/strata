@@ -97,6 +97,9 @@ pub struct GlyphRun {
     pub skew: Option<f32>,
     /// Synthetic bold, when the family has no face that heavy.
     pub embolden: bool,
+    /// Variation coordinates of the instance the run was shaped with (`F2Dot14` bits, in the
+    /// order of the font's axes); empty for static fonts and the default instance.
+    pub coords: Vec<i16>,
     /// Fill color.
     pub color: Color,
     /// The glyphs.
@@ -426,6 +429,12 @@ impl TextEngine {
                     size: run.run().font_size(),
                     skew: synthesis.skew(),
                     embolden: synthesis.embolden(),
+                    coords: run
+                        .run()
+                        .normalized_coords()
+                        .iter()
+                        .map(|c| c.to_bits())
+                        .collect(),
                     // the color is not part of the shaped text, so changing it reshapes nothing
                     color: style.color,
                     glyphs,
