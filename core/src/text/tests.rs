@@ -1,5 +1,5 @@
 use super::*;
-use crate::schema::enums::text_align;
+use crate::schema::enums::{text_align, text_overflow};
 
 fn style() -> Style {
     Style {
@@ -7,12 +7,17 @@ fn style() -> Style {
         size: 20.0,
         weight: 400.0,
         italic: false,
+        stretch: 1.0,
+        features: Vec::new(),
         line_height: None,
         letter_spacing: 0.0,
         color: [0.0, 0.0, 0.0, 1.0],
         align: text_align::START,
         wrap: true,
         rtl: false,
+        decoration: 0,
+        overflow: 0,
+        max_lines: 0,
     }
 }
 
@@ -110,4 +115,145 @@ fn huge_text_is_cut_at_a_character_boundary() {
     let text = "é".repeat(MAX_TEXT);
     let cut = bounded(&text);
     assert!(cut.len() <= MAX_TEXT && cut.chars().all(|c| c == 'é'));
+}
+
+/// Glyph of U+2026 in the emergency font.
+const ELLIPSIS_GLYPH: u32 = 526;
+
+fn glyph_ids(runs: &[GlyphRun]) -> Vec<u32> {
+    runs.iter()
+        .flat_map(|r| r.glyphs.iter().map(|g| g.id))
+        .collect()
+}
+
+#[test]
+fn tabs_end_at_multiples_of_eight_spaces() {
+    let mut t = TextEngine::new(false);
+    let space = t.advance_of(" ", &style());
+    let tab = 8.0 * space;
+    let word = t.advance_of("abcdefghijklmnop", &style());
+    let after_word = ((word / tab).floor() + 1.0) * tab;
+    for (text, want) in [
+        ("a\tb", tab),
+        ("abcdefghijklmnop\tb", after_word),
+        ("\t\tb", 2.0 * tab),
+    ] {
+        let runs = t.glyph_runs(1, text, &style(), 1000.0);
+        let last = runs.last().and_then(|r| r.glyphs.last()).map(|g| g.x);
+        assert!(
+            last.is_some_and(|x| (x - want).abs() < 0.01),
+            "{text:?}: b at {last:?}, want {want}"
+        );
+        assert!(
+            !glyph_ids(&runs).contains(&0),
+            "a tab draws no missing glyph"
+        );
+    }
+    // the stop also counts for the measured width
+    let m = t.measure(2, "a\t", &style(), None);
+    assert!((m.width - 8.0 * space).abs() < 0.01, "{m:?}");
+}
+
+#[test]
+fn max_lines_limits_lines_and_size() {
+    let mut t = TextEngine::new(false);
+    let text = "one two three four five six";
+    let all = t.measure(1, text, &style(), Some(60.0));
+    assert!(all.lines > 2, "{all:?}");
+    let mut two = style();
+    two.max_lines = 2;
+    let cut = t.measure(1, text, &two, Some(60.0));
+    assert_eq!(cut.lines, 2);
+    let line = t.measure(2, "one", &style(), None).height;
+    assert!((cut.height - 2.0 * line).abs() < 0.01, "{cut:?}");
+    // clip shows no ellipsis
+    assert!(!glyph_ids(&t.glyph_runs(1, text, &two, 60.0)).contains(&ELLIPSIS_GLYPH));
+    // ellipsis ends the last visible line inside the width
+    two.overflow = text_overflow::ELLIPSIS;
+    let m = t.measure(1, text, &two, Some(60.0));
+    assert_eq!(m.lines, 2);
+    assert!(m.width <= 60.0, "{m:?}");
+    let ids = glyph_ids(&t.glyph_runs(1, text, &two, 60.0));
+    assert_eq!(ids.last(), Some(&ELLIPSIS_GLYPH), "{ids:?}");
+    // hit tests on the shown text still answer code points of the node's text
+    assert_eq!(t.hit_test(1, text, &two, 60.0, [0.0, 1.0]).0, 0);
+}
+
+#[test]
+fn nowrap_ellipsis_cuts_the_line_to_the_width() {
+    let mut t = TextEngine::new(false);
+    let mut s = style();
+    s.wrap = false;
+    s.overflow = text_overflow::ELLIPSIS;
+    let m = t.measure(1, "Hello wonderful world", &s, Some(70.0));
+    assert_eq!(m.lines, 1);
+    assert!(m.width <= 70.0 && m.width > 40.0, "{m:?}");
+    let ids = glyph_ids(&t.glyph_runs(1, "Hello wonderful world", &s, 70.0));
+    assert_eq!(ids.last(), Some(&ELLIPSIS_GLYPH), "{ids:?}");
+    // text that fits is not cut
+    let ids = glyph_ids(&t.glyph_runs(2, "Hi", &s, 70.0));
+    assert!(!ids.contains(&ELLIPSIS_GLYPH));
+    // right to left: the ellipsis ends the line on the left
+    s.rtl = true;
+    let runs = t.glyph_runs(3, "Hello wonderful world", &s, 70.0);
+    let leftmost = runs
+        .iter()
+        .flat_map(|r| r.glyphs.iter())
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .map(|g| g.id);
+    assert_eq!(leftmost, Some(ELLIPSIS_GLYPH));
+}
+
+#[test]
+fn font_features_change_the_shaping() {
+    let mut t = TextEngine::new(false);
+    let plain = t.measure(1, "1111", &style(), None).width;
+    let mut proportional = style();
+    proportional.features = vec![(*b"pnum", 1)];
+    let narrow = t.measure(1, "1111", &proportional, None).width;
+    assert!(narrow < plain - 1.0, "{narrow} vs {plain}");
+    let ligature = glyph_ids(&t.glyph_runs(2, "fi", &style(), 100.0));
+    let mut no_liga = style();
+    no_liga.features = vec![(*b"liga", 0)];
+    let apart = glyph_ids(&t.glyph_runs(2, "fi", &no_liga, 100.0));
+    assert_eq!((ligature.len(), apart.len()), (1, 2));
+}
+
+#[test]
+fn decorations_follow_the_font_metrics() {
+    let mut t = TextEngine::new(false);
+    let mut s = style();
+    assert!(t.decorations(1, "HH", &s, 100.0).is_empty());
+    s.decoration = crate::schema::enums::text_decoration::UNDERLINE
+        | crate::schema::enums::text_decoration::LINE_THROUGH
+        | crate::schema::enums::text_decoration::OVERLINE;
+    let lines = t.decorations(1, "HH", &s, 100.0);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let base = t.measure(1, "HH", &s, Some(100.0)).baseline;
+    let [under, over, through] = [lines[0], lines[1], lines[2]];
+    assert!(under.rect[1] > base && !under.above_text, "{under:?}");
+    assert!(over.rect[1] < base - 10.0 && !over.above_text, "{over:?}");
+    assert!(through.rect[1] < base && through.rect[1] > over.rect[1] && through.above_text);
+    assert!(
+        (under.rect[2] - 29.64).abs() < 0.01,
+        "spans the run: {under:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|l| l.rect[3] >= 1.0 && l.color.map(f32::to_bits) == s.color.map(f32::to_bits))
+    );
+    // a decoration change does not reshape
+    let runs = t.glyph_runs(1, "HH", &style(), 100.0);
+    assert_eq!(runs, t.glyph_runs(1, "HH", &s, 100.0));
+}
+
+#[test]
+fn stretch_reaches_font_matching() {
+    // only a normal-width face is bundled: a narrower stretch still finds it
+    let mut t = TextEngine::new(false);
+    let mut condensed = style();
+    condensed.stretch = 0.75;
+    let normal = t.measure(1, "HH", &style(), None);
+    assert_eq!(t.measure(2, "HH", &condensed, None), normal);
 }

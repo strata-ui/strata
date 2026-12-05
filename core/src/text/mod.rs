@@ -6,10 +6,12 @@
 //! Headless contexts use only bundled fonts, so text renders the same on every machine
 //! (spec 12.1, 27.1); native contexts also find system fonts.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 mod editor;
+mod lines;
 
 pub use editor::{Edit, EditView, Editors, Motion};
 
@@ -18,8 +20,9 @@ use parley::fontique::{
     Blob, Collection, CollectionOptions, FamilyId, FontWidth, GenericFamily, SourceCache,
 };
 use parley::layout::{Affinity, Cluster, ClusterSide};
+use parley::setting::{FontFeature, Tag};
 use parley::{
-    Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
+    Alignment, FontContext, FontFeatures, FontStyle, FontWeight, Layout, LayoutContext,
     LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
 };
 
@@ -38,6 +41,12 @@ const BREAK_SLACK: f32 = 1.0e-3;
 /// boundary.
 const MAX_TEXT: usize = 1 << 20;
 
+/// Tabs are aligned to multiples of this many space widths (spec 12.3).
+const TAB_SPACES: f32 = 8.0;
+
+/// Most times the tab stops are placed again after they moved line breaks (rule N6).
+const TAB_PASSES: usize = 4;
+
 /// A straight-alpha sRGB color.
 pub type Color = [f32; 4];
 
@@ -52,6 +61,10 @@ pub struct Style {
     pub weight: f32,
     /// `font_style` is italic or oblique.
     pub italic: bool,
+    /// `font_stretch` as a width ratio (1 = normal, 0.5..2).
+    pub stretch: f32,
+    /// `font_features`: OpenType feature tags and values.
+    pub features: Vec<([u8; 4], u16)>,
     /// `line_height` in px; `None` = from the font metrics.
     pub line_height: Option<f32>,
     /// `letter_spacing` in px.
@@ -64,6 +77,12 @@ pub struct Style {
     pub wrap: bool,
     /// `layout_direction` is right to left.
     pub rtl: bool,
+    /// `text_decoration` (flags `TextDecoration`); drawn only, never shaped.
+    pub decoration: u32,
+    /// `text_overflow` (enum `TextOverflow`).
+    pub overflow: u32,
+    /// `max_lines`; 0 = unlimited.
+    pub max_lines: u32,
 }
 
 /// A font a glyph run uses. Opaque outside the text and render modules.
@@ -99,10 +118,23 @@ pub struct GlyphRun {
     pub skew: Option<f32>,
     /// Synthetic bold, when the family has no face that heavy.
     pub embolden: bool,
+    /// Normalized variation coordinates (`wght`, `wdth` of variable fonts), as `F2Dot14` bits.
+    pub coords: Vec<i16>,
     /// Fill color.
     pub color: Color,
     /// The glyphs.
     pub glyphs: Vec<Glyph>,
+}
+
+/// A decoration line (spec 07 `text_decoration`), relative to the content box of its node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decoration {
+    /// x, y, width and height.
+    pub rect: [f32; 4],
+    /// The text color.
+    pub color: Color,
+    /// Drawn over the glyphs (line-through); underline and overline lie below them.
+    pub above_text: bool,
 }
 
 /// Size of a text: width and height of the lines, first baseline and line count.
@@ -122,10 +154,18 @@ pub struct Metrics {
 struct Shaped {
     text: String,
     style: Style,
+    /// Shaped with tabs as plain spaces; its lines are broken per width.
     layout: Layout<Color>,
     /// Width the lines were last broken for (bits of `f32`, `u32::MAX` = no limit).
     broken_for: Option<u32>,
+    /// What the node shows at that width when tab stops or truncation (spec 12.3) needed a
+    /// layout of its own, with the shown text after a truncation.
+    shown: Option<Shown>,
 }
+
+/// A layout for one width that differs from the plain shaped text, and the text it shows
+/// when that is not the node's text (truncated, spec 12.3).
+type Shown = (Layout<Color>, Option<String>);
 
 /// Shaping state of one context.
 pub struct TextEngine {
@@ -264,12 +304,26 @@ impl TextEngine {
         self.editors.remove(&node);
     }
 
-    fn shape(&mut self, text: &str, style: &Style) -> Layout<Color> {
+    /// Shapes `text` with tabs as spaces; `tabs` (byte index, px, sorted) widens those spaces
+    /// to reach their tab stops (spec 12.3).
+    fn shape(&mut self, text: &str, style: &Style, tabs: &[(usize, f32)]) -> Layout<Color> {
+        let text = bounded(text);
+        // a tab has no glyph of its own; it is a space that word spacing widens to its stop
+        let spaced: Cow<'_, str> = if text.contains('\t') {
+            Cow::Owned(text.replace('\t', " "))
+        } else {
+            Cow::Borrowed(text)
+        };
         let families = format!("{}, \"{EMERGENCY_FAMILY}\"", style.families);
+        let features: Vec<FontFeature> = style
+            .features
+            .iter()
+            .map(|(tag, value)| FontFeature::new(Tag::new(tag), *value))
+            .collect();
         let mut builder = self
             .layouts
             // no quantizing: layout keeps exact sizes, the renderer rounds baselines (spec 11.7)
-            .ranged_builder(&mut self.fonts, bounded(text), 1.0, false);
+            .ranged_builder(&mut self.fonts, &spaced, 1.0, false);
         builder.push_default(StyleProperty::FontFamily(parley::FontFamily::Source(
             families.as_str().into(),
         )));
@@ -286,6 +340,13 @@ impl TextEngine {
         } else {
             FontStyle::Normal
         }));
+        // spec 12.1: matching and the `wdth` axis of variable fonts use the stretch
+        builder.push_default(StyleProperty::FontWidth(FontWidth::from_ratio(
+            style.stretch,
+        )));
+        builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(Cow::Owned(
+            features,
+        ))));
         builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
         builder.push_default(StyleProperty::LineHeight(match style.line_height {
             Some(px) => LineHeight::Absolute(px),
@@ -297,53 +358,45 @@ impl TextEngine {
         } else {
             TextWrapMode::NoWrap
         }));
-        builder.build(bounded(text))
+        for &(at, extra) in tabs {
+            builder.push(StyleProperty::WordSpacing(extra), at..=at);
+        }
+        builder.build(&spaced)
     }
 
-    /// The shaped text of `node`, shaped again when text or style changed, with lines broken
-    /// for `width` (`None` = no limit).
+    /// The text of `node` as shown at `width` (`None` = no limit), shaped again when text or
+    /// style changed: its layout and the text that layout shows.
     fn layout(
         &mut self,
         node: u32,
         text: &str,
         style: &Style,
         width: Option<f32>,
-    ) -> &Layout<Color> {
-        let fresh = self
-            .shaped
-            .get(&node)
-            .is_none_or(|s| s.text != text || !same_shape(&s.style, style));
-        if fresh {
-            let layout = self.shape(text, style);
-            self.shaped.insert(
-                node,
-                Shaped {
-                    text: text.to_owned(),
-                    style: style.clone(),
-                    layout,
-                    broken_for: None,
-                },
-            );
-        }
+    ) -> (&Layout<Color>, &str) {
         let width = width
             .filter(|w| w.is_finite())
             .map(|w| w.max(0.0) + BREAK_SLACK);
         let key = width.map_or(u32::MAX, f32::to_bits);
-        let shaped = self.shaped.entry(node).or_insert_with(|| Shaped {
-            text: String::new(),
-            style: style.clone(),
-            layout: Layout::new(),
-            broken_for: None,
-        });
+        let mut shaped = match self.shaped.remove(&node) {
+            Some(s) if s.text == text && same_shape(&s.style, style) => s,
+            _ => Shaped {
+                text: text.to_owned(),
+                style: style.clone(),
+                layout: self.shape(text, style, &[]),
+                broken_for: None,
+                shown: None,
+            },
+        };
         if shaped.broken_for != Some(key) {
-            // the alignment is applied while the lines are broken
-            shaped
-                .layout
-                .set_alignment(alignment(style.align), AlignmentOptions::default());
-            shaped.layout.break_all_lines(width);
+            shaped.shown = self.finish(&mut shaped.layout, bounded(text), style, width);
             shaped.broken_for = Some(key);
         }
-        &shaped.layout
+        let shaped = self.shaped.entry(node).insert_entry(shaped).into_mut();
+        match &shaped.shown {
+            Some((layout, Some(shown))) => (layout, shown.as_str()),
+            Some((layout, None)) => (layout, bounded(&shaped.text)),
+            None => (&shaped.layout, bounded(&shaped.text)),
+        }
     }
 
     /// `text_hit_test` (spec 09.3): the code point at `point` (relative to the content box)
@@ -357,8 +410,8 @@ impl TextEngine {
         width: f32,
         point: [f32; 2],
     ) -> (u32, u32) {
-        let layout = self.layout(node, text, style, Some(width));
-        hit_of(layout, bounded(text), point)
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        hit_of(layout, shown, point)
     }
 
     /// `text_caret_rect` (spec 09.3): the caret before code point `index` of the text of
@@ -371,8 +424,8 @@ impl TextEngine {
         width: f32,
         index: u32,
     ) -> [f32; 4] {
-        let layout = self.layout(node, text, style, Some(width));
-        caret_of(layout, bounded(text), index)
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        caret_of(layout, shown, index)
     }
 
     /// `font_families` (spec 09.3): every family the text engine knows, sorted, once each.
@@ -390,7 +443,7 @@ impl TextEngine {
 
     /// Size of the text of `node` with lines broken at `width`.
     pub fn measure(&mut self, node: u32, text: &str, style: &Style, width: Option<f32>) -> Metrics {
-        let layout = self.layout(node, text, style, width);
+        let (layout, _) = self.layout(node, text, style, width);
         metrics(layout)
     }
 
@@ -402,52 +455,80 @@ impl TextEngine {
         style: &Style,
         width: f32,
     ) -> Vec<GlyphRun> {
-        let layout = self.layout(node, text, style, Some(width));
+        let (layout, _) = self.layout(node, text, style, Some(width));
         let mut runs = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
-                let glyphs = run
-                    .positioned_glyphs()
-                    .map(|g| Glyph {
-                        id: g.id,
-                        x: g.x,
-                        y: g.y,
-                    })
-                    .collect();
-                let synthesis = run.run().synthesis();
-                runs.push(GlyphRun {
-                    font: Font(run.run().font().clone()),
-                    size: run.run().font_size(),
-                    skew: synthesis.skew(),
-                    embolden: synthesis.embolden(),
-                    // the color is not part of the shaped text, so changing it reshapes nothing
-                    color: style.color,
-                    glyphs,
-                });
+                // the color is not part of the shaped text, so changing it reshapes nothing
+                runs.push(glyph_run(&run, style.color));
             }
         }
         runs
     }
 
+    /// The decoration lines of `node` laid out at `width` (spec 07 `text_decoration`),
+    /// relative to its content box.
+    pub fn decorations(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+    ) -> Vec<Decoration> {
+        if style.decoration == 0 {
+            return Vec::new();
+        }
+        let (layout, _) = self.layout(node, text, style, Some(width));
+        lines::decorations(layout, style)
+    }
+
     /// Measures a text that belongs to no node (query `text_measure`, spec 09.3).
     pub fn measure_free(&mut self, text: &str, style: &Style, width: Option<f32>) -> Metrics {
-        let mut layout = self.shape(text, style);
-        layout.break_all_lines(
-            width
-                .filter(|w| w.is_finite())
-                .map(|w| w.max(0.0) + BREAK_SLACK),
-        );
-        metrics(&layout)
+        let mut layout = self.shape(text, style, &[]);
+        let width = width
+            .filter(|w| w.is_finite())
+            .map(|w| w.max(0.0) + BREAK_SLACK);
+        match self.finish(&mut layout, bounded(text), style, width) {
+            Some((shown, _)) => metrics(&shown),
+            None => metrics(&layout),
+        }
     }
 }
 
-/// Whether two styles shape the same: everything but the color counts.
+/// A glyph run of a laid-out line in `color`.
+fn glyph_run(run: &parley::GlyphRun<'_, Color>, color: Color) -> GlyphRun {
+    let synthesis = run.run().synthesis();
+    GlyphRun {
+        font: Font(run.run().font().clone()),
+        size: run.run().font_size(),
+        skew: synthesis.skew(),
+        embolden: synthesis.embolden(),
+        coords: run
+            .run()
+            .normalized_coords()
+            .iter()
+            .map(|c| c.to_bits())
+            .collect(),
+        color,
+        glyphs: run
+            .positioned_glyphs()
+            .map(|g| Glyph {
+                id: g.id,
+                x: g.x,
+                y: g.y,
+            })
+            .collect(),
+    }
+}
+
+/// Whether two styles shape the same: everything but the color and the decoration counts.
 fn same_shape(a: &Style, b: &Style) -> bool {
     Style {
         color: b.color,
+        decoration: b.decoration,
         ..a.clone()
     } == *b
 }

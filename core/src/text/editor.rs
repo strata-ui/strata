@@ -3,12 +3,13 @@
 //! leave this module as code point indices (spec 06, `INPUT_SET_SELECTION`).
 
 use parley::editing::{Cursor, Selection};
+use parley::setting::{FontFeature, Tag};
 use parley::{
-    Affinity, FontStyle, FontWeight, LineHeight, PlainEditor, PositionedLayoutItem, StyleProperty,
-    TextWrapMode,
+    Affinity, FontFeatures, FontStyle, FontWeight, FontWidth, LineHeight, PlainEditor,
+    PositionedLayoutItem, StyleProperty, TextWrapMode,
 };
 
-use super::{Color, EMERGENCY_FAMILY, Font, Glyph, GlyphRun, Style, TextEngine, bounded};
+use super::{Color, EMERGENCY_FAMILY, GlyphRun, Style, TextEngine, bounded, glyph_run};
 
 /// How the caret moves (spec 12.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +140,16 @@ fn styled(editor: &mut PlainEditor<Color>, style: &Style, multiline: bool) {
     } else {
         FontStyle::Normal
     }));
+    styles.insert(StyleProperty::FontWidth(FontWidth::from_ratio(
+        style.stretch,
+    )));
+    styles.insert(StyleProperty::FontFeatures(FontFeatures::List(
+        style
+            .features
+            .iter()
+            .map(|(tag, value)| FontFeature::new(Tag::new(tag), *value))
+            .collect(),
+    )));
     styles.insert(StyleProperty::LetterSpacing(style.letter_spacing));
     styles.insert(StyleProperty::LineHeight(match style.line_height {
         Some(px) => LineHeight::Absolute(px),
@@ -446,22 +457,7 @@ impl TextEngine {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
-                let synthesis = run.run().synthesis();
-                runs.push(GlyphRun {
-                    font: Font(run.run().font().clone()),
-                    size: run.run().font_size(),
-                    skew: synthesis.skew(),
-                    embolden: synthesis.embolden(),
-                    color: style.color,
-                    glyphs: run
-                        .positioned_glyphs()
-                        .map(|g| Glyph {
-                            id: g.id,
-                            x: g.x,
-                            y: g.y,
-                        })
-                        .collect(),
-                });
+                runs.push(glyph_run(&run, style.color));
             }
         }
         EditView {
@@ -497,12 +493,17 @@ mod tests {
             size: 16.0,
             weight: 400.0,
             italic: false,
+            stretch: 1.0,
+            features: Vec::new(),
             line_height: None,
             letter_spacing: 0.0,
             color: [0.0, 0.0, 0.0, 1.0],
             align: 0,
             wrap: false,
             rtl: false,
+            decoration: 0,
+            overflow: 0,
+            max_lines: 0,
         }
     }
 
