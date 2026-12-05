@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{self, Affine};
-use vello_cpu::peniko::Fill;
+use vello_cpu::peniko::{ColorStop, ColorStops, Fill, Gradient};
 
 use vello_cpu::peniko::{Extend, ImageAlphaType, ImageQuality, ImageSampler};
 use vello_cpu::{
@@ -18,7 +18,7 @@ use vello_cpu::{
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::scene::{Color, Item, PathDraw, Scene, Shape, inner};
+use crate::scene::{Color, Item, Paint, PathDraw, Scene, Shape, Stop, inner};
 
 /// Rendered pixels: sRGB, RGBA8, rows top to bottom. Kept premultiplied as the renderer
 /// produces them; presenting over an opaque background needs nothing else, and straight alpha
@@ -381,6 +381,40 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 ctx.set_paint(paint(*color));
                 ctx.fill_path(&ring);
             }
+            Item::StyledBorder {
+                shape,
+                widths,
+                color,
+                dotted,
+            } => styled_border(&mut ctx, *shape, *widths, *color, *dotted),
+            Item::Paint {
+                shape,
+                paint: fill,
+                opacity,
+            } => draw_paint(&mut ctx, cache, *shape, fill, *opacity),
+            Item::InsetShadow {
+                clip,
+                rect,
+                radius,
+                std_dev,
+                color,
+            } => {
+                ctx.set_fill_rule(Fill::NonZero);
+                ctx.set_paint(paint(*color));
+                if rect.width > 0.0 && rect.height > 0.0 {
+                    let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
+                    let hole = kurbo::Rect::new(
+                        x0,
+                        y0,
+                        x0 + f64::from(rect.width),
+                        y0 + f64::from(rect.height),
+                    );
+                    ctx.fill_blurred_rounded_rect_in(&path(*clip), &hole, *radius, *std_dev, true);
+                } else {
+                    // a spread that closes the hole leaves the whole inside in shadow
+                    ctx.fill_path(&path(*clip));
+                }
+            }
             Item::Push { opacity, clip } => {
                 let clip = clip.map(path);
                 ctx.push_layer(clip.as_ref(), None, Some(*opacity), None, None);
@@ -480,6 +514,314 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
         height,
         premul,
     }
+}
+
+/// Stops for the renderer, alpha times `opacity`.
+fn color_stops(stops: &[Stop], opacity: f32) -> ColorStops {
+    let mut out = ColorStops::new();
+    out.extend(stops.iter().map(|(at, c)| ColorStop {
+        offset: *at,
+        color: paint([c[0], c[1], c[2], c[3] * opacity]).into(),
+    }));
+    out
+}
+
+/// Fills `shape` with one `background` entry (spec 04.4, 14.1 step 4).
+fn draw_paint(
+    ctx: &mut RenderContext,
+    cache: &mut ImageCache,
+    shape: Shape,
+    fill: &Paint,
+    opacity: f32,
+) {
+    ctx.set_fill_rule(Fill::NonZero);
+    let outline = path(shape);
+    // gradients: the stops' space mapped onto the box by the paint transform
+    let gradient = |kind: vello_cpu::peniko::GradientKind, stops: &[Stop]| Gradient {
+        kind,
+        stops: color_stops(stops, opacity),
+        ..Gradient::default()
+    };
+    match fill {
+        Paint::Solid(c) => {
+            ctx.set_paint(paint([c[0], c[1], c[2], c[3] * opacity]));
+            ctx.fill_path(&outline);
+        }
+        Paint::Linear { start, end, stops } => {
+            let line = vello_cpu::peniko::LinearGradientPosition::new(
+                (f64::from(start[0]), f64::from(start[1])),
+                (f64::from(end[0]), f64::from(end[1])),
+            );
+            ctx.set_paint(gradient(line.into(), stops));
+            ctx.fill_path(&outline);
+        }
+        Paint::Radial { transform, stops } => {
+            let circle = vello_cpu::peniko::RadialGradientPosition::new((0.0, 0.0), 1.0);
+            ctx.set_paint(gradient(circle.into(), stops));
+            ctx.set_paint_transform(Affine::new(*transform));
+            ctx.fill_path(&outline);
+            ctx.reset_paint_transform();
+        }
+        Paint::Conic { transform, stops } => {
+            let turn = vello_cpu::peniko::SweepGradientPosition::new(
+                (0.0, 0.0),
+                0.0,
+                std::f32::consts::TAU,
+            );
+            ctx.set_paint(gradient(turn.into(), stops));
+            ctx.set_paint_transform(Affine::new(*transform));
+            ctx.fill_path(&outline);
+            ctx.reset_paint_transform();
+        }
+        Paint::Image {
+            image,
+            dest,
+            repeat,
+        } => {
+            if image.width == 0 || image.height == 0 {
+                return;
+            }
+            let Some(pixmap) = cache.pixmap(image) else {
+                return;
+            };
+            let extend = if *repeat { Extend::Repeat } else { Extend::Pad };
+            ctx.set_paint(vello_cpu::Image {
+                image: ImageSource::Pixmap(pixmap),
+                sampler: ImageSampler {
+                    x_extend: extend,
+                    y_extend: extend,
+                    quality: ImageQuality::Medium,
+                    alpha: opacity,
+                },
+            });
+            let sx = f64::from(dest.width) / f64::from(image.width);
+            let sy = f64::from(dest.height) / f64::from(image.height);
+            ctx.set_paint_transform(
+                Affine::translate((f64::from(dest.x), f64::from(dest.y)))
+                    * Affine::scale_non_uniform(sx, sy),
+            );
+            if *repeat {
+                ctx.fill_path(&outline);
+            } else {
+                // one copy: the image's rectangle, inside the shape
+                let (x0, y0) = (f64::from(dest.x), f64::from(dest.y));
+                let r = kurbo::Rect::new(
+                    x0,
+                    y0,
+                    x0 + f64::from(dest.width),
+                    y0 + f64::from(dest.height),
+                );
+                ctx.push_clip_layer(&outline);
+                ctx.fill_rect(&r);
+                ctx.pop_layer();
+            }
+            ctx.reset_paint_transform();
+        }
+    }
+}
+
+/// Dashes or dots of one side at most (rule N6); a side that would need more is solid.
+const MAX_SIDE_MARKS: f64 = 10_000.0;
+
+/// Tolerance of arc length computations along a border side, in logical px.
+const ARCLEN_ACCURACY: f64 = 1.0e-3;
+
+/// The center lines of the four border sides, top, right, bottom, left, each running
+/// clockwise from the middle of one corner to the middle of the next. With `to_edge` a side
+/// that meets a square corner runs on to the outer edge, so its dashes cover the corner.
+/// `None` when the widths leave no center line.
+fn side_lines(shape: Shape, widths: [f32; 4], to_edge: bool) -> Option<[kurbo::BezPath; 4]> {
+    use kurbo::ParamCurve as _;
+    let [wt, wr, wb, wl] = widths.map(f64::from);
+    let r = shape.rect;
+    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+    let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
+    let (cx0, cy0, cx1, cy1) = (x0 + wl / 2.0, y0 + wt / 2.0, x1 - wr / 2.0, y1 - wb / 2.0);
+    if !(cx1 > cx0 && cy1 > cy0) {
+        return None;
+    }
+    let [tl, tr, br, bl] = shape.radii.map(|c| c.map(f64::from));
+    // radii of the center line: the outer ones less half the widths
+    let half =
+        |c: [f64; 2], wx: f64, wy: f64| [(c[0] - wx / 2.0).max(0.0), (c[1] - wy / 2.0).max(0.0)];
+    let radii = [
+        half(tl, wl, wt),
+        half(tr, wr, wt),
+        half(br, wr, wb),
+        half(bl, wl, wb),
+    ];
+    let k = |v: f64| v * (1.0 - KAPPA);
+    // each corner clockwise as a quarter ellipse (control points as in `path`), or `None`
+    // when it is square
+    let corner = |i: usize| -> Option<kurbo::CubicBez> {
+        let [rx, ry] = radii[i];
+        if rx <= 0.0 || ry <= 0.0 {
+            return None;
+        }
+        let pts = match i {
+            0 => [
+                (cx0, cy0 + ry),
+                (cx0, cy0 + k(ry)),
+                (cx0 + k(rx), cy0),
+                (cx0 + rx, cy0),
+            ],
+            1 => [
+                (cx1 - rx, cy0),
+                (cx1 - k(rx), cy0),
+                (cx1, cy0 + k(ry)),
+                (cx1, cy0 + ry),
+            ],
+            2 => [
+                (cx1, cy1 - ry),
+                (cx1, cy1 - k(ry)),
+                (cx1 - k(rx), cy1),
+                (cx1 - rx, cy1),
+            ],
+            _ => [
+                (cx0 + rx, cy1),
+                (cx0 + k(rx), cy1),
+                (cx0, cy1 - k(ry)),
+                (cx0, cy1 - ry),
+            ],
+        };
+        Some(kurbo::CubicBez::new(pts[0], pts[1], pts[2], pts[3]))
+    };
+    let corners: [Option<(kurbo::CubicBez, kurbo::CubicBez)>; 4] =
+        [0, 1, 2, 3].map(|i| corner(i).map(|c| c.subdivide()));
+    // where a side meets a square corner: the center line's corner point, or the outer edge
+    let square = |side: usize, end: bool| -> kurbo::Point {
+        let at_corner = |px: f64, py: f64| kurbo::Point::new(px, py);
+        match (side, end) {
+            (0, false) => at_corner(if to_edge { x0 } else { cx0 }, cy0),
+            (0, true) => at_corner(if to_edge { x1 } else { cx1 }, cy0),
+            (1, false) => at_corner(cx1, if to_edge { y0 } else { cy0 }),
+            (1, true) => at_corner(cx1, if to_edge { y1 } else { cy1 }),
+            (2, false) => at_corner(if to_edge { x1 } else { cx1 }, cy1),
+            (2, true) => at_corner(if to_edge { x0 } else { cx0 }, cy1),
+            (_, false) => at_corner(cx0, if to_edge { y1 } else { cy1 }),
+            (_, true) => at_corner(cx0, if to_edge { y0 } else { cy0 }),
+        }
+    };
+    Some([0usize, 1, 2, 3].map(|side| {
+        // the side starts in corner `side` and ends in the next one
+        let (first, last) = (corners[side], corners[(side + 1) % 4]);
+        let mut p = kurbo::BezPath::new();
+        match first {
+            Some((_, second_half)) => {
+                p.move_to(second_half.p0);
+                p.curve_to(second_half.p1, second_half.p2, second_half.p3);
+            }
+            None => p.move_to(square(side, false)),
+        }
+        match last {
+            Some((first_half, _)) => {
+                p.line_to(first_half.p0);
+                p.curve_to(first_half.p1, first_half.p2, first_half.p3);
+            }
+            None => p.line_to(square(side, true)),
+        }
+        p
+    }))
+}
+
+/// Draws a `dashed` or `dotted` border (spec 07 `border_style`) inside the ring between the
+/// shape and its inner shape. Dashes are three times the side's width long with gaps of the
+/// same length, dots are round with the side's width as diameter and twice that from center
+/// to center; both are stretched slightly so every side starts and ends with a whole dash or
+/// dot. Dashes run into square corners, so these are filled.
+fn styled_border(
+    ctx: &mut RenderContext,
+    shape: Shape,
+    widths: [f32; 4],
+    color: Color,
+    dotted: bool,
+) {
+    use kurbo::{ParamCurve as _, ParamCurveArclen as _};
+    let mut ring = path(shape);
+    ring.extend(path(inner(shape, widths)));
+    ctx.set_paint(paint(color));
+    let solid = |ctx: &mut RenderContext, ring: &kurbo::BezPath| {
+        ctx.set_fill_rule(Fill::EvenOdd);
+        ctx.fill_path(ring);
+    };
+    let Some(sides) = side_lines(shape, widths, !dotted) else {
+        solid(ctx, &ring);
+        return;
+    };
+    ctx.set_fill_rule(Fill::EvenOdd);
+    ctx.push_clip_layer(&ring);
+    ctx.set_fill_rule(Fill::NonZero);
+    for (side, line) in sides.iter().enumerate() {
+        let w = f64::from(widths[side]);
+        if w <= 0.0 {
+            continue;
+        }
+        let segments: Vec<kurbo::PathSeg> = line.segments().collect();
+        let lengths: Vec<f64> = segments.iter().map(|s| s.arclen(ARCLEN_ACCURACY)).collect();
+        let total: f64 = lengths.iter().sum();
+        if !(total.is_finite() && total > 0.0) {
+            continue;
+        }
+        if dotted {
+            // dots centered on both ends, about two widths apart
+            let gaps = (total / (2.0 * w)).round().max(1.0);
+            if gaps > MAX_SIDE_MARKS {
+                solid(ctx, &ring);
+                ctx.set_fill_rule(Fill::NonZero);
+                continue;
+            }
+            let step = total / gaps;
+            let mut dots = kurbo::BezPath::new();
+            let mut at = 0.0;
+            while at <= total + step / 2.0 {
+                // the point `at` along the line
+                let mut rest = at.min(total);
+                let mut point = segments.last().map(kurbo::ParamCurve::end);
+                for (seg, len) in segments.iter().zip(&lengths) {
+                    if rest <= *len {
+                        point = Some(seg.eval(seg.inv_arclen(rest, ARCLEN_ACCURACY)));
+                        break;
+                    }
+                    rest -= len;
+                }
+                if let Some(c) = point {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "positions are logical px, well inside f32"
+                    )]
+                    let dot = Shape {
+                        rect: Rect {
+                            x: (c.x - w / 2.0) as f32,
+                            y: (c.y - w / 2.0) as f32,
+                            width: widths[side],
+                            height: widths[side],
+                        },
+                        radii: [[widths[side] / 2.0; 2]; 4],
+                    };
+                    dots.extend(path(dot));
+                }
+                at += step;
+            }
+            ctx.fill_path(&dots);
+        } else {
+            // whole dashes at both ends: n dashes and n - 1 gaps, stretched to fit
+            let (dash, gap) = (3.0 * w, 3.0 * w);
+            let n = ((total + gap) / (dash + gap)).round().max(1.0);
+            if n > MAX_SIDE_MARKS {
+                solid(ctx, &ring);
+                ctx.set_fill_rule(Fill::NonZero);
+                continue;
+            }
+            let fit = total / (n * dash + (n - 1.0) * gap);
+            let mut stroke = kurbo::Stroke::new(w).with_caps(kurbo::Cap::Butt);
+            if n > 1.0 {
+                stroke = stroke.with_dashes(0.0, [dash * fit, gap * fit]);
+            }
+            ctx.set_stroke(stroke);
+            ctx.stroke_path(line);
+        }
+    }
+    ctx.pop_layer();
 }
 
 /// Draws an image scaled into `dest`, cut to `clip` (spec 14.4).

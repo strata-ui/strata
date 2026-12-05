@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::schema::enums::{image_rendering, object_fit};
+use crate::schema::enums::{border_style, image_rendering, object_fit};
 use crate::schema::enums::{layout_direction, overflow, scroll_axis, scrollbar};
 use crate::schema::prop;
 use crate::text::GlyphRun;
@@ -26,6 +26,12 @@ pub trait Source {
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
     /// The ready image an `image` node shows, if any.
     fn image(&self, id: u32) -> Option<Image>;
+
+    /// The image of resource `id` once it is ready, for image fills of `background`.
+    fn resource_image(&self, id: u32) -> Option<Image> {
+        let _ = id;
+        None
+    }
 
     /// The bytes of a data property (`box_shadow`); empty when unset.
     fn bytes(&self, _id: u32, _prop: u16) -> Vec<u8> {
@@ -357,6 +363,40 @@ pub enum Item {
     /// Fill the ring between a shape and the same shape inset by `widths` (top, right,
     /// bottom, left).
     Border(Shape, [f32; 4], Color),
+    /// A `dashed` or `dotted` border (spec 07 `border_style`) in the same ring.
+    StyledBorder {
+        /// The border box shape.
+        shape: Shape,
+        /// Widths top, right, bottom, left.
+        widths: [f32; 4],
+        /// `border_color`.
+        color: Color,
+        /// Dots (`dotted`) instead of dashes (`dashed`).
+        dotted: bool,
+    },
+    /// One fill of `background` (spec 04.4 `PaintList`, 14.1 step 4) inside a shape.
+    Paint {
+        /// The shape filled: the border box with its corner radii.
+        shape: Shape,
+        /// What it is filled with.
+        paint: Box<Paint>,
+        /// The entry's opacity 0..1.
+        opacity: f32,
+    },
+    /// An inner shadow (spec 14.1 step 6): `clip` filled with `color` except for a rounded
+    /// rectangle blurred with a Gaussian of `std_dev`.
+    InsetShadow {
+        /// The shape the shadow lies in: inside the border.
+        clip: Shape,
+        /// The hole: the inner shape moved by the offset, shrunk by the spread.
+        rect: Rect,
+        /// The hole's corner radius.
+        radius: f32,
+        /// Standard deviation of the blur (`blur / 2`, spec 04.4).
+        std_dev: f32,
+        /// The color.
+        color: Color,
+    },
     /// Start a layer: everything until the matching [`Item::Pop`] is drawn into it, clipped to
     /// `clip` and composited with `opacity` (spec 14.2).
     Push {
@@ -456,6 +496,232 @@ pub struct Scene {
     pub items: Vec<Item>,
 }
 
+/// A gradient stop: position 0..1 and color.
+pub type Stop = (f32, Color);
+
+/// One fill of a `PaintList` (spec 04.4) in window coordinates. Gradients interpolate in
+/// gamma-encoded sRGB with premultiplied alpha (spec 04.3, as CSS does).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Paint {
+    /// One color.
+    Solid(Color),
+    /// A linear gradient from `start` (position 0) to `end` (position 1).
+    Linear {
+        /// Where position 0 lies.
+        start: [f32; 2],
+        /// Where position 1 lies.
+        end: [f32; 2],
+        /// Stops, sorted, at least two.
+        stops: Vec<Stop>,
+    },
+    /// A radial gradient: position 0 at the origin, 1 on the unit circle, both mapped by
+    /// `transform` (an ellipse in the box).
+    Radial {
+        /// Unit space to window coordinates.
+        transform: Affine,
+        /// Stops, sorted, at least two.
+        stops: Vec<Stop>,
+    },
+    /// A conic gradient: one clockwise turn around the origin starting at the positive x
+    /// axis, mapped by `transform`.
+    Conic {
+        /// Unit space to window coordinates.
+        transform: Affine,
+        /// Stops, sorted, at least two.
+        stops: Vec<Stop>,
+    },
+    /// An image resource laid over `dest`, repeated across the shape with `repeat`.
+    Image {
+        /// The image pixels.
+        image: Image,
+        /// Where one copy of the whole image lands.
+        dest: Rect,
+        /// Tile it in both directions.
+        repeat: bool,
+    },
+}
+
+/// Fractions and angles of paint entries are held within this (rule N6: no infinities).
+const MAX_FRACTION: f32 = 1.0e6;
+
+/// The fills of a `PaintList` (spec 04.4) for a shape, bottom first. Entries that are
+/// malformed, transparent or show an image that is not ready are left out.
+fn paints(src: &impl Source, shape: Shape, list: &[u8]) -> Vec<Item> {
+    let word = |at: usize| {
+        list.get(at..at.checked_add(4)?)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let Some(count) = word(0) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut at = 4usize;
+    for _ in 0..count {
+        let (Some(kind), Some(size), Some(opacity)) = (word(at), word(at + 4), word(at + 8)) else {
+            break;
+        };
+        let Some(end) = usize::try_from(size)
+            .ok()
+            .filter(|s| *s >= 12)
+            .and_then(|s| at.checked_add(s))
+            .filter(|e| *e <= list.len())
+        else {
+            break;
+        };
+        let body = &list[at + 12..end];
+        at = end;
+        let opacity = f32::from_bits(opacity);
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if opacity <= 0.0 {
+            continue;
+        }
+        if let Some(paint) = paint_entry(src, shape.rect, kind, body) {
+            out.push(Item::Paint {
+                shape,
+                paint: Box::new(paint),
+                opacity,
+            });
+        }
+    }
+    out
+}
+
+/// The body of one `PaintList` entry of `kind` for the box `r`.
+fn paint_entry(src: &impl Source, r: Rect, kind: u32, body: &[u8]) -> Option<Paint> {
+    let word = |i: usize| {
+        body.get(i * 4..i * 4 + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    // a number of the entry; NaN when missing or not finite
+    let num = |i: usize| {
+        word(i)
+            .map(f32::from_bits)
+            .filter(|v| v.is_finite())
+            .map_or(f32::NAN, |v| v.clamp(-MAX_FRACTION, MAX_FRACTION))
+    };
+    let at = |fx: f32, fy: f32| [r.x + fx * r.width, r.y + fy * r.height];
+    match kind {
+        0 => {
+            let c = color([0, 1, 2, 3].map(|i| word(i).unwrap_or(0)));
+            (c[3] > 0.0).then_some(Paint::Solid(c))
+        }
+        1 => {
+            let stops = gradient_stops(body, 1)?;
+            // spec 04.4: as in CSS, 0 = to the top, 90 = to the right; the gradient line
+            // runs through the center, long enough that the corners get the end colors
+            let angle = num(0);
+            let angle = if angle.is_nan() { 180.0 } else { angle };
+            let (sin, cos) = sin_cos_deg(f64::from(angle));
+            let (w, h) = (f64::from(r.width), f64::from(r.height));
+            let half = f64::midpoint((w * sin).abs(), (h * cos).abs());
+            let [cx, cy] = at(0.5, 0.5).map(f64::from);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "positions are logical px, well inside f32"
+            )]
+            let point = |k: f64| [(cx + k * sin * half) as f32, (cy - k * cos * half) as f32];
+            Some(Paint::Linear {
+                start: point(-1.0),
+                end: point(1.0),
+                stops,
+            })
+        }
+        2 => {
+            let stops = gradient_stops(body, 4)?;
+            let [fx, fy, rx, ry] = [0, 1, 2, 3].map(num);
+            if [fx, fy, rx, ry].iter().any(|v| v.is_nan()) {
+                return None;
+            }
+            let (rx, ry) = (rx * r.width, ry * r.height);
+            // as CSS draws a zero-size ending shape: the last color everywhere
+            if rx <= 0.0 || ry <= 0.0 {
+                return stops.last().map(|s| Paint::Solid(s.1));
+            }
+            let [cx, cy] = at(fx, fy);
+            Some(Paint::Radial {
+                transform: [
+                    f64::from(rx),
+                    0.0,
+                    0.0,
+                    f64::from(ry),
+                    f64::from(cx),
+                    f64::from(cy),
+                ],
+                stops,
+            })
+        }
+        3 => {
+            let stops = gradient_stops(body, 3)?;
+            let [fx, fy, start] = [0, 1, 2].map(num);
+            if [fx, fy].iter().any(|v| v.is_nan()) {
+                return None;
+            }
+            let start = if start.is_nan() { 0.0 } else { start };
+            let [cx, cy] = at(fx, fy);
+            // 0 degrees is the top, clockwise; the renderer's turn starts at the right
+            let (sin, cos) = sin_cos_deg(f64::from(start) - 90.0);
+            Some(Paint::Conic {
+                transform: [cos, sin, -sin, cos, f64::from(cx), f64::from(cy)],
+                stops,
+            })
+        }
+        4 => {
+            let image = src.resource_image(word(0)?)?;
+            let fit = word(1)?;
+            let position = [num(2), num(3)];
+            let dest = fit_image(r, [image.width, image.height], fit, position);
+            let usable = dest.width > 0.0 && dest.height > 0.0;
+            usable.then(|| Paint::Image {
+                image,
+                dest,
+                repeat: word(4) == Some(1),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The stops of a gradient body whose stop count is word `count_at`. Positions are held to
+/// 0..1 (spec 04.4); a single stop is that color everywhere; no stops is no fill.
+fn gradient_stops(body: &[u8], count_at: usize) -> Option<Vec<Stop>> {
+    let word = |i: usize| {
+        body.get(i * 4..i * 4 + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let count = usize::try_from(word(count_at)?).ok()?;
+    // at most what the bytes hold (the parser checked the size already)
+    let count = count.min(body.len().saturating_sub((count_at + 1) * 4) / 20);
+    let mut stops: Vec<Stop> = (0..count)
+        .map(|i| {
+            let at = count_at + 1 + i * 5;
+            let pos = word(at).map_or(0.0, f32::from_bits);
+            let pos = if pos.is_nan() {
+                0.0
+            } else {
+                pos.clamp(0.0, 1.0)
+            };
+            let c = color([1, 2, 3, 4].map(|k| word(at + k).unwrap_or(0)));
+            (pos, c)
+        })
+        .collect();
+    match stops.len() {
+        0 => None,
+        1 => {
+            let only = stops[0];
+            stops = vec![(0.0, only.1), (1.0, only.1)];
+            Some(stops)
+        }
+        _ => Some(stops),
+    }
+}
+
 /// A `DashArray` (spec 04.4): offset and lengths, `None` when empty, malformed or all zero.
 fn dash_array(bytes: &[u8]) -> Option<(f32, Vec<f32>)> {
     let word = |i: usize| {
@@ -478,31 +744,55 @@ fn dash_array(bytes: &[u8]) -> Option<(f32, Vec<f32>)> {
 /// The largest blur radius drawn (rule N6: bounded work per shadow).
 const MAX_BLUR: f32 = 1000.0;
 
-/// Outer shadows of a `ShadowList` (spec 04.4) for a shape, bottom first; inner shadows and
-/// malformed entries are left out.
-fn outer_shadows(shape: Shape, list: &[u8]) -> Vec<Item> {
+/// The shadows of a `ShadowList` (spec 04.4) for a shape with border `widths`, bottom first:
+/// the outer ones and the inner ones. Malformed and transparent entries are left out.
+fn shadows(shape: Shape, widths: [f32; 4], list: &[u8]) -> (Vec<Item>, Vec<Item>) {
     let word = |i: usize| {
         list.get(i * 4..i * 4 + 4)
             .and_then(|b| b.try_into().ok())
             .map(u32::from_le_bytes)
     };
     let Some(count) = word(0).and_then(|c| usize::try_from(c).ok()) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let count = count.min(list.len().saturating_sub(4) / 40);
-    let radius = shape.radii.iter().flatten().fold(0.0f32, |a, r| a.max(*r));
-    let mut out = Vec::new();
+    let largest = |s: Shape| s.radii.iter().flatten().fold(0.0f32, |a, r| a.max(*r));
+    let radius = largest(shape);
+    // inner shadows lie inside the border (CSS: the padding box)
+    let padding = inner(shape, widths);
+    let (mut outer, mut inside) = (Vec::new(), Vec::new());
     for i in (0..count).rev() {
         let at = 1 + i * 10;
         let num = |k: usize| word(at + k).map_or(f32::NAN, f32::from_bits);
         let (dx, dy, blur, spread) = (num(0), num(1), num(2), num(3));
         let ink = color([0, 1, 2, 3].map(|k| word(at + 4 + k).unwrap_or(0)));
         let inset = word(at + 8).unwrap_or(0) != 0;
-        if inset || ink[3] <= 0.0 || ![dx, dy, blur, spread].iter().all(|v| v.is_finite()) {
+        if ink[3] <= 0.0 || ![dx, dy, blur, spread].iter().all(|v| v.is_finite()) {
             continue;
         }
         let spread = spread.clamp(-MAX_GROW, MAX_GROW);
         let (dx, dy) = (dx.clamp(-MAX_GROW, MAX_GROW), dy.clamp(-MAX_GROW, MAX_GROW));
+        let std_dev = (blur.clamp(0.0, MAX_BLUR)) / 2.0;
+        if inset {
+            if padding.rect.width <= 0.0 || padding.rect.height <= 0.0 {
+                continue;
+            }
+            // the hole the shadow leaves: moved by the offset, shrunk by the spread
+            let p = padding.rect;
+            inside.push(Item::InsetShadow {
+                clip: padding,
+                rect: Rect {
+                    x: p.x + dx + spread,
+                    y: p.y + dy + spread,
+                    width: (p.width - 2.0 * spread).max(0.0),
+                    height: (p.height - 2.0 * spread).max(0.0),
+                },
+                radius: spread_radius(largest(padding), -spread),
+                std_dev,
+                color: ink,
+            });
+            continue;
+        }
         let r = shape.rect;
         let rect = Rect {
             x: r.x + dx - spread,
@@ -510,14 +800,14 @@ fn outer_shadows(shape: Shape, list: &[u8]) -> Vec<Item> {
             width: (r.width + 2.0 * spread).max(0.0),
             height: (r.height + 2.0 * spread).max(0.0),
         };
-        out.push(Item::Shadow {
+        outer.push(Item::Shadow {
             rect,
             radius: spread_radius(radius, spread),
-            std_dev: (blur.clamp(0.0, MAX_BLUR)) / 2.0,
+            std_dev,
             color: ink,
         });
     }
-    out
+    (outer, inside)
 }
 
 /// Offsets, spreads and outline sizes are held within this (rule N6: no infinities).
@@ -718,17 +1008,28 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 clip: None,
             });
         }
+        let widths = non_negative(src.fixed(id, prop::BORDER_WIDTH));
         // spec 14.1 step 1: outer shadows, the last entry at the bottom
-        items.extend(outer_shadows(shape, &src.bytes(id, prop::BOX_SHADOW)));
-        // spec 14.1 steps 3 and 7; materials, paints and inner shadows come later
+        let (outer, inside) = shadows(shape, widths, &src.bytes(id, prop::BOX_SHADOW));
+        items.extend(outer);
+        // spec 14.1 steps 3, 4, 6 and 7; materials and shaders come later
         let background = color(src.fixed(id, prop::BACKGROUND_COLOR));
         if background[3] > 0.0 {
             items.push(Item::Fill(shape, background));
         }
-        let widths = non_negative(src.fixed(id, prop::BORDER_WIDTH));
+        items.extend(paints(src, shape, &src.bytes(id, prop::BACKGROUND)));
+        items.extend(inside);
         let border = color(src.fixed(id, prop::BORDER_COLOR));
         if border[3] > 0.0 && widths.iter().any(|w| *w > 0.0) {
-            items.push(Item::Border(shape, widths, border));
+            items.push(match src.fixed(id, prop::BORDER_STYLE)[0] {
+                style @ (border_style::DASHED | border_style::DOTTED) => Item::StyledBorder {
+                    shape,
+                    widths,
+                    color: border,
+                    dotted: style == border_style::DOTTED,
+                },
+                _ => Item::Border(shape, widths, border),
+            });
         }
         // spec 14.1 step 8: own content
         if let (Some(content), Some(image)) = (src.content(id), src.image(id)) {
