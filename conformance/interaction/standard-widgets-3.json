@@ -302,6 +302,80 @@
           "request": 4
         }
       ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "checked",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 33955,
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "prop": "checked",
+          "request": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 49170,
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 16,
+          "y": 16
+        }
+      ]
     }
   ],
   "expect": [
@@ -375,6 +449,26 @@
         -8,
         100,
         20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "b": 5,
+      "v": [
+        {
+          "u32": 1
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "b": 6,
+      "v": [
+        {
+          "u32": 0
+        }
       ]
     }
   ]
