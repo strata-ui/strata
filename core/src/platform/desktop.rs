@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Position};
 use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
@@ -75,6 +75,8 @@ struct Native {
     window: Rc<Window>,
     /// Last reported `WindowState`.
     state: u32,
+    /// The display last reported for it ([`PlatformEvent::DisplayChanged`]), 0 = unknown.
+    display: u32,
     /// Where frames are shown; `None` when softbuffer could not attach (then the window
     /// stays empty, as before rendering existed).
     surface: Option<Surface>,
@@ -96,6 +98,7 @@ impl Native {
         Self {
             window,
             state,
+            display: 0,
             surface,
             frame: None,
             a11y: None,
@@ -145,6 +148,8 @@ struct State {
     services: super::services::Results,
     /// The displays reported last, and when they were looked at.
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
+    /// The handles of those displays with their IDs, to name the display of a window.
+    monitor_ids: Vec<(winit::monitor::MonitorHandle, u32)>,
     /// The badge (count and text), for windows opened later and buttons made again.
     badge: Option<(u32, String)>,
 }
@@ -280,6 +285,21 @@ fn finite2(v: [f32; 2]) -> Option<[f64; 2]> {
     (v[0].is_finite() && v[1].is_finite()).then(|| [f64::from(v[0]), f64::from(v[1])])
 }
 
+/// Where a window goes: a restored position in physical px of its target display (the
+/// window's own scale may still be another display's), else in logical px of the window.
+/// macOS has one logical desktop in points and winit turns physical px back into points
+/// with the window's current scale, so there the logical position is already right.
+fn position(spec: &WindowSpec) -> Option<Position> {
+    let [x, y] = finite2(spec.position)?;
+    Some(match spec.position_scale {
+        Some(scale) if !cfg!(target_os = "macos") && scale.is_finite() && scale > 0.0 => {
+            let scale = f64::from(scale);
+            PhysicalPosition::new((x * scale).round(), (y * scale).round()).into()
+        }
+        _ => LogicalPosition::new(x, y).into(),
+    })
+}
+
 fn size(v: [f32; 2]) -> Option<LogicalSize<f64>> {
     finite2(v).map(|[w, h]| LogicalSize::new(w.max(1.0), h.max(1.0)))
 }
@@ -332,8 +352,8 @@ fn attributes(spec: &WindowSpec) -> WindowAttributes {
     if let Some(s) = limit(spec.max_size, f32::INFINITY) {
         attrs = attrs.with_max_inner_size(s);
     }
-    if let Some([x, y]) = finite2(spec.position) {
-        attrs = attrs.with_position(LogicalPosition::new(x, y));
+    if let Some(p) = position(spec) {
+        attrs = attrs.with_position(p);
     }
     #[cfg(target_os = "macos")]
     {
@@ -755,6 +775,7 @@ impl State {
             native.a11y = adapter;
             native.a11y_latest = latest;
             self.windows.insert(id, native);
+            self.track_display(id);
             // the badge goes on once the taskbar button exists (spec 17.5)
             if let Some(hwnd) = self.hwnd_of(id) {
                 super::shell::watch_taskbar_button(hwnd);
@@ -779,9 +800,9 @@ impl State {
             w.set_max_inner_size(limit(spec.max_size, f32::INFINITY));
         }
         if has(field::POSITION)
-            && let Some([x, y]) = finite2(spec.position)
+            && let Some(p) = position(spec)
         {
-            w.set_outer_position(LogicalPosition::new(x, y));
+            w.set_outer_position(p);
         }
         if has(field::RESIZABLE) {
             w.set_resizable(spec.resizable);
@@ -867,6 +888,22 @@ impl State {
         self.track_state(id);
     }
 
+    /// Reports the display the window is on when it changed (winit `current_monitor`).
+    fn track_display(&mut self, id: u32) {
+        let Some(native) = self.windows.get_mut(&id) else {
+            return;
+        };
+        let display = native
+            .window
+            .current_monitor()
+            .and_then(|h| self.monitor_ids.iter().find(|(m, _)| *m == h))
+            .map_or(0, |(_, display)| *display);
+        if display != native.display {
+            native.display = display;
+            self.events.push(PlatformEvent::DisplayChanged(id, display));
+        }
+    }
+
     fn track_state(&mut self, id: u32) {
         if let Some(native) = self.windows.get_mut(&id) {
             let state = current_state(&native.window);
@@ -888,6 +925,7 @@ impl State {
         }
         let primary = el.primary_monitor();
         let mut list: Vec<super::monitors::Monitor> = Vec::new();
+        let mut ids = Vec::new();
         for handle in el.available_monitors() {
             let scale = handle.scale_factor();
             let (p, s) = (handle.position(), handle.size());
@@ -924,6 +962,7 @@ impl State {
                 primary: primary.as_ref() == Some(&handle),
                 name,
             };
+            ids.push((handle, monitor.id));
             list.push(monitor);
         }
         // Wayland names no primary display: the first one is
@@ -937,6 +976,14 @@ impl State {
             self.events.push(PlatformEvent::Monitors(list.clone()));
         }
         self.monitors = Some((list, now));
+        self.monitor_ids = ids;
+        // the displays of the windows, after the list that names them
+        if changed {
+            let windows: Vec<u32> = self.windows.keys().copied().collect();
+            for id in windows {
+                self.track_display(id);
+            }
+        }
     }
 
     /// The native handle of window `id`.
@@ -1060,6 +1107,7 @@ impl ApplicationHandler for State {
                 // the state first: a maximized size is not the window's normal size
                 self.track_state(id);
                 self.events.push(PlatformEvent::Resized(id, size, scale));
+                self.track_display(id);
             }
             WindowEvent::Moved(p) => {
                 self.track_state(id);
@@ -1073,6 +1121,7 @@ impl ApplicationHandler for State {
                 )]
                 let pos = [l.x as f32, l.y as f32];
                 self.events.push(PlatformEvent::Moved(id, pos));
+                self.track_display(id);
             }
             WindowEvent::Focused(active) => {
                 self.events.push(PlatformEvent::FocusChanged(id, active));

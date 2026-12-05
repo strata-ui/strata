@@ -1,6 +1,14 @@
 //! Displays (spec 04.4 `MonitorList`, query `monitors`, event `MONITORS_CHANGED`).
 
 /// One display as the platform reports it, in logical px of desktop coordinates.
+///
+/// Desktop coordinates (spec 16) follow the platform: each display's `bounds` and
+/// `work_area` are its physical rectangle divided by its own `scale`, and a window's
+/// position is its physical position divided by the window's scale (that of the display it
+/// is on). With displays of different scale the logical rectangles can therefore overlap or
+/// leave gaps, so a point names a display only together with the display it was measured
+/// on: the platform reports each window's display (`PlatformEvent::DisplayChanged`), and a
+/// restore places the window in physical px of its target display.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
     /// Stable while the display stays connected; derived from its name.

@@ -30,6 +30,9 @@ pub(super) struct WindowModel {
     /// normal state (spec 09.3 `window_geometry`).
     pub(super) position: Option<[f32; 2]>,
     pub(super) size: Option<[f32; 2]>,
+    /// The display the platform reported the window on last; `None` before a report or
+    /// when the platform does not know it.
+    pub(super) display: Option<u32>,
     /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync, with the [`field`] bits
     /// of it that no later property change replaced.
     pub(super) restore: Option<(super::displays::Geometry, u32)>,
@@ -40,6 +43,7 @@ fn restored(mut spec: WindowSpec, restore: Option<(super::displays::Geometry, u3
     if let Some((g, fields)) = restore {
         if fields & field::POSITION != 0 {
             spec.position = g.position;
+            spec.position_scale = g.target_scale;
         }
         if fields & field::SIZE != 0 {
             spec.size = g.size;
@@ -178,6 +182,7 @@ impl Kernel {
             min_size: self.vec2(slot, prop::WINDOW_MIN_SIZE),
             max_size: self.vec2(slot, prop::WINDOW_MAX_SIZE),
             position: self.vec2(slot, prop::WINDOW_POSITION),
+            position_scale: None,
             resizable: self.words(slot, prop::RESIZABLE)[0] != 0,
             always_on_top: self.words(slot, prop::ALWAYS_ON_TOP)[0] != 0,
             kind: self.words(slot, prop::WINDOW_KIND)[0],
@@ -226,6 +231,7 @@ impl Kernel {
         *m = WindowModel {
             position: m.position,
             size: m.size,
+            display: m.display,
             ..WindowModel::default()
         };
         self.frames.remove(&id);
@@ -435,6 +441,12 @@ impl Kernel {
                 self.monitors_reported(list);
                 return;
             }
+            PlatformEvent::DisplayChanged(window, display) => {
+                if let Some(m) = self.windows.get_mut(&window).filter(|m| m.open) {
+                    m.display = (display != 0).then_some(display);
+                }
+                return;
+            }
             PlatformEvent::Tray {
                 tray,
                 kind,
@@ -522,6 +534,7 @@ impl Kernel {
             | PlatformEvent::A11yAction(..)
             | PlatformEvent::DialogResult { .. }
             | PlatformEvent::Monitors(_)
+            | PlatformEvent::DisplayChanged(..)
             | PlatformEvent::Tray { .. }
             | PlatformEvent::TrayMenu { .. } => {
                 return;

@@ -29,6 +29,9 @@ pub(super) struct Geometry {
     display: u32,
     /// That display's bounds when it was saved.
     display_bounds: [f32; 4],
+    /// Not in the blob: the scale of the display a restore places the window on, so the
+    /// platform can put it there in physical px (see [`Monitor`] on the coordinates).
+    pub(super) target_scale: Option<f32>,
 }
 
 impl Geometry {
@@ -91,6 +94,7 @@ impl Geometry {
             state,
             display,
             display_bounds,
+            target_scale: None,
         })
     }
 }
@@ -175,6 +179,8 @@ impl Kernel {
     }
 
     /// The display a window at `position` is on: the one containing it, else the primary.
+    /// Only a guess where displays of different scale overlap in desktop coordinates; the
+    /// display the platform reports for the window comes first.
     fn display_at(&self, position: [f32; 2]) -> Option<&Monitor> {
         let list = self.monitors.as_ref()?;
         list.iter()
@@ -204,7 +210,14 @@ impl Kernel {
         } else {
             state
         };
-        let display = self.display_at(position);
+        // the display the platform reports the window on: with mixed scales the logical
+        // rectangles of the displays can overlap, so the position alone may name another
+        let reported = model.and_then(|m| m.display).and_then(|id| {
+            self.monitors
+                .as_ref()
+                .and_then(|list| list.iter().find(|m| m.id == id))
+        });
+        let display = reported.or_else(|| self.display_at(position));
         let g = Geometry {
             position: if position.iter().all(|p| p.is_finite()) {
                 position
@@ -215,6 +228,7 @@ impl Kernel {
             state,
             display: display.map_or(0, |m| m.id),
             display_bounds: display.map_or([0.0; 4], |m| m.bounds),
+            target_scale: None,
         };
         e.data = Some(Payload::plain(&g.encode()));
     }
@@ -246,15 +260,23 @@ impl Kernel {
         })?;
         if let Some(list) = &self.monitors {
             let bits = |b: [f32; 4]| b.map(f32::to_bits);
+            // the position is in logical px of the target display's scale; the platform
+            // places it in that display's physical px, whatever scale the window has now
             match list.iter().find(|m| m.id == g.display) {
                 // its display is still there and unchanged: as saved
-                Some(m) if bits(m.bounds) == bits(g.display_bounds) => {}
+                Some(m) if bits(m.bounds) == bits(g.display_bounds) => {
+                    g.target_scale = Some(m.scale);
+                }
                 // the display changed (resolution, arrangement): kept inside it
-                Some(m) => g = fit_into(g, m.work_area),
+                Some(m) => {
+                    g = fit_into(g, m.work_area);
+                    g.target_scale = Some(m.scale);
+                }
                 // spec 06: gone, so fully onto the primary display
                 None => {
                     if let Some(primary) = list.iter().find(|m| m.primary) {
                         g = fit_into(g, primary.work_area);
+                        g.target_scale = Some(primary.scale);
                     }
                 }
             }
@@ -286,6 +308,7 @@ mod tests {
             state: window_state::MAXIMIZED,
             display: 7,
             display_bounds: [0.0, 0.0, 1920.0, 1080.0],
+            target_scale: None,
         }
     }
 

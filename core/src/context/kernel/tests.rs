@@ -1407,6 +1407,138 @@ fn monitors_wait_for_the_first_report_and_changes_are_reported() {
     assert_eq!(count, 1);
 }
 
+/// Two displays of different scale: the second, 3840 x 2160 physical px at scale 2 right
+/// of a full HD primary, covers 960..2880 logical px, so its rectangle overlaps the
+/// primary's (spec 16: each display's bounds are its physical rectangle over its own scale).
+fn mixed_scale_displays() -> Vec<crate::platform::monitors::Monitor> {
+    let mut list = crate::platform::monitors::headless();
+    list.push(crate::platform::monitors::Monitor {
+        id: 2,
+        bounds: [960.0, 0.0, 1920.0, 1080.0],
+        work_area: [960.0, 0.0, 1920.0, 1040.0],
+        scale: 2.0,
+        primary: false,
+        name: "Second".to_owned(),
+        ..list[0].clone()
+    });
+    list
+}
+
+/// Shows window 1 and returns the geometry blob `window_geometry` gives for it after `report`.
+fn geometry_after(k: &mut Kernel, report: &[crate::platform::PlatformEvent]) -> Vec<u8> {
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    let _ = k.take_platform_ops();
+    for ev in report {
+        k.platform_event(ev.clone());
+    }
+    let mut e = Event::new(event_type::QUERY_RESULT);
+    k.window_geometry_query(1, &mut e);
+    e.data.unwrap().bytes.to_vec()
+}
+
+/// The display ID in a geometry blob (spec 16, `SWG1` layout).
+fn blob_display(blob: &[u8]) -> u32 {
+    u32::from_le_bytes(blob[24..28].try_into().unwrap())
+}
+
+#[test]
+fn window_geometry_names_the_display_the_platform_reports() {
+    use crate::platform::PlatformEvent;
+    // a window at 2120, 100 physical px on the second display is at 1060, 50 in its logical
+    // px: inside the primary's rectangle too
+    let moved = PlatformEvent::Moved(1, [1060.0, 50.0]);
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    let blob = geometry_after(
+        &mut k,
+        &[moved.clone(), PlatformEvent::DisplayChanged(1, 2)],
+    );
+    assert_eq!(blob_display(&blob), 2);
+    // without a report the position decides, the first display containing it
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    assert_eq!(
+        blob_display(&geometry_after(&mut k, std::slice::from_ref(&moved))),
+        1
+    );
+    // a reported display that is no longer listed does not count
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    let blob = geometry_after(&mut k, &[moved, PlatformEvent::DisplayChanged(1, 99)]);
+    assert_eq!(blob_display(&blob), 1);
+}
+
+#[test]
+fn restored_positions_carry_the_target_display_scale() {
+    use crate::platform::{PlatformEvent, WindowOp};
+    let restore = |k: &mut Kernel, blob: &[u8]| {
+        let mut b = Buf::new(2);
+        b.flags = flags::QUIET;
+        let [o, l] = b.data(blob);
+        b.rec(opcode::WINDOW_RESTORE_GEOMETRY, 0, 1, 0, 0, [o, l, 0, 0]);
+        k.apply(&Batch::new(&b.bytes()).unwrap());
+        k.take_platform_ops()
+            .into_iter()
+            .find_map(|op| match op {
+                WindowOp::Sync(1, spec, _) => Some((spec.position, spec.position_scale)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut k = kernel();
+    k.platform_event(PlatformEvent::Monitors(mixed_scale_displays()));
+    let blob = geometry_after(
+        &mut k,
+        &[
+            PlatformEvent::Moved(1, [1060.0, 50.0]),
+            PlatformEvent::DisplayChanged(1, 2),
+        ],
+    );
+    // back on the second display: its logical px times its scale 2
+    let (position, scale) = restore(&mut k, &blob);
+    assert_eq!(
+        position.map(f32::to_bits),
+        [1060.0f32, 50.0].map(f32::to_bits)
+    );
+    assert_eq!(scale, Some(2.0));
+    // the second display is gone: on the primary at its scale 1, kept inside it
+    k.platform_event(PlatformEvent::Monitors(
+        crate::platform::monitors::headless(),
+    ));
+    let (position, scale) = restore(&mut k, &blob);
+    assert!(position[0] + 800.0 <= 1920.0, "{position:?}");
+    assert_eq!(scale, Some(1.0));
+    // a window_position the app sets is in the window's own logical px
+    let mut b = Buf::new(3);
+    b.flags = flags::QUIET;
+    b.set(
+        1,
+        prop::WINDOW_POSITION,
+        0,
+        [10.0f32.to_bits(), 20.0f32.to_bits(), 0, 0],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    let scales: Vec<_> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Sync(1, spec, _) => Some(spec.position_scale),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scales, [None]);
+}
+
 #[test]
 fn monitors_are_unsupported_without_a_report() {
     use crate::platform::PlatformInfo;

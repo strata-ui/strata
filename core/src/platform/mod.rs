@@ -45,6 +45,11 @@ pub struct WindowSpec {
     pub max_size: [f32; 2],
     /// `window_position`; NaN = the system decides.
     pub position: [f32; 2],
+    /// The scale of the display a restored `position` is on (spec 06
+    /// `WINDOW_RESTORE_GEOMETRY`): the window goes to `position` times this scale in physical
+    /// px, so it lands on that display whatever scale it has now. `None`: `position` is in
+    /// logical px of the window's current scale.
+    pub position_scale: Option<f32>,
     /// `resizable`.
     pub resizable: bool,
     /// `always_on_top`.
@@ -197,6 +202,9 @@ pub enum PlatformEvent {
     Resized(u32, [f32; 2], f32),
     /// Outer position in desktop coordinates.
     Moved(u32, [f32; 2]),
+    /// The display the window is on now (its [`monitors::Monitor::id`], 0 when unknown),
+    /// sent with `Moved` and `Resized` when it changed and after the displays changed.
+    DisplayChanged(u32, u32),
     /// New value of enum `WindowState`.
     StateChanged(u32, u32),
     /// Activated (true) or deactivated.
