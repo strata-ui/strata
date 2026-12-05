@@ -97,5 +97,20 @@ c:ffi:
     - cargo build -p strata-core --locked
     - python3 core/tests/c/run.py --library target/debug/libstrata.so
 
-# Planned: the 5 % regression gate of spec 27.2 for the benchmarks in bench/; it needs the
-# reference machine and a stored baseline (docs/rules/performance.md, "Measuring").
+bench:
+  # The benchmarks of spec 27.2 in bench/ (`submit_10k_set`, `bulk_10k`, `cold_start`,
+  # `text_shaping`, `binding_write_rate` for Rust and Python). Reports only: shared runners are
+  # no reference machine, so the job never fails the pipeline yet.
+  # Planned: the 5 % regression gate of spec 27.2; it needs the reference machine and a stored
+  # baseline (docs/rules/performance.md, "Measuring").
+  extends: .strata-rust
+  allow_failure: true
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - exists:
+        - bench/strata_bench.rs
+  script:
+    - rustup toolchain install
+    - cargo bench -p strata-ui --bench strata_bench --locked -- --runs 10
+    - python3 bench/python_binding_write_rate.py

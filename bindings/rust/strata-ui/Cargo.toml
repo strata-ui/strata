@@ -22,3 +22,11 @@ workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+# spec 27.2: the Rust benchmarks of bench/ (a timing harness without dependencies). Here
+# because this crate already depends on the core and on layer 1; run with
+#   cargo bench -p strata-ui --bench strata_bench
+[[bench]]
+name = "strata_bench"
+path = "../../../bench/strata_bench.rs"
+harness = false
