@@ -598,7 +598,7 @@ impl Kernel {
         e.a = source;
         self.events.push(e);
         // behaviors of a template instance act on it (spec 21.3)
-        self.behavior_activated(node);
+        self.behavior_activated(node, false);
     }
 
     /// Visible, enabled and in `window` (spec 13.4).

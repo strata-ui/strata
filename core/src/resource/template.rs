@@ -14,10 +14,10 @@ const MAX_PARAMS: usize = 256;
 const MAX_ELEMENTS: usize = 4096;
 
 /// Templates nest at most this deep.
-const MAX_NESTING: usize = 32;
+pub const MAX_NESTING: usize = 32;
 
 /// An instance has at most this many nodes with all nested templates expanded.
-const MAX_EXPANDED: usize = 65_536;
+pub const MAX_EXPANDED: usize = 65_536;
 
 /// The first dynamic property ID (schema `dynamic_property_range`).
 pub const DYNAMIC_FIRST: u16 = 0x8000;
@@ -194,7 +194,8 @@ pub enum Kind {
     /// A slot placeholder with its slot index and node type: a `box`, or a `scroll` with
     /// `type="scroll"` (a virtual list's rows, spec 21.1, 21.4 `VirtualList`).
     Slot(usize, NodeType),
-    /// A nested instance of another template of the same file.
+    /// A nested instance of another template: of the same file, else of another registered
+    /// template resource (spec 21.1).
     Use(String),
     /// An overlay of the template (spec 21.1, 16): its `OverlayKind` and anchor part.
     Overlay {
@@ -336,18 +337,19 @@ fn compile_with(bytes: &[u8], native: bool) -> Result<TemplateFile, CompileError
     Ok(TemplateFile { templates })
 }
 
-/// Nested templates name templates of the same file, without cycles, at most `MAX_NESTING`
-/// deep and at most `MAX_EXPANDED` nodes per instance once expanded. One pass over the
-/// templates in dependency order: linear in the file.
+/// Nested templates of the same file nest without cycles, at most `MAX_NESTING` deep and
+/// with at most `MAX_EXPANDED` nodes per instance once expanded. Names the file does not
+/// define come from other template resources when an instance is built (spec 21.1); the
+/// kernel bounds those. One pass over the templates in dependency order: linear in the file.
 fn check_uses(all: &[Template]) -> Result<(), CompileError> {
     let index = |name: &str| all.iter().position(|t| t.name == name);
     let mut edges = Vec::with_capacity(all.len());
     for t in all {
-        let mut list = Vec::with_capacity(t.uses.len());
-        for (name, at) in &t.uses {
-            let i = index(name).ok_or_else(|| err(*at, format!("unknown template `{name}`")))?;
-            list.push((i, *at));
-        }
+        let list: Vec<(usize, (u32, u32))> = t
+            .uses
+            .iter()
+            .filter_map(|(name, at)| Some((index(name)?, *at)))
+            .collect();
         edges.push(list);
     }
     // depth and expanded size per template, from the leaves up; 0 = not yet, usize::MAX =
@@ -463,6 +465,13 @@ fn template(node: &Node) -> Result<Template, CompileError> {
                 let name = arg_str(c)?;
                 if !BEHAVIORS.contains(&name.as_str()) {
                     return Err(err(c.at, format!("unknown behavior `{name}`")));
+                }
+                // spec 21.3: an overlay trigger reacts to a click, the hover or the press
+                if name == "overlay_trigger"
+                    && let Some(mode) = c.prop("mode")
+                    && !matches!(mode.as_str(), Some("click" | "hover" | "press"))
+                {
+                    return Err(err(c.at, "`mode` is `click`, `hover` or `press`"));
                 }
                 let settings = c
                     .props
@@ -1135,6 +1144,20 @@ template "Checkbox" {
     }
 
     #[test]
+    fn uses_of_other_files_compile_and_cycles_in_the_file_do_not() {
+        let file = compile(
+            b"strata-template version=1\ntemplate \"A\" { root { node \"template\" use=\"Elsewhere\" } }",
+        )
+        .unwrap();
+        assert_eq!(file.templates[0].uses[0].0, "Elsewhere");
+        let e = compile(
+            b"strata-template version=1\ntemplate \"A\" { root { node \"template\" use=\"B\" } }\ntemplate \"B\" { root { node \"template\" use=\"A\" } }",
+        )
+        .unwrap_err();
+        assert!(e.0.contains("uses itself"), "{}", e.0);
+    }
+
+    #[test]
     fn errors_name_the_place() {
         let cases = [
             ("", "empty"),
@@ -1158,6 +1181,10 @@ template "Checkbox" {
             (
                 "strata-template version=1\ntemplate \"A\" { behavior \"fly\"\n root {} }",
                 "unknown behavior",
+            ),
+            (
+                "strata-template version=1\ntemplate \"A\" { behavior \"overlay_trigger\" overlay=\"o\" mode=\"focus\"\n root {} }",
+                "`mode`",
             ),
             (
                 "strata-template version=1\ntemplate \"A\" { param \"x\" type=\"u32\" id=5\n root {} }",

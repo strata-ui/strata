@@ -1,0 +1,194 @@
+{
+  "id": "kernel/template-uses",
+  "spec": "21-templates-widgets.md#211-template-files",
+  "note": "library.kdl holds two templates, Swatch (10 x 10) and Chip (20 x 10); composite.kdl nests both and Late of late.kdl in a row. Before late.kdl is registered the Composite is 30 px wide (request 1), after it 60 px (request 2). RingA of ring-a.kdl and RingB of ring-b.kdl nest each other: the build stops more than 32 levels deep with TEMPLATE_ERROR.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/library.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "path": "templates/composite.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 53,
+          "kind": "template",
+          "path": "templates/ring-a.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 54,
+          "kind": "template",
+          "path": "templates/ring-b.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 52,
+          "kind": "template",
+          "path": "templates/late.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 53
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 53
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 54
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 1,
+      "v": [
+        0,
+        0,
+        30,
+        10
+      ]
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 52
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 2,
+      "v": [
+        0,
+        0,
+        60,
+        10
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "TEMPLATE_ERROR",
+      "node": 11
+    }
+  ]
+}

@@ -455,6 +455,24 @@ impl Kernel {
         }
     }
 
+    /// The registered template resource with the lowest ID whose file defines template
+    /// `name` (spec 21.1: nested templates of other files).
+    pub(super) fn template_providing(
+        &self,
+        name: &str,
+    ) -> Option<(u32, Arc<resource::template::TemplateFile>)> {
+        self.resources
+            .entries
+            .iter()
+            .filter_map(|(id, e)| match &e.state {
+                State::Ready(Loaded::Template(f)) if f.templates.iter().any(|t| t.name == name) => {
+                    Some((*id, Arc::clone(f)))
+                }
+                _ => None,
+            })
+            .min_by_key(|(id, _)| *id)
+    }
+
     /// `RESOURCE_FAILED` (spec 05.6 step 4).
     fn load_failed(&mut self, id: u32, err: LoadError) {
         // spec 27.4: a file saved half-way through an edit keeps what was loaded before

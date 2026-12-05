@@ -1,0 +1,7 @@
+strata-template version=1
+
+template "Late" {
+    root {
+        set width="30px" height="10px"
+    }
+}

@@ -1,0 +1,11 @@
+strata-template version=1
+
+// the instance's opacity follows `shown` over 100 ms (spec 21.1 `transition`)
+template "Faded" {
+    param "shown" type="bool" default=#true id=0x8001
+    root {
+        set width="10px" height="10px"
+        bind opacity="shown ? 1 : 0"
+        transition "opacity" duration=100 easing="linear"
+    }
+}

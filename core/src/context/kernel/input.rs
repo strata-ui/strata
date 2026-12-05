@@ -411,10 +411,12 @@ impl Kernel {
     pub(super) fn hover(&mut self, id: u32, path: &[u32]) {
         let state = self.pointers.entry(id).or_default();
         let old = std::mem::replace(&mut state.hovered, path.to_vec());
+        let mut changed: Vec<u32> = Vec::new();
         // innermost first for leave, outermost first for enter
         for &node in old.iter().filter(|n| !path.contains(n)) {
             self.set_state_bit(node, state_mask::HOVER, false);
             self.enter_leave(event_type::POINTER_LEAVE, node, id);
+            changed.push(node);
         }
         for &node in path.iter().rev().filter(|n| !old.contains(n)) {
             let enabled = self
@@ -426,6 +428,11 @@ impl Kernel {
                 self.set_state_bit(node, state_mask::HOVER, true);
             }
             self.enter_leave(event_type::POINTER_ENTER, node, id);
+            changed.push(node);
+        }
+        // spec 21.3: `overlay_trigger` with `mode="hover"`
+        if !changed.is_empty() {
+            self.behavior_hover(&changed);
         }
     }
 
@@ -770,7 +777,7 @@ impl Kernel {
                 e.a = activate_source::POINTER;
                 self.events.push(e);
                 if let Some(n) = node {
-                    self.behavior_activated(n);
+                    self.behavior_activated(n, true);
                 }
             }
         }

@@ -1,0 +1,12 @@
+strata-template version=1
+
+// nests templates of other files: Swatch and Chip of library.kdl, Late of late.kdl, which
+// is registered only after the instance is built
+template "Composite" {
+    root {
+        set flex_direction="row" align_items="start"
+        node "template" use="Swatch"
+        node "template" use="Chip"
+        node "template" use="Late"
+    }
+}

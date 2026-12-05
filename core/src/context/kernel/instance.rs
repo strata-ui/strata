@@ -12,7 +12,7 @@ use crate::parser::Record;
 use crate::resource::expr::{self, Env, Val};
 use crate::resource::style::{Style, Token, Typography};
 use crate::resource::template::{
-    Element, Fixed, Kind, Param, ParamType, Template, TemplateFile, When,
+    Element, Fixed, Kind, MAX_EXPANDED, MAX_NESTING, Param, ParamType, Template, TemplateFile, When,
 };
 use crate::schema::enums::unit;
 use crate::schema::{
@@ -32,10 +32,18 @@ type Wanted = Vec<(usize, u32, HashMap<u16, Value>, Vec<(u32, bool)>)>;
 /// One instance of a template.
 #[derive(Clone, Debug)]
 pub(super) struct Instance {
-    /// The template resource.
+    /// The template resource; 0 for a nested instance whose template no registered
+    /// resource defines yet.
     resource: u32,
     /// The template's name in its file (nested instances name theirs).
     name: Option<String>,
+    /// How deep it is nested in an instance the app created (0 for those).
+    depth: usize,
+    /// A nested instance whose template comes from another resource than its outer one's:
+    /// built again when that resource is reloaded.
+    foreign: bool,
+    /// The properties of the instance itself a template `transition` animates.
+    transitions: Vec<u16>,
     /// The compiled file, once registered.
     file: Option<Arc<TemplateFile>>,
     /// The node of every element in pre-order (the root is the instance); 0 = not built
@@ -77,6 +85,11 @@ pub(super) struct Instances {
     doomed: Vec<u32>,
     /// The instances of the native component DataGrid (spec 21.5).
     pub(super) grids: IdMap<u32, super::datagrid::Grid>,
+    /// Nodes the instance being built may still create, nested templates of other resources
+    /// included (`MAX_EXPANDED`).
+    budget: usize,
+    /// How many builds run inside each other.
+    building: u32,
 }
 
 impl Instances {
@@ -277,6 +290,20 @@ fn template_of<'a>(file: &'a TemplateFile, name: Option<&str>) -> Option<&'a Tem
 }
 
 impl Kernel {
+    /// The template a nested instance names (spec 21.1): of its outer template's file, else
+    /// of the registered template resource with the lowest ID that defines it.
+    fn template_for_use(
+        &self,
+        name: &str,
+        resource: u32,
+        file: &Arc<TemplateFile>,
+    ) -> Option<(u32, Arc<TemplateFile>)> {
+        if template_of(file, Some(name)).is_some() {
+            return Some((resource, Arc::clone(file)));
+        }
+        self.template_providing(name)
+    }
+
     /// `TEMPLATE_INSTANTIATE` (spec 06, 21.2): a `template_instance` node; built now when the
     /// template is registered, else at its registration.
     pub(super) fn template_instantiate(&mut self, r: Record) -> Result<(), Diagnostic> {
@@ -308,6 +335,9 @@ impl Kernel {
             Instance {
                 resource: r.a,
                 name: None,
+                depth: 0,
+                foreign: false,
+                transitions: Vec::new(),
                 file: None,
                 nodes: Vec::new(),
                 slots: Vec::new(),
@@ -348,13 +378,42 @@ impl Kernel {
             .instances
             .map
             .iter()
-            .filter(|(id, i)| i.resource == resource && i.file.is_some() && !is_internal(**id))
+            .filter(|(id, i)| {
+                i.resource == resource && i.file.is_some() && (!is_internal(**id) || i.foreign)
+            })
             .map(|(id, _)| *id)
             .collect();
         ids.sort_unstable();
         for id in ids {
             self.instance_unbuild(id, &file);
             self.build_instance(id, &file);
+        }
+        self.waiting_uses_build(resource, &file);
+    }
+
+    /// Nested instances waiting for a template no resource defined are built when `resource`
+    /// defines it (spec 21.1).
+    fn waiting_uses_build(&mut self, resource: u32, file: &Arc<TemplateFile>) {
+        let mut waiting: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(_, i)| {
+                i.resource == 0
+                    && i.file.is_none()
+                    && i.name
+                        .as_deref()
+                        .is_some_and(|n| template_of(file, Some(n)).is_some())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        waiting.sort_unstable();
+        for id in waiting {
+            if let Some(inst) = self.instances.map.get_mut(&id) {
+                inst.resource = resource;
+                inst.foreign = true;
+            }
+            self.build_instance(id, file);
         }
     }
 
@@ -401,8 +460,14 @@ impl Kernel {
             prop::ACTIVATABLE,
             prop::FOCUS_SCOPE,
             prop::WINDOW_ROLE,
+            prop::VALUE_NOW,
+            prop::VALUE_MIN,
+            prop::VALUE_MAX,
         ]);
         let app_props = inst.app_props.clone();
+        for p in inst.transitions.clone() {
+            self.template_transition_removed(id, p);
+        }
         if slots.len() > new_slots {
             self.instance_diag(
                 D::TemplateError,
@@ -463,6 +528,7 @@ impl Kernel {
             inst.resolved = None;
             inst.pending = pending;
             inst.app_params.clear();
+            inst.transitions.clear();
         }
     }
 
@@ -482,6 +548,7 @@ impl Kernel {
         for id in waiting {
             self.build_instance(id, &file);
         }
+        self.waiting_uses_build(resource, &file);
     }
 
     pub(super) fn alloc_internal(&mut self) -> Option<u32> {
@@ -494,8 +561,19 @@ impl Kernel {
         Some(id)
     }
 
-    /// Creates the internal nodes of an instance and evaluates it.
+    /// Creates the internal nodes of an instance and evaluates it. Nested builds share one
+    /// budget of `MAX_EXPANDED` nodes, so templates of several resources that use each other
+    /// stay bounded (spec 26.2).
     fn build_instance(&mut self, id: u32, file: &Arc<TemplateFile>) {
+        if self.instances.building == 0 {
+            self.instances.budget = MAX_EXPANDED;
+        }
+        self.instances.building += 1;
+        self.build_instance_in(id, file);
+        self.instances.building -= 1;
+    }
+
+    fn build_instance_in(&mut self, id: u32, file: &Arc<TemplateFile>) {
         let Some(name) = self.instances.map.get(&id).map(|i| i.name.clone()) else {
             return;
         };
@@ -534,10 +612,15 @@ impl Kernel {
             let (Some(node_type), true) = (node_type, parent_node != 0) else {
                 continue;
             };
+            if self.instances.budget == 0 {
+                exhausted = true;
+                continue;
+            }
             let Some(node) = self.alloc_internal() else {
                 exhausted = true;
                 continue;
             };
+            self.instances.budget -= 1;
             // a template overlay is a root of its own, opened in the instance's window
             if let Kind::Overlay { kind, anchor } = &e.kind {
                 if self.new_node(node, NodeType::Overlay).is_err() {
@@ -637,13 +720,25 @@ impl Kernel {
         if let Some(s) = self.nodes.slot(NodeId(id)) {
             self.layout_rechild(Some(s));
         }
+        let (resource, depth) = self
+            .instances
+            .map
+            .get(&id)
+            .map_or((0, 0), |i| (i.resource, i.depth + 1));
         for (node, name) in nested {
-            let resource = self.instances.map.get(&id).map_or(0, |i| i.resource);
+            // spec 21.1: the template comes from this file or another registered resource;
+            // one no resource defines yet is built when one does
+            let found = self.template_for_use(&name, resource, file);
+            let deep = depth > MAX_NESTING;
             self.instances.map.insert(
                 node,
                 Instance {
-                    resource,
-                    name: Some(name),
+                    resource: found.as_ref().filter(|_| !deep).map_or(0, |f| f.0),
+                    foreign: found.as_ref().is_some_and(|f| f.0 != resource),
+                    // too deep: never built
+                    name: (!deep).then_some(name),
+                    depth,
+                    transitions: Vec::new(),
                     file: None,
                     nodes: Vec::new(),
                     slots: Vec::new(),
@@ -656,12 +751,47 @@ impl Kernel {
                     app_params: Vec::new(),
                 },
             );
-            self.build_instance(node, file);
+            match found {
+                _ if deep => self.instance_diag(
+                    D::TemplateError,
+                    node,
+                    format!("node {node}: templates nest more than {MAX_NESTING} deep"),
+                ),
+                Some((_, nested_file)) => self.build_instance(node, &nested_file),
+                None => {}
+            }
         }
         self.evaluate(id);
+        self.template_transitions(id, t);
         self.behaviors_built(id);
         if t.name == crate::resource::template::DATA_GRID {
             self.grid_built(id);
+        }
+    }
+
+    /// The `transition` elements of a template act like `SET_TRANSITION` on the nodes of
+    /// their elements (spec 21.1), from the values the build gave them on.
+    fn template_transitions(&mut self, id: u32, t: &Template) {
+        let nodes = self
+            .instances
+            .map
+            .get(&id)
+            .map(|i| i.nodes.clone())
+            .unwrap_or_default();
+        let mut own = Vec::new();
+        for (i, (e, _)) in preorder(t).into_iter().enumerate() {
+            let node = nodes.get(i).copied().unwrap_or(0);
+            if node == 0 {
+                continue;
+            }
+            for tr in &e.transitions {
+                if self.template_transition(node, tr) && node == id {
+                    own.push(tr.prop);
+                }
+            }
+        }
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.transitions = own;
         }
     }
 
@@ -1372,6 +1502,14 @@ impl Kernel {
 }
 
 impl Kernel {
+    /// Whether the app or the template's own `set` or `bind` gives property `p` of the
+    /// instance itself its value: behaviors then leave it alone.
+    pub(super) fn instance_sets(&self, id: u32, p: u16) -> bool {
+        self.instances.map.get(&id).is_some_and(|i| {
+            i.app_props.contains(&p) || i.applied.first().is_some_and(|a| a.contains(&p))
+        })
+    }
+
     /// The role an instance has from its template (spec 18.1).
     pub(super) fn instance_role(&self, id: u32) -> Option<u32> {
         let inst = self.instances.map.get(&id)?;

@@ -1,0 +1,14 @@
+strata-template version=1
+
+// two templates in one file: both are registered, other files nest them by name
+template "Swatch" {
+    root {
+        set width="10px" height="10px"
+    }
+}
+
+template "Chip" {
+    root {
+        set width="20px" height="10px"
+    }
+}

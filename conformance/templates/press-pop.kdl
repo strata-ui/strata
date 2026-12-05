@@ -1,0 +1,15 @@
+strata-template version=1
+
+// the press itself opens and closes the popover, not the click
+template "PressPop" {
+    role "button"
+    behavior "overlay_trigger" overlay="pop" mode="press"
+    root {
+        set width="40px" height="20px"
+        overlay part="pop" kind="popover" {
+            node "box" {
+                set width="50px" height="30px"
+            }
+        }
+    }
+}

@@ -70,6 +70,9 @@ struct Running {
 pub(super) struct Animations {
     transitions: IdMap<u64, Transition>,
     running: IdMap<u64, Running>,
+    /// Template transitions installed in this frame: the values their nodes get while the
+    /// instance is built and first resolved are no change (spec 21.1).
+    fresh: Vec<u64>,
 }
 
 impl Animations {
@@ -525,6 +528,9 @@ impl Kernel {
         if let Some(t) = self.animations.transitions.get_mut(&k) {
             t.target = target;
         }
+        if self.animations.fresh.contains(&k) {
+            return;
+        }
         // the displayed value: what runs, or else the value seen before this change
         let from = if self.animations.running.contains_key(&k) {
             self.shown_words(slot, info)
@@ -610,6 +616,60 @@ impl Kernel {
             .running
             .get(&key(id, prop))
             .map(|run| &run.shown)
+    }
+
+    /// A template's `transition` element (spec 21.1): like `SET_TRANSITION` on the node of
+    /// its element. A transition the app set on the instance itself wins. True when it was
+    /// installed.
+    pub(super) fn template_transition(
+        &mut self,
+        node: u32,
+        t: &crate::resource::template::Transition,
+    ) -> bool {
+        let k = key(node, t.prop);
+        let (Some(slot), Some(info)) = (self.nodes.slot(NodeId(node)), PropertyInfo::get(t.prop))
+        else {
+            return false;
+        };
+        if !info.anim || self.animations.transitions.contains_key(&k) {
+            return false;
+        }
+        let spec = TransitionSpec {
+            duration_ms: finite_ms(t.duration),
+            delay_ms: finite_ms(t.delay),
+            curve: Curve {
+                easing: t.easing,
+                params: [0.0; 4],
+            },
+            flags: 0,
+        };
+        let target = self.base_words(slot, info);
+        self.animations
+            .transitions
+            .insert(k, Transition { spec, target });
+        self.animations.fresh.push(k);
+        true
+    }
+
+    /// Removes a transition a template installed (its instance is built again).
+    pub(super) fn template_transition_removed(&mut self, node: u32, prop: u16) {
+        let k = key(node, prop);
+        self.animations.transitions.remove(&k);
+        self.animations.fresh.retain(|f| *f != k);
+        if self
+            .animations
+            .running
+            .get(&k)
+            .is_some_and(|run| !run.animation.explicit)
+        {
+            self.animations.running.remove(&k);
+        }
+    }
+
+    /// The end of stage 3: template transitions installed in this frame animate the next
+    /// changes.
+    pub(super) fn template_transitions_settled(&mut self) {
+        self.animations.fresh.clear();
     }
 
     /// Drops the animations and transitions of a destroyed node.

@@ -49,6 +49,11 @@ fn step(settings: &[(String, String)], min: f64, max: f64, dragged: bool) -> f64
     }
 }
 
+/// The `mode` of an `overlay_trigger`: `click` (the default), `hover` or `press`.
+fn trigger_mode(settings: &[(String, String)]) -> &str {
+    setting(settings, "mode").unwrap_or("click")
+}
+
 /// A parameter's value as a number.
 fn as_f64(ty: ParamType, v: &Fixed) -> Option<f64> {
     let Fixed::Words(w) = v else {
@@ -171,7 +176,8 @@ impl Kernel {
 
     /// States behaviors derive from parameters: `disclosure` sets `expanded`, `toggle`
     /// sets `checked`, a `choice` is `checked` while its group holds its value,
-    /// `overlay_trigger` is `expanded` while its overlay is open.
+    /// `overlay_trigger` is `expanded` while its overlay is open; `drag_value` sets the
+    /// semantic values.
     pub(super) fn behavior_states(&mut self, id: u32) {
         let Some(facts) = self.instance_facts(id) else {
             return;
@@ -203,6 +209,7 @@ impl Kernel {
                         .is_some_and(|o| self.overlay_is_open(o));
                     self.set_state(slot, state_mask::EXPANDED, on);
                 }
+                "drag_value" => self.drag_value_semantics(id, &b.settings, &facts.params),
                 "choice" => {
                     // tabs and options are selected, the other choices checked (spec 21.3)
                     let on = self.choice_selected(id, &b.settings);
@@ -224,6 +231,44 @@ impl Kernel {
         }
     }
 
+    /// `drag_value` sets `value_now`, `value_min` and `value_max` of the instance (spec 21.3)
+    /// unless the app or the template's own `set` or `bind` gives them.
+    fn drag_value_semantics(
+        &mut self,
+        id: u32,
+        settings: &[(String, String)],
+        params: &[(crate::resource::template::Param, Fixed)],
+    ) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        let cfg = self.settings_with_params(id, settings);
+        let (min, max) = range(&cfg, true);
+        let now = setting(&cfg, "param")
+            .and_then(|name| params.iter().find(|(p, _)| p.name == name))
+            .and_then(|(p, v)| as_f64(p.ty, v));
+        #[expect(clippy::cast_possible_truncation, reason = "semantic values are f32")]
+        let values = [
+            (prop::VALUE_NOW, now.map(|n| n as f32)),
+            (prop::VALUE_MIN, Some(min as f32)),
+            (prop::VALUE_MAX, Some(max as f32)),
+        ];
+        for (p, v) in values {
+            let Some(v) = v.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            if self.instance_sets(id, p) {
+                continue;
+            }
+            let value = Value::Fixed([v.to_bits(), 0, 0, 0]);
+            if self.store.own(slot, PropertyId(p), StateMask::BASE) != Some(&value) {
+                self.store.set(slot, PropertyId(p), StateMask::BASE, value);
+                self.touch(slot, p);
+                self.layout_touch(slot, Some(p));
+            }
+        }
+    }
+
     pub(super) fn set_state(&mut self, slot: crate::nodes::Slot, bit: u32, on: bool) {
         let index = slot.index();
         if self.states.len() <= index {
@@ -237,18 +282,30 @@ impl Kernel {
         }
     }
 
-    /// The group instance a `choice` belongs to: the nearest ancestor instance with
-    /// `choice_group`.
+    /// The group instance a `choice` belongs to (spec 21.3): the part its setting `group`
+    /// names, of the choice itself or of the nearest instance around it that has such a
+    /// part, else the nearest ancestor instance with `choice_group`.
     fn choice_group_of(&self, id: u32) -> Option<u32> {
         let groups = self.instances_with("choice_group");
-        let mut cur = self
-            .nodes
-            .slot(NodeId(id))
-            .and_then(|s| self.nodes.parent(s));
+        let named = self.instance_facts(id).and_then(|f| {
+            let b = f.behaviors.iter().find(|b| b.name == "choice")?;
+            setting(&b.settings, "group").map(str::to_owned)
+        });
+        let start = self.nodes.slot(NodeId(id));
+        let mut cur = match named {
+            Some(_) => start,
+            None => start.and_then(|s| self.nodes.parent(s)),
+        };
         while let Some(s) = cur {
             let n = self.nodes.id(s).0;
-            if groups.contains(&n) {
-                return Some(n);
+            match &named {
+                Some(part) => {
+                    if let Some(g) = self.part_node(n, part) {
+                        return groups.contains(&g).then_some(g);
+                    }
+                }
+                None if groups.contains(&n) => return Some(n),
+                None => {}
             }
             cur = self.nodes.parent(s);
         }
@@ -359,16 +416,21 @@ impl Kernel {
     }
 
     /// `ACTIVATE` on an instance: `toggle` and `disclosure` flip their parameter, a `choice`
-    /// sets its group's (spec 21.3).
-    pub(super) fn behavior_activated(&mut self, id: u32) {
+    /// sets its group's (spec 21.3). `by_pointer`: a click activated it.
+    pub(super) fn behavior_activated(&mut self, id: u32, by_pointer: bool) {
         let Some(facts) = self.instance_facts(id) else {
             return;
         };
         for b in &facts.behaviors {
             let s = &b.settings;
             match b.name.as_str() {
-                // spec 21.3: opens and closes the template's overlay part
+                // spec 21.3: opens and closes the template's overlay part; with `mode` `hover`
+                // or `press` the pointer does that by hovering or pressing, keys and assistive
+                // technology still trigger it
                 "overlay_trigger" => {
+                    if by_pointer && trigger_mode(s) != "click" {
+                        continue;
+                    }
                     if let Some(o) = setting(s, "overlay").and_then(|part| self.part_node(id, part))
                     {
                         self.overlay_toggle(o);
@@ -497,6 +559,14 @@ impl Kernel {
             host_pointer_kind::DOWN if input.button == mouse_button::PRIMARY => {
                 let enabled =
                     |k: &Self, id: u32| k.nodes.slot(NodeId(id)).is_some_and(|s| !k.disabled(s));
+                // `overlay_trigger` with `mode="press"` opens and closes on the press itself
+                if let Some((id, o)) = path.iter().find_map(|&n| {
+                    let o = self.trigger_overlay(n, "press")?;
+                    enabled(self, n).then_some((n, o))
+                }) {
+                    self.overlay_toggle(o);
+                    self.behavior_states(id);
+                }
                 // `increment`: the `up` and `down` parts step like the arrow keys
                 for id in self.instances_with("increment") {
                     if !enabled(self, id) {
@@ -548,6 +618,46 @@ impl Kernel {
             }
             host_pointer_kind::UP | host_pointer_kind::CANCEL => self.drag_end(pointer),
             _ => {}
+        }
+    }
+
+    /// The overlay part of an instance's `overlay_trigger` with `mode`.
+    fn trigger_overlay(&self, id: u32, mode: &str) -> Option<u32> {
+        let facts = self.instance_facts(id)?;
+        let b = facts
+            .behaviors
+            .iter()
+            .find(|b| b.name == "overlay_trigger" && trigger_mode(&b.settings) == mode)?;
+        self.part_node(id, setting(&b.settings, "overlay")?)
+    }
+
+    /// `overlay_trigger` with `mode="hover"` (spec 21.3): its overlay is open while the
+    /// pointer is over the trigger or over the open overlay. `changed`: nodes whose `hover`
+    /// changed.
+    pub(super) fn behavior_hover(&mut self, changed: &[u32]) {
+        let mut triggers: Vec<u32> = Vec::new();
+        for &n in changed {
+            // a template overlay stands for its instance
+            let id = self.instances.overlay_map().get(&n).copied().unwrap_or(n);
+            if !triggers.contains(&id) {
+                triggers.push(id);
+            }
+        }
+        let hovered = |k: &Self, n: u32| {
+            k.nodes
+                .slot(NodeId(n))
+                .is_some_and(|s| k.state(s).0 & state_mask::HOVER != 0)
+        };
+        for id in triggers {
+            let Some(o) = self.trigger_overlay(id, "hover") else {
+                continue;
+            };
+            let open = self.overlay_is_open(o);
+            let wanted = hovered(self, id) || (open && hovered(self, o));
+            if wanted != open {
+                self.overlay_toggle(o);
+                self.behavior_states(id);
+            }
         }
     }
 

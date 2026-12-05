@@ -1,0 +1,38 @@
+strata-template version=1
+
+// choices beside their group: `group` names the group part of the template around them
+template "Picker" {
+    root {
+        set flex_direction="row" align_items="start"
+        node "template" use="PickGroup" part="group"
+        node "template" use="PickA"
+        node "template" use="PickB"
+    }
+}
+
+template "PickGroup" {
+    param "picked" type="string" default="a"
+    behavior "choice_group" param="picked"
+    root {
+        set height="10px"
+        bind width="picked == 'b' ? 40 : 20"
+    }
+}
+
+template "PickA" {
+    role "radio"
+    behavior "choice" value="a" group="group"
+    root {
+        set width="10px" height="10px"
+        set width="15px" when="checked"
+    }
+}
+
+template "PickB" {
+    role "radio"
+    behavior "choice" value="b" group="group"
+    root {
+        set width="10px" height="10px"
+        set width="15px" when="checked"
+    }
+}

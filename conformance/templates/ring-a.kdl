@@ -1,0 +1,8 @@
+strata-template version=1
+
+// RingA nests RingB of ring-b.kdl, which nests RingA again: the nesting ends at the limit
+template "RingA" {
+    root {
+        node "template" use="RingB"
+    }
+}

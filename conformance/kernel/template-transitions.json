@@ -1,0 +1,205 @@
+{
+  "id": "kernel/template-transitions",
+  "spec": "21-templates-widgets.md#211-template-files",
+  "note": "faded.kdl binds the instance's opacity to `shown` with `transition \"opacity\" duration=100 easing=\"linear\"`. The values the build gives are no change (request 1: 1 at once); after `shown` turns false the opacity moves linearly: 1 right after the change, 0.5 after 50 ms, 0 after 100 ms.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/faded.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "request": 1,
+          "prop": "opacity"
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 32769,
+          "value": false
+        },
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "request": 2,
+          "prop": "opacity"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "request": 3,
+          "prop": "opacity"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "property_value",
+          "request": 4,
+          "prop": "opacity"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 1,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 2,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 3,
+      "v": [
+        0.5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 4,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

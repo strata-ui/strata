@@ -1,0 +1,627 @@
+{
+  "id": "interaction/template-behavior-settings",
+  "spec": "21-templates-widgets.md#213-behavior-building-blocks",
+  "note": "picker.kdl: PickA and PickB lie beside their group and name it with `group=\"group\"`; a checked choice is 15 px wide, the group 20 px, or 40 px once it holds `b`: 45 px (request 1), and 65 px after a click on PickB (request 2). slider.kdl: `drag_value` sets value_now, value_min and value_max (requests 3 to 5, and 6 after the End key). hover-pop.kdl: the popover is open (expanded) while the pointer is over the trigger (request 7), a click there keeps it open (request 8), elsewhere it closes (request 9). press-pop.kdl: the press opens it before the release (request 10), the release keeps it (request 11), the next press closes it (request 12).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/picker.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "path": "templates/slider.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 52,
+          "kind": "template",
+          "path": "templates/hover-pop.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 53,
+          "kind": "template",
+          "path": "templates/press-pop.kdl"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 40,
+          "y": 5,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 40,
+          "y": 5,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 10,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "property_value",
+          "request": 3,
+          "prop": "value_now"
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "property_value",
+          "request": 4,
+          "prop": "value_min"
+        },
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "property_value",
+          "request": 5,
+          "prop": "value_max"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 11
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "End",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 11,
+          "kind": "property_value",
+          "request": 6,
+          "prop": "value_now"
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 52
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 13,
+          "resource": 53
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 5,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_state",
+          "request": 7
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 5,
+          "y": 25,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 5,
+          "y": 25,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_state",
+          "request": 8
+        }
+      ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 150,
+          "y": 190
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 12,
+          "kind": "node_state",
+          "request": 9
+        }
+      ]
+    },
+    {
+      "batch_id": 17,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 5,
+          "y": 45,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 18,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 13,
+          "kind": "node_state",
+          "request": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 19,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 5,
+          "y": 45,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 20,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 13,
+          "kind": "node_state",
+          "request": 11
+        }
+      ]
+    },
+    {
+      "batch_id": 21,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 5,
+          "y": 45,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 5,
+          "y": 45,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 22,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 13,
+          "kind": "node_state",
+          "request": 12
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 52
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 53
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 1,
+      "v": [
+        0,
+        0,
+        45,
+        10
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 10,
+      "a": 0,
+      "b": 2,
+      "v": [
+        0,
+        0,
+        65,
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 11,
+      "a": 0,
+      "b": 3,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 11,
+      "a": 0,
+      "b": 4,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 11,
+      "a": 0,
+      "b": 5,
+      "v": [
+        10,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        10
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 11,
+      "a": 0,
+      "b": 6,
+      "v": [
+        10,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 7,
+      "v": [
+        {
+          "u32": 129
+        }
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 12
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 8,
+      "v": [
+        {
+          "u32": 129
+        }
+      ]
+    },
+    {
+      "type": "DISMISS",
+      "node": 12,
+      "a": 5
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 12,
+      "a": 0,
+      "b": 9,
+      "v": [
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 13,
+      "a": 0,
+      "b": 10,
+      "v": [
+        {
+          "u32": 131
+        }
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 13
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 13,
+      "a": 0,
+      "b": 11,
+      "v": [
+        {
+          "u32": 129
+        }
+      ]
+    },
+    {
+      "type": "DISMISS",
+      "node": 13,
+      "a": 5
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 13
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 13,
+      "a": 0,
+      "b": 12,
+      "v": [
+        {
+          "u32": 1
+        }
+      ]
+    }
+  ]
+}
