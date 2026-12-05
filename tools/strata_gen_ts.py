@@ -39,6 +39,12 @@ def _safe(text: str) -> str:
     return text.replace("*/", "* /")
 
 
+def _deprecated_tag(entry: gen.schema_tool.Entry, indent: str) -> list[str]:
+    """The `@deprecated` line of an entry the schema marks deprecated (spec 25.3)."""
+    note = gen.deprecated(entry)
+    return [] if note is None else [f"{indent}@deprecated {_safe(note)}"]
+
+
 class NameClashError(ValueError):
     """Two schema names map to one TypeScript name; renaming one of them needs an RFC."""
 
@@ -147,7 +153,9 @@ def ts_ids(m: Model) -> str:
         )
         out.append(f"\n/** IDs of the {catalog}. */")
         out.append(f"export const {ts_name} = {{")
-        out.extend(f"  {key(naming(e.name))}: 0x{e.id:04x}," for e in m.schema.entries(catalog))
+        for e in m.schema.entries(catalog):
+            out.extend(f"  /** {tag} */" for tag in _deprecated_tag(e, ""))
+            out.append(f"  {key(naming(e.name))}: 0x{e.id:04x},")
         out.append("} as const;")
     out.append("\n/** Every property by ID: name and schema type (spec 04.1). */")
     out.append(
@@ -506,6 +514,7 @@ def ts_writer(m: Model) -> str:
         out.append("   *")
         out.extend(tags)
         out.append("   * @returns The batch.")
+        out.extend(_deprecated_tag(c, "   * "))
         out.append("   */")
         out.append(f"  {camel(c.name)}({sig}): this {{")
         out.append(f"    return this.record(0x{c.id:04x}, {args}, {value});")
@@ -526,6 +535,7 @@ def ts_writer(m: Model) -> str:
             out.append("   * @param value - The value.")
             out.append("   * @param state - The state variant (0: base).")
             out.append("   * @returns The batch.")
+            out.extend(_deprecated_tag(p, "   * "))
             out.append("   */")
             out.append(f"  {name}(node: number, value: {hint}, state = 0): this {{")
             conv = "value instanceof Uint8Array ? value : stringList(value)"
@@ -543,6 +553,7 @@ def ts_writer(m: Model) -> str:
             out.append("   * @param unit - The unit (`Unit`).")
         out.append("   * @param state - The state variant (0: base).")
         out.append("   * @returns The batch.")
+        out.extend(_deprecated_tag(p, "   * "))
         out.append("   */")
         out.append(f"  {name}(node: number, value: {hint}{unit}, state = 0): this {{")
         out.append(f"    const at = this.head(SET, 0x{p.id:04x}, node, 0, state);")

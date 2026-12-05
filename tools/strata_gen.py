@@ -15,6 +15,7 @@ or newer and nothing else (like tools/schema_tool.py).
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 import tomllib
@@ -316,6 +317,61 @@ class Batch:
 """
 
 
+def deprecated(entry: schema_tool.Entry) -> str | None:
+    """`since 1.4: use X instead` for an entry the schema marks deprecated (spec 25.3)."""
+    found = schema_tool.deprecation(entry)
+    if found is None:
+        return None
+    since, note = found
+    return f"since {since}" + (f": {note}" if note else "")
+
+
+def quoted(text: str) -> str:
+    """A double-quoted string literal that Python, Rust and TypeScript all read alike."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def py_deprecation(name: str, entry: schema_tool.Entry) -> list[str]:
+    """Docstring tail and runtime warning of a deprecated writer method (spec 25.3).
+
+    `warnings.deprecated` needs Python 3.13; the bindings support 3.10 (spec 23.6), so the
+    method warns itself, as that decorator would.
+    """
+    note = deprecated(entry)
+    if note is None:
+        return []
+    return [
+        "",
+        f"        {sentence('Deprecated ' + note)}",
+        '        """',
+        "        warnings.warn(",
+        f"            {quoted(f'{name} is deprecated {note}')},",
+        "            DeprecationWarning,",
+        "            stacklevel=2,",
+        "        )",
+    ]
+
+
+def py_doc(summary: str, name: str, entry: schema_tool.Entry) -> list[str]:
+    """The docstring of a writer method, with the deprecation when there is one."""
+    tail = py_deprecation(name, entry)
+    if not tail:
+        return [f'        """{summary}"""']
+    return [f'        """{summary}', *tail]
+
+
+def rs_deprecated(entry: schema_tool.Entry, indent: str) -> list[str]:
+    """`#[deprecated]` for an entry the schema marks deprecated (spec 25.3)."""
+    found = schema_tool.deprecation(entry)
+    if found is None:
+        return []
+    since, note = found
+    # rustc wants a full semver version: 1.4 is 1.4.0
+    version = f"{since}.0" if since.count(".") == 1 else since
+    args = f"since = {quoted(version)}" + (f", note = {quoted(note)}" if note else "")
+    return [f"{indent}#[deprecated({args})]"]
+
+
 def sentence(text: str) -> str:
     """A schema `doc` as a docstring sentence: trimmed, ending with punctuation."""
     text = text.strip()
@@ -361,7 +417,11 @@ def py_ids(m: Model) -> str:
     ):
         out.append(f"\n\nclass {cls}(IntEnum):")
         out.append(f'    """{catalog} of the schema."""\n')
-        out.extend(f"    {e.name.upper()} = 0x{e.id:04X}" for e in m.schema.entries(catalog))
+        for e in m.schema.entries(catalog):
+            note = deprecated(e)
+            if note is not None:
+                out.append(f"    # Deprecated {note}")
+            out.append(f"    {e.name.upper()} = 0x{e.id:04X}")
     return "\n".join(out) + "\n"
 
 
@@ -373,6 +433,10 @@ def py_writer(m: Model) -> str:
         .replace("{set_data_op:04X}", f"{ops['SET_DATA']:04X}")
         .replace("{set_bulk_op:04X}", f"{ops['SET_BULK']:04X}")
     )
+    if any(
+        deprecated(e) for catalog in ("commands", "properties") for e in m.schema.entries(catalog)
+    ):
+        head = head.replace("import sys\n", "import sys\nimport warnings\n", 1)
     out = [m.header("#") + head]
     for c in m.schema.entries("commands"):
         params = [p for p in ("node", "prop", "a", "b") if p in c.fields]
@@ -382,7 +446,8 @@ def py_writer(m: Model) -> str:
         args = ", ".join(p if p in params else "0" for p in ("prop", "node", "a", "b"))
         vexpr = "v[0], v[1], v[2], v[3]" if "v" in c.fields else "0, 0, 0, 0"
         out.append(f"\n    def {c.name.lower()}(self{sig}) -> Batch:")
-        out.append(f'        """`{c.name}`: {sentence(c.fields.get("doc", ""))}"""')
+        summary = f"`{c.name}`: {sentence(c.fields.get('doc', ''))}"
+        out.extend(py_doc(summary, c.name.lower(), c))
         out.append(f"        self._records += _REC.pack(0x{c.id:04X}, {args}, {vexpr})")
         out.append("        self._count += 1")
         out.append("        return self")
@@ -390,7 +455,7 @@ def py_writer(m: Model) -> str:
         type_ = p.fields["type"]
         kind = prop_kind(type_)
         name = p.name
-        doc = f'        """`{name}`: {sentence(p.fields.get("doc", ""))}"""'
+        doc = "\n".join(py_doc(f"`{name}`: {sentence(p.fields.get('doc', ''))}", f"set_{name}", p))
         if kind in ("string", "data"):
             hint = "str | bytes" if kind == "string" else "bytes"
             if type_ == "data:StringList":
@@ -649,10 +714,10 @@ def rs_ids(m: Model) -> str:
         ("diagnostics", "diagnostic", "u32"),
     ):
         out.append(f"\n/// IDs of the {catalog}.\npub mod {mod} {{")
-        out.extend(
-            f"    /// `{e.name}`.\n    pub const {e.name.upper()}: {ty} = 0x{e.id:04X};"
-            for e in m.schema.entries(catalog)
-        )
+        for e in m.schema.entries(catalog):
+            out.append(f"    /// `{e.name}`.")
+            out.extend(rs_deprecated(e, "    "))
+            out.append(f"    pub const {e.name.upper()}: {ty} = 0x{e.id:04X};")
         out.append("}")
     out.append("\n/// Every property: ID, name and schema type (spec 04.1), sorted by ID.")
     out.append("pub const PROPERTIES: &[(u16, &str, &str)] = &[")
@@ -877,6 +942,14 @@ pub struct WrongType(pub u16);
 """
 
 
+def rs_deprecated_method(entry: schema_tool.Entry) -> list[str]:
+    """`#[deprecated]` for a writer method; it still writes its own deprecated ID."""
+    marker = rs_deprecated(entry, "    ")
+    if not marker:
+        return []
+    return [*marker, '    #[allow(deprecated, reason = "writes its own deprecated ID")]']
+
+
 def rs_writer(m: Model) -> str:
     """Rust layer 1: the buffer writer."""
     out = [m.header("//") + RS_WRITER_HEAD]
@@ -892,6 +965,7 @@ def rs_writer(m: Model) -> str:
         )
         doc = c.fields.get("doc", "").replace("`", "")
         out.append(f"\n    /// `{c.name}`: {doc}")
+        out.extend(rs_deprecated_method(c))
         out.append(f"    pub fn {c.name.lower()}(&mut self{sig}) -> &mut Self {{")
         out.append(f"        self.record({args})\n    }}")
     for p in m.schema.entries("properties"):
@@ -899,6 +973,7 @@ def rs_writer(m: Model) -> str:
         kind = prop_kind(type_)
         doc = p.fields.get("doc", "").replace("`", "")
         out.append(f"\n    /// `{p.name}`: {doc}")
+        out.extend(rs_deprecated_method(p))
         if kind in ("string", "data"):
             arg = "&str" if kind == "string" else "&[u8]"
             conv = ".as_bytes()" if kind == "string" else ""
@@ -917,14 +992,23 @@ def rs_writer(m: Model) -> str:
         out.append(
             f"        self.record(op::SET, prop::{p.name.upper()}, node, 0, state, {words})\n    }}"
         )
-    out.append("""
+    allow = (
+        '    #[allow(deprecated, reason = "reaches the deprecated setters too")]\n'
+        if any(deprecated(p) for p in m.schema.entries("properties"))
+        else ""
+    )
+    out.append(
+        """
     /// Sets property `id` with a value known at run time.
     ///
     /// # Errors
     ///
     /// [`WrongType`] when the value does not fit the property's type.
-    pub fn set_property(&mut self, node: u32, id: u16, value: Value<'_>, state: u32) -> Result<&mut Self, WrongType> {
-        Ok(match (id, value) {""")
+"""
+        + allow
+        + """    pub fn set_property(&mut self, node: u32, id: u16, value: Value<'_>, state: u32) -> Result<&mut Self, WrongType> {
+        Ok(match (id, value) {"""
+    )
     for p in m.schema.entries("properties"):
         kind = prop_kind(p.fields["type"])
         pat = RS_VALUE[kind]

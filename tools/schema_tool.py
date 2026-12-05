@@ -93,6 +93,9 @@ RANGES: dict[str, tuple[int, int]] = {
 
 CATALOGS = ("node_types", "commands", "properties", "events", "queries", "diagnostics")
 
+# spec 25.3: `deprecated = "since 1.4: use X instead"`; the note after the colon is optional.
+DEPRECATED = re.compile(r"since (\d+\.\d+(?:\.\d+)?)(?:: (\S.*))?")
+
 
 class SchemaError(Exception):
     """The schema file has an unexpected structure."""
@@ -244,6 +247,27 @@ def load(path: pathlib.Path = SCHEMA) -> Schema:
     return Schema(dynamic_property_start=start, node_groups=groups, enums=enums, catalogs=catalogs)
 
 
+def deprecation(entry: Entry) -> tuple[str, str] | None:
+    """The version and note of a deprecated entry (spec 25.3), or None."""
+    text = entry.fields.get("deprecated")
+    if text is None:
+        return None
+    match = DEPRECATED.fullmatch(text)
+    if match is None:
+        return None
+    return match.group(1), match.group(2) or ""
+
+
+def deprecation_text(entry: Entry) -> str:
+    """`Deprecated since 1.4: use X instead.` for a deprecated entry, else an empty string."""
+    found = deprecation(entry)
+    if found is None:
+        return ""
+    since, note = found
+    text = f"Deprecated since {since}" + (f": {note}" if note else "")
+    return text if text[-1] in ".?!" else text + "."
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
@@ -346,6 +370,12 @@ def check(schema: Schema) -> list[str]:
             for entry in schema.entries(catalog)
             if not 0 <= entry.id <= U16_MAX
         )
+    for catalog in CATALOGS:
+        errors.extend(
+            f"{catalog} {entry.name}: deprecated must read 'since X.Y' or 'since X.Y: note'"
+            for entry in schema.entries(catalog)
+            if "deprecated" in entry.fields and deprecation(entry) is None
+        )
     return errors
 
 
@@ -371,6 +401,17 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
+def _marked(text: str, entry: Entry) -> str:
+    """`text` followed by the entry's deprecation in bold (spec 25.3), if it has one."""
+    marker = deprecation_text(entry)
+    return f"{text} **{marker}**" if marker else text
+
+
+def _doc(entry: Entry) -> str:
+    """The description column: the schema `doc` plus the deprecation."""
+    return _marked(entry.fields["doc"], entry)
+
+
 def _by_group(entries: tuple[Entry, ...]) -> dict[str, list[Entry]]:
     groups: dict[str, list[Entry]] = {}
     for entry in entries:
@@ -381,7 +422,7 @@ def _by_group(entries: tuple[Entry, ...]) -> dict[str, list[Entry]]:
 def render_node_types(schema: Schema) -> str:
     """Render the node type table and the node groups."""
     rows = [
-        [str(e.id), f"`{e.name}`", e.fields["children"], e.fields["doc"]]
+        [str(e.id), f"`{e.name}`", e.fields["children"], _doc(e)]
         for e in schema.entries("node_types")
     ]
     groups = "\n".join(
@@ -405,7 +446,7 @@ def render_commands(schema: Schema) -> str:
                 _hex(c.id),
                 f"`{c.name}`",
                 *(c.fields.get(col, "") for col in columns),
-                c.fields["doc"],
+                _doc(c),
             ]
             for c in commands
         ]
@@ -432,7 +473,7 @@ def render_properties(schema: Schema) -> str:
                     f"`{p.fields['default']}`",
                     f"`{p.fields['nodes']}`",
                     marks,
-                    p.fields["doc"],
+                    _doc(p),
                 ],
             )
         header = ["ID", "Name", "Type", "Default", "Nodes", "A/I", "Description"]
@@ -450,7 +491,7 @@ def render_events(schema: Schema) -> str:
                 _hex(e.id),
                 f"`{e.name}`",
                 *(e.fields.get(col, "") for col in columns),
-                e.fields["doc"],
+                _doc(e),
             ]
             for e in events
         ]
@@ -467,7 +508,7 @@ def render_queries(schema: Schema) -> str:
             f"`{q.name}`",
             q.fields["node"],
             q.fields["args"],
-            q.fields["result"],
+            _marked(q.fields["result"], q),
             "yes" if "layout" in q.flags else "no",
         ]
         for q in schema.entries("queries")
@@ -494,7 +535,7 @@ def render_enums(schema: Schema) -> str:
 def render_diagnostics(schema: Schema) -> str:
     """Render the diagnostic codes."""
     rows = [
-        [str(d.id), f"`{d.name}`", d.fields["severity"], d.fields["doc"]]
+        [str(d.id), f"`{d.name}`", d.fields["severity"], _doc(d)]
         for d in schema.entries("diagnostics")
     ]
     return _table(["Code", "Name", "Severity", "Meaning"], rows)

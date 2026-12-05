@@ -60,6 +60,8 @@ generated:
         - tools/strata_gen.py
   script:
     - python3 tools/strata_gen.py check
+    # spec 25.3: deprecation markers in the spec tables and every backend
+    - python3 -c "import sys; sys.path[:0] = ['tools', 'tools/tests']; import test_deprecations; [f() for n, f in vars(test_deprecations).items() if n.startswith('test_')]"
 
 python:core:
   # The Python binding against the built core (spec 29.5 step 14): layer 0 through the C ABI,
