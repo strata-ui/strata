@@ -201,7 +201,8 @@ impl Kernel {
             self.text_font_removed(r.node);
         }
         // nodes that still use it behave as with resource 0
-        self.resource_changed(r.node);
+        let was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
+        self.resource_changed(r.node, was_image);
         Ok(())
     }
 
@@ -272,7 +273,7 @@ impl Kernel {
         if first && let Some(img) = image {
             self.events.push(ready_event(r.node, &img));
         }
-        self.resource_changed(r.node);
+        self.resource_changed(r.node, true);
         Ok(())
     }
 
@@ -297,8 +298,9 @@ impl Kernel {
         }
     }
 
-    /// The nodes showing resource `id` are laid out and drawn again.
-    fn resource_changed(&mut self, id: u32) {
+    /// The nodes showing resource `id` are laid out and drawn again; `was_image` tells
+    /// whether it was a ready image before the change.
+    fn resource_changed(&mut self, id: u32, was_image: bool) {
         let users: Vec<u32> = self
             .resources
             .users
@@ -311,8 +313,8 @@ impl Kernel {
             }
         }
         // image fills of `background` (spec 04.4) are not tracked per node: an image that
-        // became ready or changed draws every window again
-        if self.resource_image(id).is_some() {
+        // became ready, changed or went away draws every window again
+        if was_image || self.resource_image(id).is_some() {
             self.repaint.extend(self.windows.keys().copied());
         }
     }
@@ -368,7 +370,9 @@ impl Kernel {
                     e = registered_event(done.id, file);
                 }
                 let template = matches!(loaded, Loaded::Template(_));
+                let mut was_image = false;
                 if let Some(entry) = self.resources.entries.get_mut(&done.id) {
+                    was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
                     entry.state = State::Ready(loaded);
                 }
                 self.events.push(e);
@@ -380,7 +384,7 @@ impl Kernel {
                 } else if template {
                     self.template_registered(done.id);
                 }
-                self.resource_changed(done.id);
+                self.resource_changed(done.id, was_image);
             }
             Err(err) => self.load_failed(done.id, err),
         }
@@ -475,8 +479,14 @@ impl Kernel {
             ));
             return;
         }
+        let mut was_image = false;
         if let Some(entry) = self.resources.entries.get_mut(&id) {
+            was_image = matches!(entry.state, State::Ready(Loaded::Image(..)));
             entry.state = State::Failed;
+        }
+        // a ready image that failed now draws as resource 0 (spec 05.6)
+        if was_image {
+            self.resource_changed(id, true);
         }
         self.template_failed(id);
         {

@@ -28,8 +28,7 @@ pub trait Source {
     fn image(&self, id: u32) -> Option<Image>;
 
     /// The image of resource `id` once it is ready, for image fills of `background`.
-    fn resource_image(&self, id: u32) -> Option<Image> {
-        let _ = id;
+    fn resource_image(&self, _id: u32) -> Option<Image> {
         None
     }
 
