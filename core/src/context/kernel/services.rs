@@ -49,7 +49,7 @@ fn spend(budget: &mut usize, len: usize) -> Result<(), Refusal> {
     if len > MAX_TEXT || len > *budget {
         return Err((
             D::LimitExceeded,
-            "the dialog's texts are too long (spec 05.7)".into(),
+            "the texts are too long (spec 05.7)".into(),
         ));
     }
     *budget -= len;

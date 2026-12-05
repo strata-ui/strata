@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
@@ -18,8 +19,9 @@ use super::PlatformEvent;
 use super::services::{NotificationSpec, Results};
 use super::shell::Wake;
 
-/// Toasts whose clicks this thread still listens for; the oldest is forgotten beyond this.
-const MAX_TOASTS: usize = 64;
+/// Toasts whose clicks this thread still listens for, as many as the kernel keeps live
+/// (`MAX_LIVE` in `context/kernel/notify.rs`); the oldest is forgotten beyond this.
+const MAX_TOASTS: usize = 1024;
 /// Longest tag or group a toast takes (UTF-16 units).
 const MAX_TAG: usize = 64;
 /// The group of toasts whose app gave no usable tag.
@@ -34,11 +36,19 @@ struct Toast {
     token: i64,
     group: HSTRING,
     app_id: HSTRING,
+    /// Set by the click handler: a click ends the notification, as in the kernel.
+    clicked: Arc<AtomicBool>,
 }
+
+/// What withdrawing a toast no longer listened to needs: its ID, group and `app_id`.
+type Retired = (u32, HSTRING, HSTRING);
 
 thread_local! {
     /// The toasts of the context running on this (UI) thread.
     static TOASTS: RefCell<VecDeque<Toast>> = const { RefCell::new(VecDeque::new()) };
+    /// Toasts pushed out of `TOASTS`, so a later withdraw still takes them out of the
+    /// notification center; as many as `TOASTS` holds.
+    static RETIRED: RefCell<VecDeque<Retired>> = const { RefCell::new(VecDeque::new()) };
     /// Per `app_id` looked at: whether the system shows toasts for it.
     static REGISTERED: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
 }
@@ -63,6 +73,14 @@ pub(super) fn withdraw(id: u32) {
     });
     if let Some(t) = gone {
         forget(&t, true);
+        return;
+    }
+    let retired = RETIRED.with_borrow_mut(|retired| {
+        let at = retired.iter().position(|r| r.0 == id)?;
+        retired.remove(at)
+    });
+    if let Some((id, group, app_id)) = retired {
+        remove_from_history(id, &group, &app_id);
     }
 }
 
@@ -73,6 +91,7 @@ pub(super) fn clear() {
     for t in &all {
         forget(t, false);
     }
+    RETIRED.with_borrow_mut(VecDeque::clear);
     REGISTERED.with_borrow_mut(|r| *r = None);
 }
 
@@ -84,10 +103,29 @@ fn forget(t: &Toast, remove: bool) {
         if let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&t.app_id) {
             let _ = notifier.Hide(&t.notification);
         }
-        if let Ok(history) = ToastNotificationManager::History() {
-            let tag = HSTRING::from(t.id.to_string());
-            let _ = history.RemoveGroupedTagWithId(&tag, &t.group, &t.app_id);
-        }
+        remove_from_history(t.id, &t.group, &t.app_id);
+    }
+}
+
+/// Takes toast `id` out of the notification center.
+fn remove_from_history(id: u32, group: &HSTRING, app_id: &HSTRING) {
+    if let Ok(history) = ToastNotificationManager::History() {
+        let tag = HSTRING::from(id.to_string());
+        let _ = history.RemoveGroupedTagWithId(&tag, group, app_id);
+    }
+}
+
+/// Stops listening to the toasts clicked since the last call: the kernel has forgotten them.
+fn forget_clicked() {
+    let clicked = TOASTS.with_borrow_mut(|toasts| {
+        let (clicked, kept): (VecDeque<Toast>, _) = std::mem::take(toasts)
+            .into_iter()
+            .partition(|t| t.clicked.load(Ordering::Relaxed));
+        *toasts = kept;
+        clicked
+    });
+    for t in &clicked {
+        forget(t, false);
     }
 }
 
@@ -199,7 +237,8 @@ fn toast(
     let group = HSTRING::from(group_of(&spec.tag));
     toast.SetTag(&HSTRING::from(id.to_string()))?;
     toast.SetGroup(&group)?;
-    let (results, wake) = (results.clone(), Arc::clone(wake));
+    let clicked = Arc::new(AtomicBool::new(false));
+    let (results, wake, seen) = (results.clone(), Arc::clone(wake), Arc::clone(&clicked));
     // runs on a thread of the system's: the click goes through `results`
     let handler = TypedEventHandler::<ToastNotification, IInspectable>::new(move |_, args| {
         let arguments = args
@@ -208,6 +247,7 @@ fn toast(
             .and_then(|a| a.Arguments().ok())
             .map(|a| a.to_string_lossy())
             .unwrap_or_default();
+        seen.store(true, Ordering::Relaxed);
         results.push(PlatformEvent::NotificationActivated {
             id,
             action: action_of(&arguments),
@@ -220,6 +260,7 @@ fn toast(
         let _ = toast.RemoveActivated(token);
         return Err(e);
     }
+    forget_clicked();
     let evicted = TOASTS.with_borrow_mut(|toasts| {
         toasts.push_back(Toast {
             id,
@@ -227,6 +268,7 @@ fn toast(
             token,
             group,
             app_id,
+            clicked,
         });
         (toasts.len() > MAX_TOASTS)
             .then(|| toasts.pop_front())
@@ -234,6 +276,12 @@ fn toast(
     });
     if let Some(old) = evicted {
         forget(&old, false);
+        RETIRED.with_borrow_mut(|retired| {
+            if retired.len() >= MAX_TOASTS {
+                retired.pop_front();
+            }
+            retired.push_back((old.id, old.group, old.app_id));
+        });
     }
     Ok(())
 }
@@ -266,6 +314,21 @@ mod tests {
             ..NotificationSpec::default()
         };
         assert!(toast_xml(&plain).starts_with("<toast launch=\"body\" duration=\"long\">"));
+    }
+
+    #[test]
+    fn an_embedded_context_leaves_nothing_for_the_next_one() {
+        for _ in 0..2 {
+            let context = super::super::headless::Headless::embedded();
+            registered("dev.strata.tests.unregistered");
+            RETIRED.with_borrow_mut(|r| {
+                r.push_back((7, HSTRING::from(DEFAULT_GROUP), HSTRING::from("dev.strata")));
+            });
+            drop(context);
+            assert!(REGISTERED.with_borrow(Option::is_none));
+            assert!(RETIRED.with_borrow(VecDeque::is_empty));
+            assert!(TOASTS.with_borrow(VecDeque::is_empty));
+        }
     }
 
     #[test]

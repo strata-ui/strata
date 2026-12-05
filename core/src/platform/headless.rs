@@ -163,11 +163,14 @@ impl Headless {
     }
 }
 
-/// An embedded app's tray icons go with its context (spec 17.5).
+/// An embedded app's tray icons go with its context (spec 17.5); its toasts stay, but nobody
+/// listens to them any more.
 impl Drop for Headless {
     fn drop(&mut self) {
         if self.embedded {
             super::shell::clear();
+            #[cfg(target_os = "windows")]
+            super::notifications::clear();
         }
     }
 }

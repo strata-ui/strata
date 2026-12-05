@@ -826,9 +826,13 @@ impl Writer {
                         .collect()
                 });
                 let mut v = v;
-                // data for the record: its DataRef goes to v[0..1]
+                // data for the record: its DataRef goes to v[0..1]; "data_zeros" appends
+                // that many zero bytes, for data too long to write as hex
                 if let Some(h) = op.get("data_hex") {
-                    let [o, l] = self.data(&hex(h.as_str().unwrap()));
+                    let mut data = hex(h.as_str().unwrap());
+                    let zeros = op.get("data_zeros").map_or(0, |n| n.as_u64().unwrap());
+                    data.resize(data.len() + usize::try_from(zeros).unwrap(), 0);
+                    let [o, l] = self.data(&data);
                     v[0] = o;
                     v[1] = l;
                 }

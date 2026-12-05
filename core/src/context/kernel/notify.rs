@@ -126,8 +126,9 @@ impl Kernel {
             D::UnsupportedOnPlatform,
             0,
             format!(
-                "NOTIFY: app_id \"{}\" is no registered AppUserModelID (spec 28), so \
-                 notifications show as shell balloons without actions",
+                "NOTIFY: no toast could be shown for app_id \"{}\" (not a registered \
+                 AppUserModelID, spec 28, or the system refused it), so notifications show as \
+                 shell balloons without actions",
                 self.notify.app_id
             ),
         ));
@@ -144,8 +145,8 @@ mod tests {
     use crate::testing::{Buf, Ev, decode};
 
     /// A `NotificationSpec` in `b`'s data area with these texts, flags and actions.
-    fn spec_ref(b: &mut Buf, title: &str, flags: u32, actions: &[&str]) -> [u32; 2] {
-        let t = b.data(title.as_bytes());
+    fn spec_ref(b: &mut Buf, title: impl AsRef<[u8]>, flags: u32, actions: &[&str]) -> [u32; 2] {
+        let t = b.data(title.as_ref());
         let body = b.data(b"Body");
         let owned: Vec<String> = actions.iter().map(|s| (*s).to_owned()).collect();
         let list = if actions.is_empty() {
@@ -218,7 +219,7 @@ mod tests {
         assert!(spec.silent && spec.sticky);
         assert_eq!(spec.actions, ["Open", "Later"]);
         assert_eq!(spec.tag, "mail");
-        // short, outside the area, bad UTF-8
+        // short, outside the area
         assert_eq!(
             notification_spec(&entry[..36], area).map_err(|e| e.0),
             Err(DiagnosticCode::MalformedData)
@@ -239,6 +240,19 @@ mod tests {
             notification_spec(entry, area).map_err(|e| e.0),
             Err(DiagnosticCode::LimitExceeded)
         );
+        // a text that is no UTF-8, a text longer than 64 KiB
+        for (title, code) in [
+            (vec![0xFF], DiagnosticCode::MalformedData),
+            (vec![b'x'; (64 << 10) + 1], DiagnosticCode::LimitExceeded),
+        ] {
+            let mut b = Buf::new(3);
+            let [o, l] = spec_ref(&mut b, title, 0, &[]);
+            let bytes = b.bytes();
+            let batch = Batch::new(&bytes).unwrap();
+            let area = batch.data_area();
+            let entry = &area[o as usize..(o + l) as usize];
+            assert_eq!(notification_spec(entry, area).map_err(|e| e.0), Err(code));
+        }
     }
 
     #[test]

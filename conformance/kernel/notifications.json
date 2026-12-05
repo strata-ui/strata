@@ -103,6 +103,39 @@
           "b": 0
         }
       ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 11,
+          "a": 0,
+          "b": 0,
+          "data_hex": "28000000010000000000000000000000000000000000000000000000000000000000000000000000ff"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 12,
+          "a": 0,
+          "b": 0,
+          "data_hex": "28000000010001000000000000000000000000000000000000000000000000000000000000000000",
+          "data_zeros": 65537
+        }
+      ]
     }
   ],
   "expect": [
@@ -171,6 +204,28 @@
     {
       "type": "BATCH_APPLIED",
       "a": 6,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 11,
+      "a": 0,
+      "code": "MALFORMED_DATA"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 7,
+      "b": 1
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 12,
+      "a": 0,
+      "code": "LIMIT_EXCEEDED"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 8,
       "b": 1
     }
   ]

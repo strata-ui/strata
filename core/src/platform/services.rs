@@ -1,6 +1,6 @@
 //! Platform services (spec 17.5): opening URIs, revealing files, message boxes, file
-//! dialogs, taskbar progress and notifications. Dialogs run on a thread of their own, so the frame loop
-//! keeps going; their result comes back as [`PlatformEvent::DialogResult`].
+//! dialogs, taskbar progress and notifications. Dialogs run on a thread of their own, so the
+//! frame loop keeps going; their result comes back as [`PlatformEvent::DialogResult`].
 //!
 //! Windows has native implementations; elsewhere URIs and files open through the desktop's
 //! opener and dialogs answer `unsupported` until their platform code exists.
