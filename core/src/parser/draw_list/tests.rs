@@ -284,3 +284,47 @@ fn validate_reports_the_end_only() {
         Err(DataError::Malformed)
     );
 }
+
+#[test]
+fn shared_paints_and_family_lists_count_their_bytes() {
+    // rule N6: many commands that point at one large paint or family list would otherwise
+    // copy it again and again
+    let area = vec![0u8; 1 << 20];
+    let len = u32::try_from(area.len()).unwrap();
+    let paints: Vec<u32> = (0..8)
+        .flat_map(|_| [op::FILL_PAINT, 0, len, fill_rule::NONZERO])
+        .collect();
+    let d = decode(&words(&paints), &area);
+    assert_eq!(
+        d.end.map(|p| (p.index, p.kind)),
+        Some((3, ProblemKind::End(DataError::Limit)))
+    );
+    let name = "a".repeat(1 << 20);
+    let area = super::super::formats::encode_string_list(&[name.as_str()]);
+    let len = u32::try_from(area.len()).unwrap();
+    let texts: Vec<u32> = (0..8)
+        .flat_map(|_| {
+            [
+                op::TEXT,
+                0,
+                0,
+                f(0.0),
+                f(10.0),
+                f(12.0),
+                f(0.0),
+                f(0.0),
+                f(0.0),
+                f(1.0),
+                400,
+                0,
+                len,
+            ]
+        })
+        .collect();
+    let d = decode(&words(&texts), &area);
+    assert_eq!(d.ops.len(), 3);
+    assert_eq!(
+        d.end.map(|p| (p.index, p.kind)),
+        Some((3, ProblemKind::End(DataError::Limit)))
+    );
+}

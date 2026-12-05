@@ -54,8 +54,10 @@ pub const MAX_SAVE_DEPTH: usize = 64;
 pub const MAX_CLIPS: usize = 64;
 
 /// Work one list may cost at most, in units: every command 1, every `FILL`, `FILL_PAINT`,
-/// `STROKE` and `CLIP` the elements of the current path, every `TEXT` its bytes. A list that
-/// would cost more ends with `LIMIT_EXCEEDED` (rule N6: bounded work per frame).
+/// `STROKE` and `CLIP` the elements of the current path, every `FILL_PAINT` the bytes of its
+/// paint list, every `TEXT` the bytes of its text and of its family list. A list that would
+/// cost more ends with `LIMIT_EXCEEDED` (rule N6: bounded work per frame; the bytes also bound
+/// the copies the decoded and the stored list keep).
 pub const MAX_WORK: usize = 1 << 22;
 
 /// Largest text size of `TEXT`, as for `font_size`.
@@ -326,14 +328,7 @@ fn command(
     }
     // path commands grow the current path; the limit is the work it costs to paint it
     let grow = |st: &mut State, n: usize| st.path = st.path.saturating_add(n);
-    let painted = |st: &mut State| {
-        st.work = st.work.saturating_add(st.path);
-        if st.work > MAX_WORK {
-            Err(DataError::Limit)
-        } else {
-            Ok(())
-        }
-    };
+    let painted = |st: &mut State| charge(st, st.path);
     let cmd = match code {
         op::BEGIN_PATH => {
             st.path = 0;
@@ -385,6 +380,7 @@ fn command(
             let paint = resolve(area, c.data_ref()?)?;
             let even_odd = rule(c.u32()?);
             painted(st)?;
+            charge(st, paint.len())?;
             // exactly one valid entry (spec 14.7)
             let one = Cursor::new(paint).u32().ok() == Some(1)
                 && validate(DataFormat::PaintList, paint, area).is_ok();
@@ -470,9 +466,11 @@ fn command(
         Some(DrawOp::MoveTo(_) | DrawOp::LineTo(_) | DrawOp::QuadTo(_) | DrawOp::CubicTo(_)) => {
             grow(st, 1);
         }
-        // an arc becomes a few cubic curves, a rectangle five elements, an ellipse and a
-        // rounded rectangle at most ten
-        Some(DrawOp::ArcTo { .. }) => grow(st, 8),
+        // an arc becomes cubic curves: kurbo makes ceil((1.1163 r / tol)^(1/6) * sweep / 2 pi)
+        // of them, at most 24 for radii up to about 1.4e6 (after SVG radius scaling) and the
+        // renderer's tolerance of 0.01; a rectangle five elements, an ellipse and a rounded
+        // rectangle at most ten
+        Some(DrawOp::ArcTo { .. }) => grow(st, 24),
         Some(DrawOp::Close) => grow(st, 1),
         Some(DrawOp::Rect(_)) => grow(st, 5),
         Some(DrawOp::RoundedRect(_) | DrawOp::Ellipse(_)) => grow(st, 10),
@@ -481,14 +479,29 @@ fn command(
     Ok(cmd)
 }
 
+/// Adds `n` units of work; `LIMIT_EXCEEDED` once the list costs more than [`MAX_WORK`].
+fn charge(st: &mut State, n: usize) -> Result<(), DataError> {
+    st.work = st.work.saturating_add(n);
+    if st.work > MAX_WORK {
+        Err(DataError::Limit)
+    } else {
+        Ok(())
+    }
+}
+
 /// `TEXT`: the text and the family list are references into `area`.
 fn text(c: &mut Cursor<'_>, area: &[u8], st: &mut State) -> Result<Option<DrawOp>, DataError> {
-    let content = utf8(resolve(area, c.data_ref()?)?)?;
+    let content = resolve(area, c.data_ref()?)?;
+    // charged before it is checked, so a large text shared by many commands is not copied
+    // or checked again and again
+    charge(st, content.len())?;
+    let content = utf8(content)?;
     let origin = floats::<2>(c)?;
     let size = c.f32()?;
     let rgba = floats::<4>(c)?;
     let weight = c.u32()?;
     let families = resolve(area, c.data_ref()?)?;
+    charge(st, families.len())?;
     let families = if families.is_empty() {
         Vec::new()
     } else {
@@ -497,10 +510,6 @@ fn text(c: &mut Cursor<'_>, area: &[u8], st: &mut State) -> Result<Option<DrawOp
             .map(str::to_owned)
             .collect()
     };
-    st.work = st.work.saturating_add(content.len());
-    if st.work > MAX_WORK {
-        return Err(DataError::Limit);
-    }
     let usable = size.is_finite() && size > 0.0 && size <= MAX_TEXT_SIZE;
     Ok(match (coords(origin), color(rgba)) {
         (Some(origin), Some(color)) if usable && (1..=1000).contains(&weight) => {

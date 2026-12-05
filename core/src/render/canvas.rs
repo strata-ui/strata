@@ -13,6 +13,12 @@ use crate::scene::{CanvasDraw, CanvasOp, Shape};
 /// Accuracy of arcs of a canvas path, in canvas px.
 const ARC_TOLERANCE: f64 = 0.01;
 
+/// Largest magnitude of a linear coefficient of a canvas's compound transform (rule N6: the
+/// rasterizer divides curves, round caps and joins into a number of pieces that grows with
+/// the scale, and each `TRANSFORM` entry is bounded but their product is not). A transform
+/// beyond it draws nothing, as one that collapses the plane.
+const MAX_SCALE: f64 = 1.0e6;
+
 /// The current path of a canvas (spec 14.7) with its current point. A segment without a
 /// subpath starts one at its first point, as the HTML canvas does, so kurbo always sees a
 /// `MoveTo` first.
@@ -192,8 +198,13 @@ pub(super) fn draw(
             break;
         };
         let m = origin * state.m;
-        // a transform that collapses the plane or overflowed draws nothing
-        let usable = m.determinant() != 0.0 && m.as_coeffs().iter().all(|v| v.is_finite());
+        // a transform that collapses the plane, overflowed or scales beyond MAX_SCALE draws
+        // nothing
+        let linear = &state.m.as_coeffs()[..4];
+        let usable = m.determinant() != 0.0
+            && m.determinant().is_finite()
+            && m.as_coeffs().iter().all(|v| v.is_finite())
+            && linear.iter().all(|v| v.abs() <= MAX_SCALE);
         let drawn = usable && !pen.path.elements().is_empty();
         match op {
             CanvasOp::Draw(d) => match *d {

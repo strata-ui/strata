@@ -250,8 +250,6 @@ impl Writer {
         ]);
     }
 
-    /// spec 04.4 `ClipboardData` from `[{"format", "mime" (custom), "text" or "list"}]`; the
-    /// bytes it refers to go into the data area.
     /// spec 14.7 `DrawList`: `[name, args...]` per command, in the order of the spec table.
     /// Argument kinds: `f` f32, `u` u32, `R` `FillRule`, `C` `StrokeCap`, `J` `StrokeJoin`,
     /// `P` a `PaintList` as hex, `S` a UTF-8 text, `L` a `StringList`; all three placed in the
@@ -326,6 +324,8 @@ impl Writer {
         out
     }
 
+    /// spec 04.4 `ClipboardData` from `[{"format", "mime" (custom), "text" or "list"}]`; the
+    /// bytes it refers to go into the data area.
     fn clipboard_list(&mut self, items: &[Json]) -> Vec<u8> {
         let mut entries = Vec::new();
         for item in items {

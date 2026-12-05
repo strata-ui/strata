@@ -253,3 +253,28 @@ fn canvas_arcs_and_degenerate_transforms_draw_safely() {
     assert!(all().any(|(x, y)| px(&f, x, y) == [0, 0, 0, 255]));
     assert!(all().all(|(x, y)| px(&f, x, y)[1] == px(&f, x, y)[0]));
 }
+
+#[test]
+fn canvas_transforms_that_scale_too_far_draw_nothing() {
+    // rule N6: each TRANSFORM entry is bounded, their product is not; a round cap at a scale
+    // of 1e60 would make billions of curves
+    let mut ops = vec![DrawOp::Transform([1.0e6, 0.0, 0.0, 1.0e6, 0.0, 0.0]); 10];
+    ops.extend([
+        DrawOp::MoveTo([0.0, 0.0]),
+        DrawOp::LineTo([1.0e-6, 1.0e-6]),
+        DrawOp::Stroke {
+            color: BLACK,
+            width: 1.0,
+            cap: crate::schema::enums::stroke_cap::ROUND,
+            join: crate::schema::enums::stroke_join::ROUND,
+            miter_limit: 4.0,
+        },
+        DrawOp::Rect([0.0, 0.0, 1.0, 1.0]),
+        DrawOp::Fill {
+            color: BLACK,
+            even_odd: false,
+        },
+    ]);
+    let f = draw(&canvas(ops), 16, 16, 1.0, [1.0; 4]);
+    assert!((0..16).all(|y| (0..16).all(|x| px(&f, x, y) == [255, 255, 255, 255])));
+}
