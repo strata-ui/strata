@@ -215,6 +215,9 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
     // a Pop without its Push would unbalance vello's layer stack; the scene never produces
     // one, but the renderer stays total anyway (rule N6)
     let mut depth = 0usize;
+    // transforms in effect, innermost last; logical px to device pixels at the bottom
+    let base = Affine::scale(scale);
+    let mut transforms: Vec<Affine> = Vec::new();
     for item in &scene.items {
         match item {
             Item::Fill(shape, color) => {
@@ -254,7 +257,8 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                 ctx.set_fill_rule(Fill::NonZero);
                 for run in runs {
                     ctx.set_paint(paint(run.color));
-                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions
+                    // spec 11.7: baselines sit on physical pixels, x keeps subpixel positions;
+                    // under a transform the snap happens before it (transforms are not rounded)
                     let glyphs = run.glyphs.iter().map(|g| vello_cpu::Glyph {
                         id: g.id,
                         x: origin[0] + g.x,
@@ -286,6 +290,16 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
                     ctx.pop_layer();
                     depth -= 1;
                 }
+            }
+            Item::PushTransform(m) => {
+                let outer = transforms.last().copied().unwrap_or(base);
+                let next = outer * Affine::new(*m);
+                transforms.push(next);
+                ctx.set_transform(next);
+            }
+            Item::PopTransform => {
+                transforms.pop();
+                ctx.set_transform(transforms.last().copied().unwrap_or(base));
             }
         }
     }

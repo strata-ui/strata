@@ -1,0 +1,634 @@
+{
+  "id": "interaction/transformed-hit",
+  "spec": "13-input-focus.md#131-hit-test",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "translate",
+          "value": [
+            50,
+            50
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "pointer_buttons"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "rotate",
+          "value": 90
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "events",
+          "value": "pointer_buttons"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 70
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "scale",
+          "value": [
+            0,
+            0
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "APPEND",
+          "node": 5,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "inset_top",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "translate",
+          "value": [
+            20,
+            0
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "translate",
+          "value": [
+            0,
+            10
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "events",
+          "value": "wheel"
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 8,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 7
+        },
+        {
+          "op": "APPEND",
+          "node": 7,
+          "child": 8
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "inset_left",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "inset_top",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "overflow",
+          "value": "clip"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "rotate",
+          "value": 45
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "pointer_events",
+          "value": "children_only"
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "inset_left",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "inset_top",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 8,
+          "prop": "height",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 55,
+          "y": 58
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 55,
+          "y": 58
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 85,
+          "y": 20
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 85,
+          "y": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 1,
+          "x": 5,
+          "y": 5
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 2,
+          "x": 55,
+          "y": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 3,
+          "x": 10,
+          "y": 80
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 5,
+          "x": 25,
+          "y": 55
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "wheel",
+          "x": 25,
+          "y": 55,
+          "dx": 0,
+          "dy": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 6,
+          "x": 79,
+          "y": 61
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 7,
+          "x": 70,
+          "y": 70
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "POINTER_DOWN",
+      "node": 2,
+      "a": 1,
+      "sub": 1,
+      "v": [
+        5,
+        8,
+        55,
+        58
+      ]
+    },
+    {
+      "type": "POINTER_UP",
+      "node": 2,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "POINTER_DOWN",
+      "node": 3,
+      "a": 1,
+      "sub": 1,
+      "v": [
+        10,
+        5,
+        85,
+        20
+      ]
+    },
+    {
+      "type": "POINTER_UP",
+      "node": 3,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        {
+          "u32": 3
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        20,
+        20
+      ]
+    },
+    {
+      "type": "WHEEL",
+      "node": 6,
+      "v": [
+        0,
+        3,
+        5,
+        5
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "v": [
+        {
+          "u32": 6
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        {
+          "u32": 8
+        },
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

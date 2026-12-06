@@ -95,6 +95,7 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "FlexDirection" => enums::flex_direction::from_name(value),
         "Unit" => enums::unit::from_name(value),
         "EventMask" => enums::event_mask::from_name(value),
+        "PointerEvents" => enums::pointer_events::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
 }

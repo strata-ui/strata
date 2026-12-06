@@ -166,8 +166,9 @@ impl Kernel {
         }
         let bit = match p.map(affects_layout) {
             Some(None)
-                if p.and_then(PropertyInfo::get)
-                    .is_some_and(|i| matches!(i.group, "Appearance" | "Text" | "Image")) =>
+                if p.and_then(PropertyInfo::get).is_some_and(|i| {
+                    matches!(i.group, "Appearance" | "Text" | "Image" | "Transform")
+                }) =>
             {
                 PAINT
             }
