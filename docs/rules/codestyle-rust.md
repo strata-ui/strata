@@ -8,9 +8,9 @@ Scope: organisation-wide.
 ## Toolchain and MSRV
 
 - **Edition 2024** for every crate, inherited from `[workspace.package]`. _Enforced by: [workspace-lints.toml](snippets/workspace-lints.toml) (later the root `Cargo.toml`)._
-- **Pinned development toolchain.** [rust-toolchain.toml](../../rust-toolchain.toml) names an exact stable release so rustfmt and clippy give identical results everywhere. It moves to the newest stable at least every 12 weeks, in a `build(deps)` MR that also fixes new lint findings. _Enforced by: rustup reads the file; review for the cadence._
-- **MSRV policy (proposal, maintainers may change it).** The minimum supported Rust version is `rust-version` in `[workspace.package]`. It trails the pinned toolchain by about six months (four stable releases), is never below 1.85 (first release with edition 2024) and never below what a core dependency requires. Raising it is its own `build(deps)` MR with a changelog entry; after 1.0 only in minor releases. Why: wide platform support (D-009) also means older distribution compilers. _Enforced by: Cargo refuses older compilers; the `msrv` CI job builds with exactly that version._
-- **Nightly only where required.** Miri and cargo-fuzz run on the nightly pinned in [rust.yml](../../.gitlab/ci/rust.yml); nothing else needs nightly features. _Enforced by: CI builds on the pinned stable._
+- **Pinned development toolchain.** [rust-toolchain.toml](../../rust-toolchain.toml) names an exact stable release so rustfmt and clippy give identical results everywhere. It moves to the newest stable at least every 12 weeks, in a `build(deps)` PR that also fixes new lint findings. _Enforced by: rustup reads the file; review for the cadence._
+- **MSRV policy (proposal, maintainers may change it).** The minimum supported Rust version is `rust-version` in `[workspace.package]`. It trails the pinned toolchain by about six months (four stable releases), is never below 1.85 (first release with edition 2024) and never below what a core dependency requires. Raising it is its own `build(deps)` PR with a changelog entry; after 1.0 only in minor releases. Why: wide platform support (D-009) also means older distribution compilers. _Enforced by: Cargo refuses older compilers; the `msrv` CI job builds with exactly that version._
+- **Nightly only where required.** Miri and cargo-fuzz run on the nightly pinned in [.github/nightly-toolchain](../../.github/nightly-toolchain); nothing else needs nightly features. _Enforced by: CI builds on the pinned stable._
 
 ## Formatting and lints
 

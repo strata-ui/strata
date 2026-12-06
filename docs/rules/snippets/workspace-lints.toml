@@ -1,9 +1,9 @@
 # Canonical [workspace.package] and [workspace.lints] for every Strata Cargo workspace.
 #
 # Copy these tables into the root Cargo.toml when the workspace is created. Every member
-# crate then declares `[lints] workspace = true` (checked by .gitlab/scripts/strata_rules.py).
+# crate then declares `[lints] workspace = true` (checked by .github/scripts/strata_rules.py).
 # Once the root Cargo.toml exists it becomes the canonical source and this file is deleted.
-# Rules: docs/rules/codestyle-rust.md. Changing a lint changes a rule: label the MR `rules`.
+# Rules: docs/rules/codestyle-rust.md. Changing a lint changes a rule: label the PR `rules`.
 # CI runs clippy with `-D warnings`, so every "warn" below fails CI but not local builds.
 
 [workspace.package]

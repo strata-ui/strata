@@ -1,0 +1,127 @@
+# Starter CI for Strata satellite repositories: copy to `.github/workflows/ci.yml`. Replace
+# STRATA_COMMIT with the canonical_ref from .strata-rules.toml (a full commit SHA); the weekly
+# rules bump opens a pull request that moves both, and the ref in pr-metadata.yml, together. Remove
+# the jobs for languages this repository does not use; `rules-check` stays. The PR metadata check
+# lives in its own file (strata-pr-metadata.yml), so that editing a title or a label re-runs only it.
+#
+# Setup in the repository (docs/rules/repositories.md, "Creating a satellite repository"):
+# - Settings, Secrets and variables, Actions: secret STRATA_RULES_TOKEN, a fine-grained token with
+#   `contents` and `pull-requests` write access to this repository only (used only by
+#   `rules-bump`; PRs opened with GITHUB_TOKEN start no workflows).
+# - Ruleset on `master`: require the status checks `Rules: check` and `PR metadata / PR metadata`
+#   plus the language jobs.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "23 4 * * 1" # weekly rules bump
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  STRATA_COMMIT: STRATA_COMMIT
+
+jobs:
+  rules-check:
+    name: "Rules: check"
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: strata-ui/strata
+          ref: ${{ env.STRATA_COMMIT }}
+          path: .strata-canonical
+          persist-credentials: false
+      - run: python3 .strata-canonical/.github/scripts/strata_rules.py check --source .strata-canonical
+      - run: python3 .strata-canonical/.github/scripts/strata_rules.py soft-limits
+
+  rust:
+    name: Rust
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # the version pinned in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny check
+
+  python:
+    name: Python
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install "ruff==0.16.9" "pyright==1.1.414" pytest # pins of strata
+      - run: ruff format --check . && ruff check --output-format=github . && pyright
+      - run: python3 -m pytest
+
+  prettier:
+    name: Prettier
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install prettier --check .
+
+  rules-bump:
+    # Moves canonical_ref and STRATA_COMMIT to strata `master`, rewrites the synced copies and
+    # opens the PR `build(rules): sync organisation rules` (docs/rules/repositories.md).
+    name: "Rules: bump"
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.STRATA_RULES_TOKEN }}
+      - name: Sync and open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.STRATA_RULES_TOKEN }}
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/strata-ui/strata.git .strata-canonical
+          sha=$(git -C .strata-canonical rev-parse HEAD)
+          sed -i "s/^canonical_ref = .*/canonical_ref = \"$sha\"/" .strata-rules.toml
+          sed -i -E "s#(strata-ui/strata/\.github/workflows/[^@]+@)[0-9a-f]{40}#\1$sha#" .github/workflows/pr-metadata.yml
+          sed -i -E "s#^(  STRATA_COMMIT: )[0-9a-f]{40}#\1$sha#" .github/workflows/ci.yml
+          python3 .strata-canonical/.github/scripts/strata_rules.py sync --source .strata-canonical
+          rm -rf .strata-canonical
+          if git diff --quiet; then exit 0; fi
+          short=$(printf '%s' "$sha" | cut -c1-12)
+          branch="rules-sync/$short"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then exit 0; fi
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -am "build(rules): sync organisation rules to $short"
+          git push origin "$branch"
+          gh pr create --base master --head "$branch" --label rules \
+            --title "build(rules): sync organisation rules" \
+            --body "Moves canonical_ref to strata-ui/strata@$sha and rewrites the synced copies."

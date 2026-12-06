@@ -14,12 +14,12 @@ Scope: organisation-wide.
 
 ## Spec and RFCs
 
-- **Behavior changes update the spec** in the same MR; changes to normative behavior follow the RFC process (spec 29.3, [schema-and-generated-code.md](schema-and-generated-code.md#changing-the-schema)). _Enforced by: review, MR template._
+- **Behavior changes update the spec** in the same PR; changes to normative behavior follow the RFC process (spec 29.3, [schema-and-generated-code.md](schema-and-generated-code.md#changing-the-schema)). _Enforced by: review, PR template._
 
 ## Changelog
 
 - **Generated from commits.** The changelog is produced at release time from the Conventional Commit subjects and `BREAKING CHANGE` footers on `master` (tool proposal: git-cliff) and is not edited by hand, apart from a short release summary. Why: one source, no forgotten entries. _Enforced by: release pipeline (to be added with the first release)._
-- **Titles are written for users.** An MR title describes the effect, not the implementation, because it becomes a changelog line. _Enforced by: review._
+- **Titles are written for users.** A PR title describes the effect, not the implementation, because it becomes a changelog line. _Enforced by: review._
 
 ## Repository documents
 

@@ -1,4 +1,4 @@
-// Conventional Commits for merge request titles (they become the squash commit on master).
+// Conventional Commits for pull request titles (they become the squash commit on master).
 // Rules: docs/rules/git-and-prs.md. Everything except `scopes` is organisation-wide; a satellite
 // repository extends the synced copy of this file and overrides only `scope-enum`.
 
@@ -30,7 +30,7 @@ const scopes = {
   spec: "spec/ and spec/rfcs/",
   tools: "tools/ except the generator",
   rules: "docs/rules/, templates/, AGENTS.md, CLAUDE.md, lint and format configs",
-  ci: ".gitlab-ci.yml, .gitlab/ci/ and .gitlab/scripts/",
+  ci: ".github/ (workflows, scripts, templates)",
   deps: "dependency and toolchain updates",
   repo: "repository-wide changes no other scope covers",
 };

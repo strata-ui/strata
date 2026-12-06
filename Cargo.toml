@@ -4,7 +4,7 @@ members = ["core"]
 
 # [workspace.package] and [workspace.lints]: verbatim copy of docs/rules/snippets/workspace-lints.toml,
 # which stays the sync source for satellites; change both together. Rules: docs/rules/codestyle-rust.md.
-# Changing a lint changes a rule: label the merge request `rules`.
+# Changing a lint changes a rule: label the pull request `rules`.
 # CI runs clippy with `-D warnings`, so every "warn" below fails CI but not local builds.
 
 [workspace.package]

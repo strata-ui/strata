@@ -16,21 +16,22 @@ Scope: organisation-wide.
 
 ## Untrusted input
 
-- **A fuzz target from the first MR.** Every new parser or decoder of external data (buffers, sub-formats, KDL templates, style packages, images, fonts, SVG, transport frames; spec 26.3) gets a cargo-fuzz target in the same MR. _Enforced by: review; CI runs every target briefly in each run._
+- **A fuzz target from the first PR.** Every new parser or decoder of external data (buffers, sub-formats, KDL templates, style packages, images, fonts, SVG, transport frames; spec 26.3) gets a cargo-fuzz target in the same PR. _Enforced by: review; CI runs every target briefly in each run._
 - **Checked access in parsers.** Parser modules enable `#![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]` and use checked reads and arithmetic. _Enforced by: clippy (module attribute, verified in review)._
 - **Limits before allocation.** Check every length and offset before use and enforce the limits of spec 05.7 before allocating. _Enforced by: fuzzing, negative conformance tests._
 - **Findings become tests.** Every fuzz or security finding is fixed together with a regression test (unit or negative conformance test); the fuzz corpus keeps the input. _Enforced by: review._
 
 ## Secrets and sensitive data
 
-- **No secrets in the repository**, in test data or in logs; CI secrets only as masked, protected GitLab CI/CD variables for the jobs that need them. _Enforced by: GitLab secret push protection and secret detection where the instance offers them (group setting), review._
+- **No secrets in the repository**, in test data or in logs; CI secrets only as GitHub Actions secrets for the jobs that need them (never available to workflows of fork PRs). _Enforced by: GitHub secret scanning and push protection (repository settings), review._
 - **Password content stays private.** Content of `password` inputs never reaches logs, diagnostics, recordings, the semantics tree or the agent endpoint (spec 26.2). _Enforced by: conformance tests._
 
 ## CI hardening
 
-- **Least privilege.** Jobs work with `CI_JOB_TOKEN`; a stronger token is granted only to the job that needs it (the `rules:bump` job: a project access token with role Developer and scope `write_repository`), stored as a protected variable so that pipelines of unprotected branches and forks never see it. _Enforced by: review of CI changes._
-- **Untrusted values via environment.** MR titles, branch names and labels reach scripts only as quoted predefined variables (`"$CI_MERGE_REQUEST_TITLE"`) or read from the environment by the script, never through `$[[ inputs ]]` or other text substitution into commands. Why: prevents script injection. _Enforced by: review._
+- **Least privilege.** Every workflow sets `permissions: contents: read` for the `GITHUB_TOKEN` and widens it only per job; a stronger token is granted only to the job that needs it (the rules bump of satellites: the secret `STRATA_RULES_TOKEN`, a fine-grained token with `contents` and `pull-requests` write access to that repository only), which workflows of fork PRs never see. _Enforced by: review of workflow changes._
+- **Actions pinned by commit.** Third-party actions are referenced by full commit SHA with the version in a comment, never by tag or branch. Why: tags can be moved. _Enforced by: review; Dependabot updates the SHAs._
+- **Untrusted values via environment.** PR titles, branch names and labels reach scripts only through `env:` (`PR_TITLE: ${{ github.event.pull_request.title }}`, used as `"$PR_TITLE"`) or read by the script from the event payload, never through `${{ }}` expressions inside `run:`. Workflows do not use `pull_request_target`. Why: prevents script injection. _Enforced by: review._
 
 ## Reporting
 
-- **Vulnerabilities are reported privately** as described in `SECURITY.md` (synced into every repository, [template](../../templates/org-gitlab/SECURITY.md)), never in public issues (spec 26.4). _Enforced by: GitLab confidential issues._
+- **Vulnerabilities are reported privately** as described in `SECURITY.md` (inherited by every repository from the organisation's `.github` repository, [template](../../templates/org-github/SECURITY.md)), never in public issues (spec 26.4). _Enforced by: GitHub private vulnerability reporting (repository setting) and security advisories._

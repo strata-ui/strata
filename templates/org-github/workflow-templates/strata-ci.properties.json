@@ -1,0 +1,6 @@
+{
+  "name": "Strata satellite CI",
+  "description": "Organisation rule checks, PR metadata, Rust, Python and Prettier jobs and the weekly rules bump of a Strata satellite repository.",
+  "iconName": "octicon checklist",
+  "categories": ["Rust", "Python", "TypeScript"]
+}

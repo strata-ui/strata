@@ -8,13 +8,13 @@ Scope: organisation-wide.
 ## Versions
 
 - **Shipped code supports CPython 3.10+** (spec 23.6), and PyPy where possible. _Enforced by: ruff `target-version`, pyright `pythonVersion`, CI test matrix with 3.10 and the newest release._
-- **Repository tooling may use 3.11+** (`tools/`, `.gitlab/scripts/`, for `tomllib`). _Enforced by: ruff `per-file-target-version`, pyright `executionEnvironments`._
+- **Repository tooling may use 3.11+** (`tools/`, `.github/scripts/`, for `tomllib`). _Enforced by: ruff `per-file-target-version`, pyright `executionEnvironments`._
 - **Layers 0 and 1 use the standard library only** (`ctypes`, `struct`, spec 23.6); NumPy is an optional extra for `SET_BULK`. Why: installing Strata must not pull in a dependency tree. _Enforced by: review of `pyproject.toml` ([dependencies.md](dependencies.md))._
 
 ## Tools
 
 - **Ruff formats and lints** with [ruff.toml](../../ruff.toml): line length 100, an explicit rule list with one comment per family. The pinned version is `required-version` in that file. _Enforced by: `ruff format --check .` and `ruff check .` in CI; ruff refuses to run in another version._
-- **Pyright in strict mode** with [pyrightconfig.json](../../pyrightconfig.json), plus checks beyond strict (implicit overrides, import cycles, unnecessary `type: ignore`). The pinned version is the `pyright-version` input of [python.yml](../../.gitlab/ci/python.yml). _Enforced by: `pyright` in CI._
+- **Pyright in strict mode** with [pyrightconfig.json](../../pyrightconfig.json), plus checks beyond strict (implicit overrides, import cycles, unnecessary `type: ignore`). The pinned version is `PYRIGHT_VERSION` in [ci.yml](../../.github/workflows/ci.yml). _Enforced by: `pyright` in CI._
 
 ## Idioms
 
