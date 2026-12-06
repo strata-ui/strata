@@ -24,6 +24,12 @@ pub trait Source {
     /// Content size of a leaf with content of its own (text), with lines broken at `width`
     /// (`None` = no limit, `Some(0.0)` = min-content); `None` for leaves without content.
     fn measure(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]>;
+    /// The wanted scroll position of a `scroll` node, zero on axes it does not scroll;
+    /// `None` for other nodes. Layout clamps it to the content (spec 11, `scroll`).
+    fn scroll_offset(&self, id: u32) -> Option<[f32; 2]> {
+        let _ = id;
+        None
+    }
 }
 
 /// A border box in logical px.
@@ -107,6 +113,8 @@ struct Placed {
     rect: Rect,
     /// Content box, unrounded.
     content: Rect,
+    /// A `scroll` node's clamped position and its maximum.
+    scroll: Option<([f32; 2], [f32; 2])>,
 }
 
 /// The layout state of one context.
@@ -121,6 +129,8 @@ pub struct Layout {
     /// Nodes that lost their parent since the last pass; they lose their rectangle unless a
     /// pass places them again.
     orphans: Vec<tf::NodeId>,
+    /// Nodes with a scroll position, for the reports after a pass.
+    scrolls: IdSet<u32>,
     /// Nodes visited by the last pass, to check that work follows the changes.
     visits: usize,
     /// Deepest level seen below each window, for the stack Taffy needs.
@@ -146,6 +156,7 @@ impl Default for Layout {
             placed: IdMap::default(),
             windows: IdMap::default(),
             touched: IdSet::default(),
+            scrolls: IdSet::default(),
             orphans: Vec::new(),
             visits: 0,
             depths: IdMap::default(),
@@ -167,6 +178,7 @@ impl Layout {
         }
         self.placed.remove(&id);
         self.windows.remove(&id);
+        self.scrolls.remove(&id);
     }
 
     /// Re-reads the layout properties of a node.
@@ -486,6 +498,23 @@ impl Layout {
                 width: (lay.size.width - bor.left - bor.right - pad.left - pad.right).max(0.0),
                 height: (lay.size.height - bor.top - bor.bottom - pad.top - pad.bottom).max(0.0),
             };
+            // a scroll node moves its children by its position, clamped to the content
+            let scroll = src.scroll_offset(id).map(|want| {
+                let max = self.scroll_max(node, [lay.size.width, lay.size.height], pad, bor);
+                // an infinite position is the end (`stick_to_end`); NaN is the start
+                let clamp = |v: f32, m: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, m) };
+                ([clamp(want[0], max[0]), clamp(want[1], max[1])], max)
+            });
+            let offset = scroll.map_or([0.0; 2], |(o, _)| o);
+            if scroll.is_some() {
+                self.scrolls.insert(id);
+            } else {
+                self.scrolls.remove(&id);
+            }
+            let kids_moved = moved
+                || old.is_none_or(|p| {
+                    p.scroll.map(|(o, _)| bits(&o)) != scroll.map(|(o, _)| bits(&o))
+                });
             self.placed.insert(
                 id,
                 Placed {
@@ -494,17 +523,17 @@ impl Layout {
                     scale,
                     rect,
                     content,
+                    scroll,
                 },
             );
             if old.is_none_or(|p| p.rect != rect) {
                 changed.push((id, rect));
             }
             if let Ok(kids) = self.tree.children(node) {
-                stack.extend(
-                    kids.into_iter()
-                        .rev()
-                        .map(|k| (k, level + 1, origin, moved)),
-                );
+                stack.extend(kids.into_iter().rev().map(|k| {
+                    let at = [origin[0] - offset[0], origin[1] - offset[1]];
+                    (k, level + 1, at, kids_moved)
+                }));
             }
         }
         // a full walk measures the depth; a partial one can only add to it
@@ -525,6 +554,39 @@ impl Layout {
     /// coordinates; text is laid out in it.
     pub fn content(&self, id: u32) -> Option<Rect> {
         self.placed.get(&id).map(|p| p.content)
+    }
+
+    /// The nodes that have a scroll position.
+    pub fn scroll_nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.scrolls.iter().copied()
+    }
+
+    /// A `scroll` node's position and maximum from the last pass.
+    pub fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
+        self.placed.get(&id).and_then(|p| p.scroll)
+    }
+
+    /// How far a node's children reach past its box: the far edges of all children plus the
+    /// end padding and border, less the node's size.
+    fn scroll_max(
+        &self,
+        node: tf::NodeId,
+        size: [f32; 2],
+        pad: tf::Rect<f32>,
+        bor: tf::Rect<f32>,
+    ) -> [f32; 2] {
+        let mut far = [0.0f32; 2];
+        for kid in self.tree.children(node).unwrap_or_default() {
+            // the end margin belongs to the scrollable content (as in CSS)
+            if let Ok(l) = self.tree.layout(kid) {
+                far[0] = far[0].max(l.location.x + l.size.width + l.margin.right);
+                far[1] = far[1].max(l.location.y + l.size.height + l.margin.bottom);
+            }
+        }
+        [
+            (far[0] + pad.right + bor.right - size[0]).max(0.0),
+            (far[1] + pad.bottom + bor.bottom - size[1]).max(0.0),
+        ]
     }
 }
 

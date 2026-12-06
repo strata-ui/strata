@@ -4,8 +4,8 @@
 
 use crate::layout::Rect;
 use crate::resource::Image;
-use crate::schema::enums::overflow;
 use crate::schema::enums::{image_rendering, object_fit};
+use crate::schema::enums::{overflow, scroll_axis, scrollbar};
 use crate::schema::prop;
 use crate::text::GlyphRun;
 
@@ -24,6 +24,78 @@ pub trait Source {
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
     /// The ready image an `image` node shows, if any.
     fn image(&self, id: u32) -> Option<Image>;
+    /// A `scroll` node's position and maximum; `None` for other nodes.
+    fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
+        let _ = id;
+        None
+    }
+}
+
+/// Scrollbar thumbs: thickness, distance from the edge and color (spec 11, `scrollbar`).
+const BAR: f32 = 4.0;
+const BAR_INSET: f32 = 2.0;
+const BAR_MIN: f32 = 16.0;
+const BAR_COLOR: Color = [0.5, 0.5, 0.5, 0.6];
+
+/// The scrollbar thumbs of a scroll node inside its border.
+fn scrollbars(
+    rect: Rect,
+    widths: [f32; 4],
+    pos: [f32; 2],
+    max: [f32; 2],
+    axes: [bool; 2],
+) -> Vec<Item> {
+    let [top, right, bottom, left] = widths;
+    let inner = Rect {
+        x: rect.x + left,
+        y: rect.y + top,
+        width: (rect.width - left - right).max(0.0),
+        height: (rect.height - top - bottom).max(0.0),
+    };
+    let mut out = Vec::new();
+    // with two thumbs each leaves the corner to the other
+    let both = (0..2).all(|i| axes[i] && max[i] > 0.0);
+    let corner = if both { BAR + BAR_INSET } else { 0.0 };
+    for axis in 0..2 {
+        if !axes[axis] || max[axis] <= 0.0 {
+            continue;
+        }
+        let (view, cross_start, cross_len, start) = if axis == 1 {
+            (inner.height, inner.x, inner.width, inner.y)
+        } else {
+            (inner.width, inner.y, inner.height, inner.x)
+        };
+        let track = view - 2.0 * BAR_INSET - corner;
+        if track <= 0.0 || cross_len < BAR + BAR_INSET {
+            continue;
+        }
+        let thumb = (track * view / (view + max[axis])).clamp(BAR_MIN.min(track), track);
+        let at = start + BAR_INSET + (track - thumb) * (pos[axis] / max[axis]).clamp(0.0, 1.0);
+        let across = cross_start + cross_len - BAR - BAR_INSET;
+        let r = if axis == 1 {
+            Rect {
+                x: across,
+                y: at,
+                width: BAR,
+                height: thumb,
+            }
+        } else {
+            Rect {
+                x: at,
+                y: across,
+                width: thumb,
+                height: BAR,
+            }
+        };
+        out.push(Item::Fill(
+            Shape {
+                rect: r,
+                radii: [[BAR / 2.0; 2]; 4],
+            },
+            BAR_COLOR,
+        ));
+    }
+    out
 }
 
 /// A straight-alpha sRGB color (spec 04.3).
@@ -328,6 +400,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         Node(u32),
         Pop,
         PopTransform,
+        Items(Vec<Item>),
     }
     let mut items = Vec::new();
     let mut stack = vec![Step::Node(root)];
@@ -339,6 +412,10 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             }
             Step::PopTransform => {
                 items.push(Item::PopTransform);
+                continue;
+            }
+            Step::Items(more) => {
+                items.extend(more);
                 continue;
             }
             Step::Node(id) => id,
@@ -416,9 +493,24 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             }
         }
         // spec 14.1 step 9: children, clipped to the inner border edge with overflow clip
-        let clipped = src.fixed(id, prop::OVERFLOW)[0] == overflow::CLIP;
+        // a scroll node always clips its content and shows its thumbs above it
+        let scroll = src.scroll(id);
+        let clipped = src.fixed(id, prop::OVERFLOW)[0] == overflow::CLIP || scroll.is_some();
         if layered {
             stack.push(Step::Pop);
+        }
+        if let Some((pos, max)) = scroll
+            && src.fixed(id, prop::SCROLLBAR)[0] != scrollbar::NEVER
+        {
+            let axes = match src.fixed(id, prop::SCROLL_AXIS)[0] {
+                scroll_axis::HORIZONTAL => [true, false],
+                scroll_axis::BOTH => [true, true],
+                _ => [false, true],
+            };
+            let bars = scrollbars(rect, widths, pos, max, axes);
+            if !bars.is_empty() {
+                stack.push(Step::Items(bars));
+            }
         }
         if clipped {
             items.push(Item::Push {

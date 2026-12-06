@@ -69,6 +69,10 @@ impl scene::Source for Source<'_> {
         self.layout.rect(id)
     }
 
+    fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
+        self.layout.scroll(id)
+    }
+
     fn content(&self, id: u32) -> Option<Rect> {
         self.layout.content(id)
     }
