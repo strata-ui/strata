@@ -27,6 +27,7 @@ include:
     inputs:
       runners: [linux, windows, macos] # spec 29.5 step 1
       miri: true
+      miri-args: "-p strata-core --lib -- ffi:: parser::" # Miri isolation forbids the file system tests
       fuzz: true
       sanitizers: true
 

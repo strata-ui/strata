@@ -179,6 +179,7 @@ rust:fuzz-nightly:
       allow_failure: true
   cache:
     key: fuzz-corpus-$CI_NODE_INDEX
+    when: always # keep the corpus of a run that found a crash
     paths:
       - "**/fuzz/corpus/"
   artifacts:
@@ -189,7 +190,9 @@ rust:fuzz-nightly:
 
 rust:sanitizers:
   # Spec 26.3: the core built with AddressSanitizer and ThreadSanitizer on the pinned nightly
-  # (the standard library too, -Zbuild-std), running the kernel unit tests and the C test program
+  # (the standard library too, -Zbuild-std), running the unit tests of the context (with the
+  # cross-thread tests of submit, frame and shutdown and the loader worker), the parser and the
+  # FFI module, the `conformance/kernel` buffer cases of spec 29.5 step 3 and the C test program
   # (core/tests/c/run.py, the C side instrumented with the same sanitizer).
   extends: .strata-rust
   interruptible: false
@@ -216,8 +219,11 @@ rust:sanitizers:
     # --target keeps build scripts and proc macros uninstrumented
     - export RUSTFLAGS="-Zsanitizer=$SANITIZER"
     - >-
-      cargo +"$NIGHTLY" test -Zbuild-std --target "$TARGET" --locked -p strata-core --lib
-      context::kernel
+      cargo +"$NIGHTLY" test -Zbuild-std --target "$TARGET" --locked -p strata-core --lib --
+      context:: parser:: ffi::
+    - >-
+      cargo +"$NIGHTLY" test -Zbuild-std --target "$TARGET" --locked -p strata-core
+      --test conformance -- --exact kernel
     - cargo +"$NIGHTLY" build -Zbuild-std --target "$TARGET" --locked -p strata-core
     # the shared library leaves the sanitizer runtime to the program, which gcc links
     - >-
