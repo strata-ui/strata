@@ -324,6 +324,25 @@ impl Writer {
                 let [o, l] = self.data(&b);
                 self.rec(opcode::ANIMATE, info.id, node, 0, 0, [o, l, 0, 0]);
             }
+            "ANIMATE_KEYFRAMES" => {
+                let info = prop(op);
+                let iterations = match op.get("iterations") {
+                    Some(Json::String(t)) if t == "inf" => f32::INFINITY.to_bits(),
+                    Some(n) => f(n),
+                    None => 1.0f32.to_bits(),
+                };
+                let flags = op
+                    .get("flags")
+                    .map_or(0, |e| enum_value("AnimationFlags", e));
+                let v = [
+                    iterations,
+                    f(&op["duration"]),
+                    op.get("delay").map_or(0, f),
+                    0,
+                ];
+                let res = u(op, "resource");
+                self.rec(opcode::ANIMATE_KEYFRAMES, info.id, node, res, flags, v);
+            }
             "STOP_ANIMATION" => {
                 let id = op.get("prop").map_or(0, |_| prop(op).id);
                 let keep = u32::from(op.get("keep").and_then(Json::as_bool).unwrap_or(false));
@@ -365,6 +384,33 @@ impl Writer {
             "RESOURCE_CREATE" => {
                 let kind = lookup_enum("ResourceKind", op["kind"].as_str().unwrap()).unwrap();
                 let (bytes, flags) = match (op.get("data_hex"), op.get("path")) {
+                    // spec 04.4 Keyframes: {"type": n, "frames": [[offset, value], ...]}
+                    (None, None) if op.get("keyframes").is_some() => {
+                        let k = &op["keyframes"];
+                        let frames = k["frames"].as_array().unwrap();
+                        let mut b = Vec::new();
+                        b.extend(u(k, "type").to_le_bytes());
+                        b.extend(u32::try_from(frames.len()).unwrap().to_le_bytes());
+                        for frame in frames {
+                            b.extend(f(&frame[0]).to_le_bytes());
+                            // optional easing and params, else linear
+                            let easing = frame.get(2).map_or(0, |e| enum_value("Easing", e));
+                            b.extend(easing.to_le_bytes());
+                            for i in 0..4 {
+                                let p = frame.get(3).and_then(|p| p.get(i)).map_or(0, f);
+                                b.extend(p.to_le_bytes());
+                            }
+                            let mut value = [0u32; 4];
+                            for (i, x) in frame[1].as_array().unwrap().iter().enumerate() {
+                                value[i] = f(x);
+                            }
+                            for w in value {
+                                b.extend(w.to_le_bytes());
+                            }
+                            b.extend([0u8; 8]); // reserved
+                        }
+                        (b, 0)
+                    }
                     (Some(h), _) => (hex(h.as_str().unwrap()), 0),
                     (None, Some(p)) => (
                         p.as_str().unwrap().as_bytes().to_vec(),

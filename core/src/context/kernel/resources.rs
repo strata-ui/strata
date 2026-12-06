@@ -374,6 +374,14 @@ impl Kernel {
         self.events.push(e);
     }
 
+    /// The keyframes of a ready `keyframes` resource.
+    pub(super) fn keyframes_of(&self, id: u32) -> Option<&resource::Keyframes> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Keyframes(k)) => Some(k),
+            _ => None,
+        }
+    }
+
     /// The ready image a node shows, if any.
     pub(super) fn image_of(&self, slot: Slot) -> Option<&Image> {
         let id = self.words(slot, prop::IMAGE)[0];

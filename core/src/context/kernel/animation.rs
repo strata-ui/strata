@@ -9,7 +9,9 @@ use crate::parser::formats::Cursor;
 use crate::parser::{Batch, Record};
 use crate::schema::enums::{animation_flags, easing};
 use crate::schema::{NodeId, PropertyInfo, ValueType, event_type, prop};
-use crate::style::anim::{Animation, Curve, Spring, interpolate, project, spring_velocity};
+use crate::style::anim::{
+    Animation, Curve, Keyframe, Spring, interpolate, project, spring_velocity,
+};
 use crate::style::{Resolved, Value, validate_fixed};
 
 /// `ANIMATION_END` `b`.
@@ -58,6 +60,9 @@ struct Running {
     shown: Value,
     /// `AnimationFlags::essential`.
     essential: bool,
+    /// `AnimationFlags::keep_final` of `ANIMATE_KEYFRAMES`: the last keyframe's value, which
+    /// becomes the base value at the end (spec 15.4).
+    keep_final: Option<[u32; 4]>,
 }
 
 /// Animation state of a kernel.
@@ -251,6 +256,7 @@ impl Kernel {
             alternate,
             explicit: true,
             spring: (easing == easing::SPRING).then(|| Spring::new(spring_velocity(params))),
+            keyframes: None,
         };
         // spec 15.2: values that do not interpolate (lengths in different units) jump
         if interpolate(info.ty, from, target, 0.5).is_none() {
@@ -276,6 +282,125 @@ impl Kernel {
         self.start(k, animation, essential);
         self.keep_transition_target(k, self.base_words(slot, info));
         Ok(())
+    }
+
+    /// `ANIMATE_KEYFRAMES` (spec 06, 15.4): plays a keyframes resource; the base value stays
+    /// unless `keep_final` makes the last value the base value at the end.
+    pub(super) fn animate_keyframes(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let (slot, info) = self.animatable(r)?;
+        let Some(keyframes) = self.keyframes_of(r.a).cloned() else {
+            return Err(diag(
+                D::UnknownResource,
+                r.node,
+                format!("node {}: {} is no ready keyframes resource", r.node, r.a),
+            ));
+        };
+        let fits = match keyframes.value_type {
+            0 => info.ty == ValueType::F32,
+            1 => info.ty == ValueType::Vec2,
+            2 => matches!(info.ty, ValueType::Vec4 | ValueType::Rect),
+            3 => info.ty == ValueType::Color,
+            _ => info.ty == ValueType::Length,
+        };
+        check_curve(r.node, easing::LINEAR, r.b)?;
+        let (iterations, duration, delay) = (r.v_f32(0), r.v_f32(1), r.v_f32(2));
+        let endless = iterations.is_infinite() && iterations > 0.0;
+        let invalid = |why: &str| {
+            diag(
+                D::InvalidValue,
+                r.node,
+                format!("node {}: ANIMATE_KEYFRAMES {why}", r.node),
+            )
+        };
+        if !fits {
+            return Err(invalid("needs keyframes of the property's type"));
+        }
+        if iterations.is_nan() || iterations <= 0.0 || endless && finite_ms(duration) <= 0.0 {
+            return Err(invalid("needs iterations > 0, and a duration when endless"));
+        }
+        let mut frames = Vec::with_capacity(keyframes.frames.len());
+        for f in keyframes.frames.iter() {
+            let (value, _) =
+                validate_fixed(info, f.value).map_err(|e| super::value_diag(e, r.node, info))?;
+            if !(Curve {
+                easing: f.easing,
+                params: f.params,
+            })
+            .known()
+            {
+                return Err(invalid("has a keyframe with an unknown easing"));
+            }
+            frames.push(Keyframe {
+                offset: f64::from(f.offset),
+                curve: Curve {
+                    easing: f.easing,
+                    params: f.params,
+                },
+                value,
+            });
+        }
+        let (Some(first), Some(last)) = (frames.first().copied(), frames.last().copied()) else {
+            return Err(invalid("needs at least one keyframe"));
+        };
+        let k = key(r.node, r.prop);
+        self.end_running(k, CANCELLED);
+        let essential = r.b & animation_flags::ESSENTIAL != 0;
+        let keep_final = r.b & animation_flags::KEEP_FINAL != 0;
+        if self.reduced(essential) && (endless || !reduced_keeps(info, Curve::LINEAR)) {
+            // spec 15.6: endless ones do not start, the others jump to their end
+            if endless {
+                self.animation_end(r.node, r.prop, CANCELLED);
+            } else {
+                if keep_final {
+                    self.keep_final(slot, k, last.value);
+                }
+                self.animation_end(r.node, r.prop, FINISHED);
+            }
+            return Ok(());
+        }
+        let mut animation = Animation {
+            ty: info.ty,
+            from: first.value,
+            to: last.value,
+            start_ms: self.now_ms() + finite_ms(delay),
+            duration_ms: finite_ms(duration),
+            curve: Curve::LINEAR,
+            endless,
+            alternate: r.b & animation_flags::ALTERNATE != 0,
+            explicit: true,
+            spring: None,
+            keyframes: Some((frames.into(), f64::from(iterations))),
+        };
+        if self.reduced(essential) {
+            // spec 15.6: the whole animation lasts at most 150 ms
+            let total = animation.duration_ms * f64::from(iterations);
+            if total > REDUCED_MS {
+                animation.duration_ms = REDUCED_MS / f64::from(iterations);
+            }
+        }
+        self.start(k, animation, essential);
+        if let Some(run) = self.animations.running.get_mut(&k) {
+            run.keep_final = keep_final.then_some(last.value);
+        }
+        self.layout_touch(slot, Some(r.prop));
+        Ok(())
+    }
+
+    /// `keep_final`: the last keyframe's value becomes the base value.
+    fn keep_final(&mut self, slot: Slot, k: u64, value: [u32; 4]) {
+        let (_, p) = split(k);
+        self.touch(slot, p);
+        self.layout_touch(slot, Some(p));
+        self.store.set(
+            slot,
+            crate::schema::PropertyId(p),
+            crate::schema::StateMask::BASE,
+            Value::Fixed(value),
+        );
+        if let Some(info) = PropertyInfo::get(p) {
+            let base = self.base_words(slot, info);
+            self.keep_transition_target(k, base);
+        }
     }
 
     /// `STOP_ANIMATION` (spec 06): property 0 stops all of the node.
@@ -306,6 +431,12 @@ impl Kernel {
                 continue;
             };
             let (_, p) = split(k);
+            // jumping to the end applies keep_final like a regular end
+            if r.a != KEEP_CURRENT
+                && let Some(last) = run.keep_final
+            {
+                self.keep_final(slot, k, last);
+            }
             // keeping the current value makes it the base value of an explicit animation; a
             // transition follows the effective value, so it jumps to its target instead
             // (docs/implementation-status.md)
@@ -358,8 +489,12 @@ impl Kernel {
             let changed = run.shown != Value::Fixed(value);
             run.shown = Value::Fixed(value);
             let explicit = run.animation.explicit;
+            let keep_final = run.keep_final;
             if done {
                 self.animations.running.remove(&k);
+                if let Some(last) = keep_final {
+                    self.keep_final(slot, k, last);
+                }
                 if explicit {
                     self.animation_end(id, p, FINISHED);
                 }
@@ -416,6 +551,7 @@ impl Kernel {
             alternate: false,
             explicit: false,
             spring,
+            keyframes: None,
         };
         self.end_running(k, CANCELLED);
         // nothing to show (SET and RESET in one batch), or values that jump (spec 15.2)
@@ -496,6 +632,7 @@ impl Kernel {
                 animation,
                 shown,
                 essential,
+                keep_final: None,
             },
         );
     }

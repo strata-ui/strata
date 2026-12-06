@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::schema::enums::{pixel_format, resource_kind};
+use crate::schema::enums::{easing, pixel_format, resource_kind};
 
 /// Largest image edge (spec 05.7); larger images are scaled down while decoding.
 pub const MAX_IMAGE_EDGE: u32 = 16384;
@@ -58,6 +58,89 @@ pub enum Loaded {
     Image(Image, bool),
     /// Font file data, registered with the text engine.
     Font(Arc<[u8]>),
+    /// Keyframes for `ANIMATE_KEYFRAMES` (spec 04.4).
+    Keyframes(Keyframes),
+}
+
+/// One keyframe (spec 04.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keyframe {
+    /// Position in the iteration, 0..=1, ascending.
+    pub offset: f32,
+    /// Enum `Easing` towards the next keyframe.
+    pub easing: u32,
+    /// Its parameters.
+    pub params: [f32; 4],
+    /// The value, as the words of `SET`.
+    pub value: [u32; 4],
+}
+
+/// A keyframes resource: the value type and at least one keyframe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframes {
+    /// 0 f32, 1 vec2, 2 vec4, 3 color, 4 length.
+    pub value_type: u32,
+    /// The keyframes in ascending offset order.
+    pub frames: Arc<[Keyframe]>,
+}
+
+/// Most keyframes in one resource; more are a malformed resource (rule N6).
+const MAX_KEYFRAMES: usize = 4096;
+
+/// Highest `value_type` of a keyframes resource.
+const MAX_KEYFRAME_TYPE: u32 = 4;
+
+/// Decodes a keyframes resource (spec 04.4): header, then 48 bytes per keyframe, offsets in
+/// 0..=1 and ascending.
+fn decode_keyframes(bytes: &[u8]) -> Result<Loaded, LoadError> {
+    let bad = |why: &str| LoadError::Decode(format!("keyframes: {why}"));
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let (Some(value_type), Some(count)) = (word(0), word(4)) else {
+        return Err(bad("shorter than the header"));
+    };
+    if value_type > MAX_KEYFRAME_TYPE {
+        return Err(bad("unknown value type"));
+    }
+    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    if count == 0 || count > MAX_KEYFRAMES {
+        return Err(bad("needs 1 to 4096 keyframes"));
+    }
+    if bytes.len() != 8 + 48 * count {
+        return Err(bad("length does not match the count"));
+    }
+    let mut frames = Vec::with_capacity(count);
+    let mut last = 0.0f32;
+    for i in 0..count {
+        let at = 8 + 48 * i;
+        let w = |k: usize| word(at + 4 * k).unwrap_or(0);
+        let offset = f32::from_bits(w(0));
+        if !(0.0..=1.0).contains(&offset) || offset < last {
+            return Err(bad("offsets must ascend within 0..1"));
+        }
+        last = offset;
+        let params = [w(2), w(3), w(4), w(5)].map(f32::from_bits);
+        if w(1) > easing::STEPS || params.iter().any(|p| !p.is_finite()) {
+            return Err(bad("unknown easing or parameter that is not finite"));
+        }
+        if w(10) != 0 || w(11) != 0 {
+            return Err(bad("reserved words must be 0"));
+        }
+        frames.push(Keyframe {
+            offset,
+            easing: w(1),
+            params,
+            value: [w(6), w(7), w(8), w(9)],
+        });
+    }
+    Ok(Loaded::Keyframes(Keyframes {
+        value_type,
+        frames: frames.into(),
+    }))
 }
 
 /// Why a resource could not be loaded.
@@ -93,6 +176,7 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
     }
     match kind {
         resource_kind::IMAGE => decode_image(bytes),
+        resource_kind::KEYFRAMES => decode_keyframes(bytes),
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();
