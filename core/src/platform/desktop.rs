@@ -151,7 +151,8 @@ struct State {
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
     /// The badge (count and text), for windows opened later and buttons made again.
     badge: Option<(u32, String)>,
-    /// Native cursors made from `cursor_image` resources, by image and scale factor.
+    /// Native cursors made from `cursor_image` resources, by image and scale factor; cut back
+    /// to those some window shows when a cursor image is set or a window's size or scale changes.
     custom_cursors: HashMap<(u64, u64), CustomCursor>,
 }
 
@@ -400,7 +401,7 @@ fn current_state(window: &Window) -> u32 {
     }
 }
 
-/// Native cursors kept at most; older ones are made again when needed.
+/// Native cursors kept at most, a last bound besides dropping those no window shows.
 const MAX_CUSTOM_CURSORS: usize = 64;
 
 /// Shows `c` over `w`, made once per image and scale factor: 1 image pixel is 1 logical px
@@ -787,6 +788,18 @@ fn button_of(b: MouseButton) -> u32 {
 }
 
 impl State {
+    /// Drops the native cursors no window shows at its current scale factor (images that
+    /// were replaced or destroyed, scale factors of other monitors).
+    fn prune_custom_cursors(&mut self) {
+        let windows = &self.windows;
+        self.custom_cursors.retain(|&(image, scale), _| {
+            windows.values().any(|n| {
+                n.cursor_image.as_ref().is_some_and(|c| c.id == image)
+                    && n.window.scale_factor().to_bits() == scale
+            })
+        });
+    }
+
     fn pointer(&mut self, window: u32, kind: u32, button: u32, wheel: [f32; 2]) {
         let position = self.cursor.get(&window).copied().unwrap_or_default();
         self.events.push(PlatformEvent::Pointer(
@@ -901,6 +914,7 @@ impl State {
             WindowRequest::SetCursorImage(c) => {
                 set_cursor_image(&mut self.custom_cursors, el, &native.window, &c);
                 native.cursor_image = Some(c);
+                self.prune_custom_cursors();
                 return;
             }
             other => other,
@@ -1162,6 +1176,7 @@ impl ApplicationHandler for State {
                 // the state first: a maximized size is not the window's normal size
                 self.track_state(id);
                 self.events.push(PlatformEvent::Resized(id, size, scale));
+                self.prune_custom_cursors();
             }
             WindowEvent::Moved(p) => {
                 self.track_state(id);

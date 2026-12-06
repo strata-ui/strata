@@ -200,6 +200,19 @@
           "value": 30
         }
       ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESET",
+          "node": 3,
+          "prop": "cursor_image"
+        }
+      ]
     }
   ],
   "expect": [
@@ -217,8 +230,8 @@
       "type": "RESOURCE_READY",
       "node": 30,
       "v": [
-        2,
-        2,
+        0,
+        0,
         0,
         0
       ]
@@ -261,8 +274,8 @@
       "type": "RESOURCE_READY",
       "node": 30,
       "v": [
-        2,
-        2,
+        0,
+        0,
         0,
         0
       ]
@@ -272,6 +285,12 @@
       "node": 1,
       "a": 1,
       "b": 30
+    },
+    {
+      "type": "CURSOR_CHANGED",
+      "node": 1,
+      "a": 1,
+      "b": 0
     }
   ]
 }

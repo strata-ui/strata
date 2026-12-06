@@ -1261,6 +1261,10 @@ impl Kernel {
         if prop.is_none_or(|p| p.0 == prop::INPUT_KIND) {
             self.input_kind_set(slot);
         }
+        // the pointer may rest on the node: its cursor is found again without a move
+        if prop.is_none_or(|p| p.0 == prop::CURSOR || p.0 == prop::CURSOR_IMAGE) {
+            self.cursor_dirty = true;
+        }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
         // the template's value comes back where the app's went

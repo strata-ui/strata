@@ -335,10 +335,7 @@ impl Kernel {
             Ok(loaded) => {
                 let mut e = Event::new(event_type::RESOURCE_READY);
                 e.node = done.id;
-                // spec 08: the natural size of images and cursors
-                if let Loaded::Cursor(c) = &loaded {
-                    e = ready_event(done.id, [c.width, c.height]);
-                }
+                // spec 08: the natural size of images, 0 for every other kind (cursors too)
                 if let Loaded::Image(img, scaled) = &loaded {
                     e = ready_event(done.id, [img.width, img.height]);
                     if *scaled {
@@ -568,7 +565,7 @@ impl Kernel {
     }
 }
 
-/// `RESOURCE_READY` for an image or cursor: `v` is the natural size in pixels, 1 image pixel
+/// `RESOURCE_READY` for an image: `v` is the natural size in pixels, 1 image pixel
 /// = 1 logical px (spec 11.3).
 fn ready_event(id: u32, [width, height]: [u32; 2]) -> Event {
     let mut e = Event::new(event_type::RESOURCE_READY);
