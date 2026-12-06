@@ -51,6 +51,32 @@ impl Image {
     }
 }
 
+/// Largest edge of a `cursor_image` in pixels; larger cursors fail with `LIMIT_EXCEEDED`
+/// (rule N6: platforms cap cursors far below that anyway).
+pub const MAX_CURSOR_EDGE: u32 = 256;
+
+/// A decoded `cursor_image` (spec 05.6): RGBA8, sRGB, straight alpha as platforms take cursors,
+/// rows top to bottom; 1 pixel is 1 logical px.
+#[derive(Clone, Debug)]
+pub struct CursorImage {
+    /// Unique per decoded cursor; platforms cache their native cursor on it.
+    pub id: u64,
+    /// Width in pixels, 1 to [`MAX_CURSOR_EDGE`].
+    pub width: u32,
+    /// Height in pixels, 1 to [`MAX_CURSOR_EDGE`].
+    pub height: u32,
+    /// The hot spot in pixels, inside the image.
+    pub hotspot: [u32; 2],
+    /// `width * height * 4` bytes.
+    pub pixels: Arc<Vec<u8>>,
+}
+
+impl PartialEq for CursorImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
 /// A loaded resource.
 #[derive(Clone, Debug)]
 pub enum Loaded {
@@ -64,6 +90,8 @@ pub enum Loaded {
     Template(Arc<template::TemplateFile>),
     /// A style's metadata and tokens (spec 22.1), merged with its base.
     Style(Arc<style::Style>),
+    /// A mouse cursor (spec 13.6).
+    Cursor(CursorImage),
 }
 
 /// One keyframe (spec 04.4).
@@ -183,6 +211,7 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
     match kind {
         resource_kind::IMAGE => decode_image(bytes),
         resource_kind::KEYFRAMES => decode_keyframes(bytes),
+        resource_kind::CURSOR_IMAGE => decode_cursor(bytes),
         resource_kind::TEMPLATE => template::compile(bytes)
             .map(|f| Loaded::Template(Arc::new(f)))
             .map_err(|e| LoadError::Template(e.0)),
@@ -250,6 +279,48 @@ fn decode_image(bytes: &[u8]) -> Result<Loaded, LoadError> {
         Image::new(width, height, premultiply(rgba.into_raw())),
         scaled,
     ))
+}
+
+/// Decodes a `cursor_image` (spec 05.6): `u32 hotspot_x, hotspot_y`, then a PNG of at most
+/// [`MAX_CURSOR_EDGE`] px per edge with the hot spot inside it.
+fn decode_cursor(bytes: &[u8]) -> Result<Loaded, LoadError> {
+    use image::ImageDecoder as _;
+    let bad = |why: &str| LoadError::Decode(format!("cursor_image: {why}"));
+    let fail = |e: image::ImageError| match e {
+        image::ImageError::Limits(_) => LoadError::Limit,
+        other => bad(&other.to_string()),
+    };
+    let (Some(x), Some(y)) = (word(bytes, 0), word(bytes, 4)) else {
+        return Err(bad("shorter than the hot spot"));
+    };
+    let png = bytes.get(8..).unwrap_or_default();
+    if !png.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Err(bad("not a PNG"));
+    }
+    let mut decoder =
+        image::codecs::png::PngDecoder::new(std::io::Cursor::new(png)).map_err(fail)?;
+    // the size is known before any pixel is decoded (spec 26.2)
+    let (width, height) = decoder.dimensions();
+    if width > MAX_CURSOR_EDGE || height > MAX_CURSOR_EDGE {
+        return Err(LoadError::Limit);
+    }
+    if x >= width || y >= height {
+        return Err(bad("hot spot outside the image"));
+    }
+    let mut limits = image::Limits::default();
+    // 256 x 256 pixels of 16-bit RGBA, with room for the decoder's own buffers
+    limits.max_alloc = Some(4 << 20);
+    decoder.set_limits(limits).map_err(fail)?;
+    let rgba = image::DynamicImage::from_decoder(decoder)
+        .map_err(fail)?
+        .into_rgba8();
+    Ok(Loaded::Cursor(CursorImage {
+        id: NEXT_IMAGE.fetch_add(1, Ordering::Relaxed),
+        width,
+        height,
+        hotspot: [x, y],
+        pixels: Arc::new(rgba.into_raw()),
+    }))
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {

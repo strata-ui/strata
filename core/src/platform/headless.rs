@@ -152,7 +152,8 @@ impl Headless {
                     | WindowRequest::ImeAllowed(_)
                     | WindowRequest::ImeArea(_)
                     | WindowRequest::ImePassword(_)
-                    | WindowRequest::SetCursor(_) => return,
+                    | WindowRequest::SetCursor(_)
+                    | WindowRequest::SetCursorImage(_) => return,
                 };
                 if *state != new_state {
                     *state = new_state;

@@ -10,6 +10,7 @@ use crate::context::events::Event;
 use crate::layout::Layout;
 use crate::nodes::Slot;
 use crate::parser::Record;
+use crate::resource::CursorImage;
 use crate::scene::{Shape, apply, fit_radii, inner, invert, transform};
 use crate::schema::enums::{
     activate_source, cursor, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
@@ -267,51 +268,72 @@ impl Kernel {
     }
 
     /// Spec 13.6: the cursor of the deepest node on `path` that sets one (`text` over an
-    /// `input`); the platform hears only of changes.
+    /// `input`), its ready `cursor_image` before its `cursor`; the platform hears only of
+    /// changes. A `cursor_image` that is loading, failed or destroyed counts as unset.
     pub(super) fn update_cursor(&mut self, window: u32, path: &[u32]) {
-        let wanted = path
-            .iter()
-            .find_map(|&n| {
-                let slot = self.nodes.slot(NodeId(n))?;
-                let c = self.words(slot, prop::CURSOR)[0];
-                if c != cursor::DEFAULT {
-                    Some(c)
-                } else if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input)
-                    && !self.disabled(slot)
+        let mut image = None;
+        let mut icon = cursor::DEFAULT;
+        for &n in path {
+            let Some(slot) = self.nodes.slot(NodeId(n)) else {
+                continue;
+            };
+            if image.is_none() {
+                let id = self.words(slot, prop::CURSOR_IMAGE)[0];
+                if id != 0
+                    && let Some(c) = self.resource_cursor(id)
                 {
-                    Some(cursor::TEXT)
-                } else {
-                    None
+                    image = Some((id, c.clone()));
                 }
-            })
-            .unwrap_or(cursor::DEFAULT);
-        self.send_cursor(window, wanted);
+            }
+            // the `Cursor` stays the fallback of an image, from the same node upwards
+            let c = self.words(slot, prop::CURSOR)[0];
+            if c != cursor::DEFAULT {
+                icon = c;
+                break;
+            }
+            if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input)
+                && !self.disabled(slot)
+            {
+                icon = cursor::TEXT;
+                break;
+            }
+        }
+        self.send_cursor_with(window, icon, image);
     }
 
     /// Shows `wanted` over `window` unless it shows already.
     pub(super) fn send_cursor(&mut self, window: u32, wanted: u32) {
-        if self
+        self.send_cursor_with(window, wanted, None);
+    }
+
+    /// Shows the `cursor_image` resource of `image` over `window`, else `icon`, unless it
+    /// shows already.
+    fn send_cursor_with(&mut self, window: u32, icon: u32, image: Option<(u32, CursorImage)>) {
+        let shown = (icon, image.as_ref().map_or((0, 0), |(id, c)| (*id, c.id)));
+        let before = self
             .cursors
             .get(&window)
             .copied()
-            .unwrap_or(cursor::DEFAULT)
-            != wanted
-        {
-            self.cursors.insert(window, wanted);
-            // a forwarded surface: the host shows the cursor (spec 19.2); a direct one has no
-            // native window of the core's yet
-            if self.forwarded(window) {
-                self.cursor_changed(window, wanted);
-                return;
-            }
-            if self.surface(window).is_some() {
-                return;
-            }
-            self.ops.push(crate::platform::WindowOp::Request(
-                window,
-                crate::platform::WindowRequest::SetCursor(wanted),
-            ));
+            .unwrap_or((cursor::DEFAULT, (0, 0)));
+        if before == shown {
+            return;
         }
+        self.cursors.insert(window, shown);
+        // a forwarded surface: the host shows the cursor (spec 19.2); a direct one has no
+        // native window of the core's yet
+        if self.forwarded(window) {
+            self.cursor_changed(window, icon, shown.1.0);
+            return;
+        }
+        if self.surface(window).is_some() {
+            return;
+        }
+        let request = match image {
+            Some((_, c)) => crate::platform::WindowRequest::SetCursorImage(c),
+            None => crate::platform::WindowRequest::SetCursor(icon),
+        };
+        self.ops
+            .push(crate::platform::WindowOp::Request(window, request));
     }
 
     /// Finds the cursor again under a pointer that did not move when layout, the tree or a

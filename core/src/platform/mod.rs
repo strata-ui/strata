@@ -120,7 +120,7 @@ pub enum ResizeEdge {
 }
 
 /// One-shot window actions (spec 06.6); show, hide and close travel as [`WindowOp`]s.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WindowRequest {
     /// Bring to the front and focus.
     Focus,
@@ -146,6 +146,8 @@ pub enum WindowRequest {
     ShowMenu([f32; 2]),
     /// Show this mouse cursor (enum `Cursor`, spec 13.6) over the window's content.
     SetCursor(u32),
+    /// Show this `cursor_image` over the window's content (spec 13.6).
+    SetCursorImage(crate::resource::CursorImage),
     /// Let the IME compose (an input has focus) or not.
     ImeAllowed(bool),
     /// Where the caret is, for the IME's candidate window: x, y, width, height.

@@ -15,8 +15,8 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, Physi
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
-    CursorIcon, Fullscreen, ResizeDirection, Theme, UserAttentionType, Window, WindowAttributes,
-    WindowId, WindowLevel,
+    CursorIcon, CustomCursor, Fullscreen, ResizeDirection, Theme, UserAttentionType, Window,
+    WindowAttributes, WindowId, WindowLevel,
 };
 
 use super::a11y_bridge;
@@ -25,6 +25,7 @@ use super::{
     ResizeEdge, ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
 };
 use crate::render::Frame;
+use crate::resource::CursorImage;
 use crate::schema::enums::{
     cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
     window_kind, window_state, window_theme,
@@ -83,6 +84,8 @@ struct Native {
     /// The AccessKit adapter (spec 18.4) and the window's latest tree.
     a11y: Option<a11y_bridge::Adapter>,
     a11y_latest: a11y_bridge::Latest,
+    /// The `cursor_image` shown over the window, made again when the scale changes.
+    cursor_image: Option<CursorImage>,
 }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -100,6 +103,7 @@ impl Native {
             frame: None,
             a11y: None,
             a11y_latest: a11y_bridge::Latest::default(),
+            cursor_image: None,
         }
     }
 
@@ -147,6 +151,8 @@ struct State {
     monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
     /// The badge (count and text), for windows opened later and buttons made again.
     badge: Option<(u32, String)>,
+    /// Native cursors made from `cursor_image` resources, by image and scale factor.
+    custom_cursors: HashMap<(u64, u64), CustomCursor>,
 }
 
 /// Native windows on winit.
@@ -392,6 +398,86 @@ fn current_state(window: &Window) -> u32 {
     } else {
         window_state::NORMAL
     }
+}
+
+/// Native cursors kept at most; older ones are made again when needed.
+const MAX_CUSTOM_CURSORS: usize = 64;
+
+/// Shows `c` over `w`, made once per image and scale factor: 1 image pixel is 1 logical px
+/// (spec 13.6), so the image is scaled to the window's physical pixels.
+fn set_cursor_image(
+    cache: &mut HashMap<(u64, u64), CustomCursor>,
+    el: &ActiveEventLoop,
+    w: &Window,
+    c: &CursorImage,
+) {
+    let scale = w.scale_factor();
+    let key = (c.id, scale.to_bits());
+    if !cache.contains_key(&key) {
+        let Some(source) = cursor_source(c, scale) else {
+            // the platform refuses the image: the arrow is better than a stale cursor
+            w.set_cursor(CursorIcon::Default);
+            return;
+        };
+        if cache.len() >= MAX_CUSTOM_CURSORS {
+            cache.clear();
+        }
+        cache.insert(key, el.create_custom_cursor(source));
+    }
+    if let Some(cursor) = cache.get(&key) {
+        w.set_cursor_visible(true);
+        w.set_cursor(cursor.clone());
+    }
+}
+
+/// The winit source of a `cursor_image` at `scale`: scaled in premultiplied alpha, so that
+/// transparent pixels lend no color to the edges; the hot spot moves along.
+fn cursor_source(c: &CursorImage, scale: f64) -> Option<winit::window::CustomCursorSource> {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale.min(8.0)
+    } else {
+        1.0
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "edges of at most 256 px times at most 8, clamped"
+    )]
+    let at_scale = |v: u32| (f64::from(v) * scale).round().clamp(0.0, 2048.0) as u32;
+    let (w, h) = (at_scale(c.width).max(1), at_scale(c.height).max(1));
+    let rgba = if (w, h) == (c.width, c.height) {
+        c.pixels.to_vec()
+    } else {
+        let mut pre = c.pixels.to_vec();
+        for px in pre.chunks_exact_mut(4) {
+            let a = u16::from(px[3]);
+            for ch in &mut px[..3] {
+                *ch = u8::try_from((u16::from(*ch) * a + 127) / 255).unwrap_or(u8::MAX);
+            }
+        }
+        let src = image::RgbaImage::from_raw(c.width, c.height, pre)?;
+        let mut out =
+            image::imageops::resize(&src, w, h, image::imageops::FilterType::Triangle).into_raw();
+        for px in out.chunks_exact_mut(4) {
+            let a = u16::from(px[3]);
+            for ch in &mut px[..3] {
+                // fully transparent pixels stay as they are
+                if let Some(v) = (u16::from(*ch) * 255 + a / 2).checked_div(a) {
+                    *ch = u8::try_from(v).unwrap_or(u8::MAX);
+                }
+            }
+        }
+        out
+    };
+    let hot = |v: u32, edge: u32| u16::try_from(at_scale(v).min(edge - 1)).ok();
+    CustomCursor::from_rgba(
+        rgba,
+        u16::try_from(w).ok()?,
+        u16::try_from(h).ok()?,
+        hot(c.hotspot[0], w)?,
+        hot(c.hotspot[1], h)?,
+    )
+    .ok()
 }
 
 /// The winit icon of a `Cursor` value (spec 13.6); `none` hides the cursor instead.
@@ -808,9 +894,20 @@ impl State {
     }
 
     fn request(&mut self, el: &ActiveEventLoop, id: u32, request: WindowRequest) {
-        let Some(native) = self.windows.get(&id) else {
+        let Some(native) = self.windows.get_mut(&id) else {
             return;
         };
+        let request = match request {
+            WindowRequest::SetCursorImage(c) => {
+                set_cursor_image(&mut self.custom_cursors, el, &native.window, &c);
+                native.cursor_image = Some(c);
+                return;
+            }
+            other => other,
+        };
+        if matches!(request, WindowRequest::SetCursor(_)) {
+            native.cursor_image = None;
+        }
         let w = &native.window;
         match request {
             WindowRequest::Focus => w.focus_window(),
@@ -840,6 +937,7 @@ impl State {
                 w.set_cursor_visible(c != cursor::NONE);
                 w.set_cursor(cursor_icon(c));
             }
+            WindowRequest::SetCursorImage(_) => {}
             WindowRequest::ImeAllowed(on) => w.set_ime_allowed(on),
             WindowRequest::ImePassword(on) => w.set_ime_purpose(if on {
                 winit::window::ImePurpose::Password
@@ -1042,7 +1140,7 @@ impl ApplicationHandler for State {
 
     fn user_event(&mut self, _el: &ActiveEventLoop, (): ()) {}
 
-    fn window_event(&mut self, _el: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
         let Some(&id) = self.ids.get(&window_id) else {
             return;
         };
@@ -1056,6 +1154,10 @@ impl ApplicationHandler for State {
             WindowEvent::RedrawRequested => native.show(),
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                // a `cursor_image` keeps its logical size on another monitor (spec 13.6)
+                if let Some(c) = &native.cursor_image {
+                    set_cursor_image(&mut self.custom_cursors, el, &native.window, c);
+                }
                 let (size, scale) = logical_size(&native.window);
                 // the state first: a maximized size is not the window's normal size
                 self.track_state(id);

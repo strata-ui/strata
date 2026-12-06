@@ -414,6 +414,101 @@ fn the_hovered_nodes_cursor_goes_to_the_platform_once() {
 }
 
 #[test]
+fn a_ready_cursor_image_goes_to_the_platform_before_the_cursor() {
+    use crate::context::kernel::resources::{LoadResult, Source};
+    use crate::platform::{WindowOp, WindowRequest};
+    use crate::schema::enums::{cursor, host_pointer_kind, pointer_type, resource_kind};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    // hot spot (1, 0) of a 2 x 1 PNG
+    let mut data = vec![1, 0, 0, 0, 0, 0, 0, 0];
+    data.extend(crate::resource::tests_png());
+    let d = b.data(&data);
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        30,
+        resource_kind::CURSOR_IMAGE,
+        0,
+        [d[0], d[1], 0, 0],
+    );
+    b.create(1, nt::WINDOW).create(2, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [100f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set_f32(2, prop::WIDTH, 50.0)
+        .set_f32(2, prop::HEIGHT, 50.0);
+    b.set(2, prop::CURSOR, 0, [cursor::POINTER, 0, 0, 0]);
+    b.set(2, prop::CURSOR_IMAGE, 0, [30, 0, 0, 0]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let cursors = |k: &mut Kernel| -> Vec<WindowRequest> {
+        k.take_platform_ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                WindowOp::Request(
+                    1,
+                    r @ (WindowRequest::SetCursor(_) | WindowRequest::SetCursorImage(_)),
+                ) => Some(r),
+                _ => None,
+            })
+            .collect()
+    };
+    // still loading: the node's cursor
+    let mut moves = Buf::new(2);
+    moves.flags = flags::QUIET;
+    moves.rec(
+        opcode::HOST_POINTER,
+        0,
+        1,
+        host_pointer_kind::MOVE,
+        pointer_type::MOUSE << 8,
+        [10f32.to_bits(), 10f32.to_bits(), 0, 0],
+    );
+    k.apply(&Batch::new(&moves.bytes()).unwrap());
+    assert_eq!(cursors(&mut k), [WindowRequest::SetCursor(cursor::POINTER)]);
+    // ready: the image replaces it under the resting pointer
+    for job in k.take_load_jobs() {
+        let Source::Bytes(bytes) = &job.source else {
+            panic!("data in the buffer");
+        };
+        k.finish_load(LoadResult {
+            id: job.id,
+            generation: job.generation,
+            result: crate::resource::decode(job.kind, bytes),
+            read: None,
+        });
+    }
+    k.layout();
+    let shown = cursors(&mut k);
+    let [WindowRequest::SetCursorImage(c)] = shown.as_slice() else {
+        panic!("no cursor image: {shown:?}");
+    };
+    assert_eq!((c.width, c.height, c.hotspot), (2, 1, [1, 0]));
+    // a frame without changes sends nothing; a destroyed resource falls back to the cursor
+    k.layout();
+    assert!(cursors(&mut k).is_empty());
+    let mut destroy = Buf::new(3);
+    destroy.flags = flags::QUIET;
+    destroy.rec(opcode::RESOURCE_DESTROY, 0, 30, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&destroy.bytes()).unwrap());
+    k.layout();
+    assert_eq!(cursors(&mut k), [WindowRequest::SetCursor(cursor::POINTER)]);
+}
+
+#[test]
 fn window_roles_and_resize_borders_reach_the_platform() {
     use crate::platform::{ResizeEdge, WindowOp, WindowRequest};
     use crate::schema::enums::{

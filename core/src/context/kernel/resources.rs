@@ -9,7 +9,7 @@ use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::{Event, Payload};
 use crate::nodes::Slot;
 use crate::parser::{Batch, Record, utf8};
-use crate::resource::{self, Image, LoadError, Loaded};
+use crate::resource::{self, CursorImage, Image, LoadError, Loaded};
 use crate::schema::enums::{resource_flags, resource_kind};
 use crate::schema::{ENUMS, NodeId, event_type, prop};
 
@@ -270,7 +270,8 @@ impl Kernel {
         entry.write_format = Some(r.a);
         // an image without data is ready with its first write
         if first && let Some(img) = image {
-            self.events.push(ready_event(r.node, &img));
+            self.events
+                .push(ready_event(r.node, [img.width, img.height]));
         }
         self.resource_changed(r.node);
         Ok(())
@@ -297,8 +298,10 @@ impl Kernel {
         }
     }
 
-    /// The nodes showing resource `id` are laid out and drawn again.
+    /// The nodes showing resource `id` are laid out and drawn again; a mouse cursor may show
+    /// it now or no longer (spec 13.6).
     fn resource_changed(&mut self, id: u32) {
+        self.cursor_dirty = true;
         let users: Vec<u32> = self
             .resources
             .users
@@ -332,8 +335,12 @@ impl Kernel {
             Ok(loaded) => {
                 let mut e = Event::new(event_type::RESOURCE_READY);
                 e.node = done.id;
+                // spec 08: the natural size of images and cursors
+                if let Loaded::Cursor(c) = &loaded {
+                    e = ready_event(done.id, [c.width, c.height]);
+                }
                 if let Loaded::Image(img, scaled) = &loaded {
-                    e = ready_event(done.id, img);
+                    e = ready_event(done.id, [img.width, img.height]);
                     if *scaled {
                         let d = diag(
                             D::UnsupportedOnPlatform,
@@ -543,6 +550,14 @@ impl Kernel {
         }
     }
 
+    /// The ready mouse cursor of resource `id`, if it is one (spec 13.6).
+    pub(super) fn resource_cursor(&self, id: u32) -> Option<&CursorImage> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Cursor(c)) => Some(c),
+            _ => None,
+        }
+    }
+
     /// The ready image a node shows, if any.
     pub(super) fn image_of(&self, slot: Slot) -> Option<&Image> {
         let id = self.words(slot, prop::IMAGE)[0];
@@ -553,13 +568,13 @@ impl Kernel {
     }
 }
 
-/// `RESOURCE_READY` for an image: `v` is the natural size, 1 image pixel = 1 logical px
-/// (spec 11.3).
-fn ready_event(id: u32, img: &Image) -> Event {
+/// `RESOURCE_READY` for an image or cursor: `v` is the natural size in pixels, 1 image pixel
+/// = 1 logical px (spec 11.3).
+fn ready_event(id: u32, [width, height]: [u32; 2]) -> Event {
     let mut e = Event::new(event_type::RESOURCE_READY);
     e.node = id;
     #[expect(clippy::cast_precision_loss, reason = "image edges are at most 16384")]
-    let size = [img.width as f32, img.height as f32];
+    let size = [width as f32, height as f32];
     e.v = [size[0].to_bits(), size[1].to_bits(), 0, 0];
     e
 }

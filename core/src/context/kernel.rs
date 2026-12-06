@@ -229,8 +229,9 @@ pub struct Kernel {
     reduce_motion: bool,
     /// Focus per window and keyboard state (spec 13.3, 08.5).
     focus: focus::FocusState,
-    /// The mouse cursor last shown per window (spec 13.6).
-    cursors: crate::nodes::IdMap<u32, u32>,
+    /// The mouse cursor last shown per window (spec 13.6): the `Cursor`, and the
+    /// `cursor_image` resource with the ID of its decoded image, or zeros.
+    cursors: crate::nodes::IdMap<u32, (u32, (u32, u64))>,
     /// Scroll positions and smooth scrolls (spec 11, 06).
     scroll: scroll::ScrollState,
     /// Nodes on which a property of the Transform group was ever set or animated; the others
@@ -1145,7 +1146,7 @@ impl Kernel {
         if prop_id == prop::VIRTUAL_COUNT && value[0] == 0 {
             self.virtual_reset(node);
         }
-        if prop_id == prop::CURSOR {
+        if prop_id == prop::CURSOR || prop_id == prop::CURSOR_IMAGE {
             self.cursor_dirty = true;
         }
         // the app's own value on an instance wins over the template's (its BASE value)

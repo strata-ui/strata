@@ -199,12 +199,14 @@ impl Kernel {
         self.events.push(e);
     }
 
-    /// The mouse cursor of a forwarded surface goes to the host (spec 19.2).
-    pub(super) fn cursor_changed(&mut self, window: u32, cursor: u32) {
+    /// The mouse cursor of a forwarded surface goes to the host (spec 19.2): `a` the `Cursor`
+    /// (the fallback while a `cursor_image` shows), `b` the `cursor_image` resource or 0.
+    pub(super) fn cursor_changed(&mut self, window: u32, cursor: u32, image: u32) {
         let mut e = Event::new(event_type::CURSOR_CHANGED);
         e.node = window;
         e.node_bound = true;
         e.a = cursor;
+        e.b = image;
         self.events.push(e);
     }
 

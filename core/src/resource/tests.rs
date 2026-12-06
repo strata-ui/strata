@@ -197,3 +197,71 @@ fn keyframes_decode_and_reject_bad_data() {
         assert!(bad(&b), "word at {at}");
     }
 }
+
+/// `cursor_image` data: the hot spot, then `png`.
+fn cursor_bytes(x: u32, y: u32, png: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(x.to_le_bytes());
+    b.extend(y.to_le_bytes());
+    b.extend(png);
+    b
+}
+
+#[test]
+fn cursor_images_decode_with_their_hotspot_in_straight_alpha() {
+    let data = cursor_bytes(1, 0, &png(2, 1, &[255, 0, 0, 255, 255, 255, 255, 128]));
+    let Ok(Loaded::Cursor(c)) = decode(resource_kind::CURSOR_IMAGE, &data) else {
+        panic!("not a cursor");
+    };
+    assert_eq!((c.width, c.height, c.hotspot), (2, 1, [1, 0]));
+    // not premultiplied, unlike images
+    assert_eq!(&c.pixels[..], &[255, 0, 0, 255, 255, 255, 255, 128]);
+    // the largest cursor still decodes
+    let edge = MAX_CURSOR_EDGE;
+    let full = png(edge, edge, &vec![0; (edge * edge * 4) as usize]);
+    let data = cursor_bytes(edge - 1, edge - 1, &full);
+    assert!(matches!(
+        decode(resource_kind::CURSOR_IMAGE, &data),
+        Ok(Loaded::Cursor(c)) if c.width == edge && c.hotspot == [edge - 1, edge - 1]
+    ));
+}
+
+#[test]
+fn malformed_cursor_images_fail() {
+    let one = png(1, 1, &[0, 0, 0, 255]);
+    let bad = |bytes: &[u8]| {
+        matches!(
+            decode(resource_kind::CURSOR_IMAGE, bytes),
+            Err(LoadError::Decode(_))
+        )
+    };
+    assert!(bad(&[]));
+    assert!(bad(&[0; 7]));
+    assert!(bad(&cursor_bytes(0, 0, &[])));
+    // a PNG without the hot spot in front
+    assert!(bad(&one));
+    // another format than PNG
+    assert!(bad(&cursor_bytes(0, 0, b"GIF89a")));
+    // the hot spot must lie inside the image
+    assert!(bad(&cursor_bytes(1, 0, &one)));
+    assert!(bad(&cursor_bytes(0, 1, &one)));
+    assert!(bad(&cursor_bytes(u32::MAX, u32::MAX, &one)));
+    // a cut-off PNG
+    assert!(bad(&cursor_bytes(0, 0, &one[..one.len() - 20])));
+    // larger than 256 px per edge fails from the header, before any pixel is decoded
+    for (w, h) in [
+        (MAX_CURSOR_EDGE + 1, 1),
+        (1, MAX_CURSOR_EDGE + 1),
+        (40_000, 40_000),
+    ] {
+        assert_eq!(
+            decode(
+                resource_kind::CURSOR_IMAGE,
+                &cursor_bytes(0, 0, &huge_png_header(w, h))
+            )
+            .unwrap_err(),
+            LoadError::Limit,
+            "{w} x {h}"
+        );
+    }
+}
