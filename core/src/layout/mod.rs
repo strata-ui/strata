@@ -1,0 +1,475 @@
+//! Layout (spec 11): turns the layout properties of the node tree into border boxes in window
+//! coordinates. Taffy computes flex and block layout behind this module's own types, so it
+//! stays replaceable (architecture.md, "Building blocks behind interfaces").
+//!
+//! The Taffy tree mirrors the node tree and is updated incrementally: only restyled nodes and
+//! nodes whose children changed are touched, and Taffy's caches skip unchanged subtrees.
+
+mod style;
+
+use std::collections::{HashMap, HashSet};
+
+use taffy as tf;
+
+use crate::schema::NodeType;
+
+/// What layout reads from the node tree; implemented by the context (architecture.md: layout
+/// sits below the context and sees it only through this trait).
+pub trait Source {
+    /// Type of a live node.
+    fn node_type(&self, id: u32) -> Option<NodeType>;
+    /// Children of a node in tree order.
+    fn children(&self, id: u32) -> Vec<u32>;
+    /// Effective value of a fixed-size property (spec 07.1).
+    fn fixed(&self, id: u32, prop: u16) -> [u32; 4];
+}
+
+/// A border box in logical px.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl Rect {
+    /// The four values as `f32` bits, the `rect` encoding of spec 04.1.
+    pub fn to_bits(self) -> [u32; 4] {
+        [self.x, self.y, self.width, self.height].map(f32::to_bits)
+    }
+}
+
+/// One window of a pass.
+#[derive(Clone, Copy)]
+struct Window {
+    root: u32,
+    size: [f32; 2],
+    scale: f32,
+    /// How deep below their window the touched nodes of this pass lie, at most.
+    path_depth: usize,
+}
+
+/// The depth limit of spec 05.7, assumed for a window not laid out before.
+const MAX_DEPTH: usize = 512;
+
+/// Stack per tree level Taffy needs, from the measurement below with some margin.
+const STACK_PER_LEVEL: usize = if cfg!(debug_assertions) {
+    16 << 10
+} else {
+    4 << 10
+};
+
+/// Stack a layout of a tree at the depth limit (512) needs, measured with
+/// `deep_trees_fit_the_stack_of_a_ui_thread`: about 1.5 MiB optimized, 6 MiB in debug builds.
+const LAYOUT_STACK: usize = if cfg!(debug_assertions) {
+    8 << 20
+} else {
+    2 << 20
+};
+
+/// Exact comparison of unrounded positions: "unchanged" means bit for bit the same result.
+fn bits<const N: usize>(v: &[f32; N]) -> [u32; N] {
+    v.map(f32::to_bits)
+}
+
+/// Rounds the edges, not the sizes, to physical pixels so that neighbors meet without gaps
+/// (spec 11.7).
+fn snap(x: f32, y: f32, width: f32, height: f32, scale: f32) -> Rect {
+    let round = |v: f32| (v * scale).round() / scale;
+    let (x0, y0) = (round(x), round(y));
+    Rect {
+        x: x0,
+        y: y0,
+        width: round(x + width) - x0,
+        height: round(y + height) - y0,
+    }
+}
+
+/// Where a node was placed by the last pass that visited it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    /// Taffy's location relative to the parent, size, padding and border, unrounded: when
+    /// these stay the same, so do the positions of the children (percent padding changes
+    /// with the parent's width without changing the node's own box).
+    geometry: [f32; 12],
+    /// Unrounded position in window coordinates.
+    origin: [f32; 2],
+    /// Scale factor the rectangle was snapped with.
+    scale: f32,
+    /// Snapped border box.
+    rect: Rect,
+}
+
+/// The layout state of one context.
+pub struct Layout {
+    tree: tf::TaffyTree<u32>,
+    map: HashMap<u32, tf::NodeId>,
+    placed: HashMap<u32, Placed>,
+    /// Content size and scale factor of each window at its last pass.
+    windows: HashMap<u32, ([f32; 2], f32)>,
+    /// Nodes restyled or given new children since the last pass.
+    touched: HashSet<tf::NodeId>,
+    /// Nodes that lost their parent since the last pass; they lose their rectangle unless a
+    /// pass places them again.
+    orphans: Vec<tf::NodeId>,
+    /// Nodes visited by the last pass, to check that work follows the changes.
+    visits: usize,
+    /// Deepest level seen below each window, for the stack Taffy needs.
+    depths: HashMap<u32, usize>,
+}
+
+impl std::fmt::Debug for Layout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Layout")
+            .field("nodes", &self.map.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        let mut tree = tf::TaffyTree::new();
+        // spec 11.7 rounds absolute edges to physical pixels; Taffy would round logical px
+        tree.disable_rounding();
+        Self {
+            tree,
+            map: HashMap::new(),
+            placed: HashMap::new(),
+            windows: HashMap::new(),
+            touched: HashSet::new(),
+            orphans: Vec::new(),
+            visits: 0,
+            depths: HashMap::new(),
+        }
+    }
+}
+
+// Taffy only fails for node IDs it does not know; every ID used here comes from `map`, so
+// the errors of tree updates are ignored (`let _ =`).
+impl Layout {
+    /// Forgets a destroyed node.
+    pub fn remove(&mut self, id: u32) {
+        if let Some(n) = self.map.remove(&id) {
+            if let Some(parent) = self.tree.parent(n) {
+                self.touched.insert(parent);
+            }
+            let _ = self.tree.remove(n);
+            self.touched.remove(&n);
+        }
+        self.placed.remove(&id);
+        self.windows.remove(&id);
+    }
+
+    /// Re-reads the layout properties of a node.
+    pub fn restyle(&mut self, src: &impl Source, id: u32) {
+        if let Some(&n) = self.map.get(&id) {
+            let _ = self.tree.set_style(n, style::of(src, id));
+            self.touched.insert(n);
+        }
+    }
+
+    /// Re-reads the layout properties of a node and all its descendants, for inherited
+    /// properties (`font_size` for `em`, `layout_direction`).
+    pub fn restyle_subtree(&mut self, src: &impl Source, id: u32) {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            self.restyle(src, id);
+            if self.map.contains_key(&id) {
+                stack.extend(src.children(id));
+            }
+        }
+    }
+
+    /// Re-reads the children of the given nodes. All of them are cleared first, so a child
+    /// that moved between two of them ends up only under its new parent.
+    pub fn rechild(&mut self, src: &impl Source, ids: &[u32]) {
+        for id in ids {
+            if let Some(&n) = self.map.get(id) {
+                if let Ok(old) = self.tree.children(n) {
+                    self.orphans.extend(old);
+                }
+                let _ = self.tree.set_children(n, &[]);
+            }
+        }
+        for &id in ids {
+            if self.map.contains_key(&id) {
+                self.set_children(src, id);
+            }
+        }
+    }
+
+    /// Re-reads every node, for example after a rejected `STRICT` batch.
+    pub fn restyle_all(&mut self, src: &impl Source) {
+        let ids: Vec<u32> = self.map.keys().copied().collect();
+        for id in &ids {
+            self.restyle(src, *id);
+        }
+        self.rechild(src, &ids);
+    }
+
+    /// The Taffy node of `id`, creating it and its whole subtree if needed. Iterative, so
+    /// that the depth limit of spec 05.7 cannot exhaust the stack here.
+    fn ensure(&mut self, src: &impl Source, id: u32) -> Option<tf::NodeId> {
+        if let Some(&n) = self.map.get(&id) {
+            return Some(n);
+        }
+        let n = self.create(src, id)?;
+        let mut pending = vec![id];
+        while let Some(parent) = pending.pop() {
+            for child in src.children(parent) {
+                if !self.map.contains_key(&child) && self.create(src, child).is_some() {
+                    pending.push(child);
+                }
+            }
+            self.link_children(src, parent);
+        }
+        Some(n)
+    }
+
+    fn create(&mut self, src: &impl Source, id: u32) -> Option<tf::NodeId> {
+        let n = self
+            .tree
+            .new_leaf_with_context(style::of(src, id), id)
+            .ok()?;
+        self.map.insert(id, n);
+        self.touched.insert(n);
+        Some(n)
+    }
+
+    /// Sets the Taffy children of `id` to the nodes already created for its children.
+    fn link_children(&mut self, src: &impl Source, id: u32) {
+        let kids: Vec<tf::NodeId> = src
+            .children(id)
+            .into_iter()
+            .filter_map(|c| self.map.get(&c).copied())
+            .collect();
+        if let Some(&n) = self.map.get(&id) {
+            let _ = self.tree.set_children(n, &kids);
+            // a child that moved here must be placed again even if its own layout is the same
+            self.touched.insert(n);
+            self.touched.extend(kids);
+        }
+    }
+
+    fn set_children(&mut self, src: &impl Source, id: u32) {
+        for child in src.children(id) {
+            self.ensure(src, child);
+        }
+        self.link_children(src, id);
+    }
+
+    /// Lays out the windows in `roots` (node, content size, scale factor) that changed and
+    /// returns the nodes whose snapped rectangle changed. Only changed subtrees are visited
+    /// (spec 10.2: cost proportional to the changes).
+    pub fn pass(&mut self, src: &impl Source, roots: &[(u32, [f32; 2], f32)]) -> Vec<(u32, Rect)> {
+        // everything from a touched node up to its window must be visited again; the walk also
+        // finds how deep the changes reach, for the stack Taffy needs
+        let mut on_path: HashMap<tf::NodeId, usize> = HashMap::new();
+        let mut chain = Vec::new();
+        for &n in &self.touched {
+            let mut cur = Some(n);
+            let mut base = 0;
+            while let Some(c) = cur {
+                if let Some(&d) = on_path.get(&c) {
+                    base = d + 1;
+                    break;
+                }
+                chain.push(c);
+                cur = self.tree.parent(c);
+            }
+            for (i, c) in chain.drain(..).rev().enumerate() {
+                on_path.insert(c, base + i);
+            }
+        }
+        self.touched.clear();
+        let path_depth = on_path.values().copied().max().unwrap_or(0);
+        let mut changed = Vec::new();
+        let mut visited = HashSet::new();
+        self.visits = 0;
+        for &(root, size, scale) in roots {
+            let window = Window {
+                root,
+                size,
+                scale,
+                path_depth,
+            };
+            self.compute(src, window, &on_path, &mut changed, &mut visited);
+        }
+        // nodes created during this pass are laid out already
+        self.touched.clear();
+        // a node that lost its parent and was not placed again has no rectangle any more
+        for n in std::mem::take(&mut self.orphans) {
+            if !visited.contains(&n) {
+                self.unplace(n);
+            }
+        }
+        changed
+    }
+
+    /// Removes the rectangles of `n` and its subtree.
+    fn unplace(&mut self, n: tf::NodeId) {
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            if let Some(id) = self.tree.get_node_context(n)
+                && self.placed.remove(id).is_some()
+                && let Ok(kids) = self.tree.children(n)
+            {
+                stack.extend(kids);
+            }
+        }
+    }
+
+    fn compute(
+        &mut self,
+        src: &impl Source,
+        window: Window,
+        on_path: &HashMap<tf::NodeId, usize>,
+        changed: &mut Vec<(u32, Rect)>,
+        visited: &mut HashSet<tf::NodeId>,
+    ) {
+        let Window {
+            root,
+            size,
+            scale,
+            path_depth,
+        } = window;
+        let size = size.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let resized = self.windows.insert(root, (size, scale)) != Some((size, scale));
+        let Some(top) = self.ensure(src, root) else {
+            return;
+        };
+        if !resized && !on_path.contains_key(&top) {
+            return;
+        }
+        // spec 11.3: the window's size is its content size, not a property of the layout
+        let mut root_style = style::of(src, root);
+        root_style.size = tf::Size {
+            width: tf::Dimension::length(size[0]),
+            height: tf::Dimension::length(size[1]),
+        };
+        if self.tree.style(top).ok() != Some(&root_style) {
+            let _ = self.tree.set_style(top, root_style);
+        }
+        let available = tf::Size {
+            width: tf::AvailableSpace::Definite(size[0]),
+            height: tf::AvailableSpace::Definite(size[1]),
+        };
+        // Taffy recurses once per tree level; at the depth limit of spec 05.7 that needs more
+        // than the 1 MiB main thread stack of Windows. The stack grows only when the levels
+        // this pass can reach need more than is left, so shallow trees never allocate.
+        let depth = self
+            .depths
+            .get(&root)
+            .copied()
+            .unwrap_or(MAX_DEPTH)
+            .max(path_depth);
+        let red_zone = ((depth + 32) * STACK_PER_LEVEL).min(LAYOUT_STACK);
+        let tree = &mut self.tree;
+        if stacker::maybe_grow(red_zone, 2 * LAYOUT_STACK, || {
+            tree.compute_layout(top, available)
+        })
+        .is_err()
+        {
+            return;
+        }
+        let mut deepest = 0;
+        // (node, depth, parent origin, parent moved): a child whose parent did not move, whose
+        // own geometry is unchanged and that holds nothing touched keeps its whole subtree
+        let mut stack = vec![(top, 0usize, [0.0f32, 0.0f32], true)];
+        while let Some((node, level, parent, parent_moved)) = stack.pop() {
+            let (Ok(lay), Some(&id)) = (self.tree.layout(node), self.tree.get_node_context(node))
+            else {
+                continue;
+            };
+            visited.insert(node);
+            self.visits += 1;
+            deepest = deepest.max(level);
+            let (x, y) = if node == top {
+                // the root sits at the window origin
+                (0.0, 0.0)
+            } else {
+                (lay.location.x, lay.location.y)
+            };
+            let (pad, bor) = (lay.padding, lay.border);
+            let geometry = [
+                x,
+                y,
+                lay.size.width,
+                lay.size.height,
+                pad.left,
+                pad.right,
+                pad.top,
+                pad.bottom,
+                bor.left,
+                bor.right,
+                bor.top,
+                bor.bottom,
+            ];
+            let old = self.placed.get(&id).copied();
+            if !(parent_moved || resized || on_path.contains_key(&node))
+                && old.is_some_and(|p| bits(&p.geometry) == bits(&geometry))
+            {
+                continue;
+            }
+            // spec 11.2: display none removes the node and its subtree from layout
+            if self
+                .tree
+                .style(node)
+                .is_ok_and(|s| s.display == tf::Display::None)
+            {
+                self.unplace(node);
+                continue;
+            }
+            let origin = [parent[0] + x, parent[1] + y];
+            let rect = snap(origin[0], origin[1], lay.size.width, lay.size.height, scale);
+            // a new scale factor (a node moved between windows) snaps the subtree again
+            let moved = old.is_none_or(|p| {
+                bits(&p.origin) != bits(&origin) || p.scale.to_bits() != scale.to_bits()
+            });
+            self.placed.insert(
+                id,
+                Placed {
+                    geometry,
+                    origin,
+                    scale,
+                    rect,
+                },
+            );
+            if old.is_none_or(|p| p.rect != rect) {
+                changed.push((id, rect));
+            }
+            if let Ok(kids) = self.tree.children(node) {
+                stack.extend(
+                    kids.into_iter()
+                        .rev()
+                        .map(|k| (k, level + 1, origin, moved)),
+                );
+            }
+        }
+        // a full walk measures the depth; a partial one can only add to it
+        let known = self.depths.entry(root).or_insert(0);
+        *known = if resized {
+            deepest
+        } else {
+            (*known).max(deepest)
+        };
+    }
+
+    /// The snapped border box of a node from the last pass, in window coordinates.
+    pub fn rect(&self, id: u32) -> Option<Rect> {
+        self.placed.get(&id).map(|p| p.rect)
+    }
+}
+
+#[cfg(test)]
+mod tests;
