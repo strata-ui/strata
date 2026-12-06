@@ -626,7 +626,7 @@ impl Layout {
         // own geometry is unchanged and that holds nothing touched keeps its whole subtree
         let mut stack: Vec<Visit> = vec![(top, 0usize, [0.0f32, 0.0f32], true, None)];
         while let Some((node, level, parent, parent_moved, place)) = stack.pop() {
-            let (Ok(lay), Some(&id)) = (self.tree.layout(node), self.tree.get_node_context(node))
+            let (Ok(&lay), Some(&id)) = (self.tree.layout(node), self.tree.get_node_context(node))
             else {
                 continue;
             };
@@ -708,13 +708,13 @@ impl Layout {
                 let (max, anchor) = match &virtual_list {
                     Some(v) => (
                         [
-                            self.scroll_max(node, size, pad, bor, rtl)[0],
+                            Self::scroll_max(&lay, rtl)[0],
                             (v.content + pad.top + pad.bottom + bor.top + bor.bottom - size[1])
                                 .max(0.0),
                         ],
                         v.anchor,
                     ),
-                    None => (self.scroll_max(node, size, pad, bor, rtl), 0.0),
+                    None => (Self::scroll_max(&lay, rtl), 0.0),
                 };
                 // an infinite position is the end (`stick_to_end`); NaN is the start
                 let clamp = |v: f32, m: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, m) };
@@ -990,35 +990,22 @@ impl Layout {
         state.range = Some((first, last));
     }
 
-    /// How far a node's children reach past its box: the far edges of all children plus the
-    /// end padding and border, less the node's size. With `rtl` the horizontal end is the
-    /// left: how far the children reach past the left edge.
-    fn scroll_max(
-        &self,
-        node: tf::NodeId,
-        size: [f32; 2],
-        pad: tf::Rect<f32>,
-        bor: tf::Rect<f32>,
-        rtl: bool,
-    ) -> [f32; 2] {
-        let mut far = [0.0f32; 2];
-        let mut near = size[0];
-        for kid in self.tree.children(node).unwrap_or_default() {
-            // the end margin belongs to the scrollable content (as in CSS)
-            if let Ok(l) = self.tree.layout(kid) {
-                far[0] = far[0].max(l.location.x + l.size.width + l.margin.right);
-                far[1] = far[1].max(l.location.y + l.size.height + l.margin.bottom);
-                near = near.min(l.location.x - l.margin.left);
-            }
-        }
+    /// How far a scroll node's content reaches past its box (spec 11: as in CSS). The
+    /// content is Taffy's scrollable overflow area: the margin boxes of the children plus the
+    /// end padding, and the overflow of descendants with `overflow visible`; a clip box or a
+    /// nested scroll node adds only its own box. The rectangle lies in the padding box. With
+    /// `rtl` the horizontal end is the left: how far the content reaches past the left edge.
+    fn scroll_max(lay: &tf::Layout, rtl: bool) -> [f32; 2] {
+        let content = lay.scrollable_overflow_rect.rect();
+        let (size, bor) = (lay.size, lay.border);
         let x = if rtl {
-            pad.left + bor.left - near
+            -content.left
         } else {
-            far[0] + pad.right + bor.right - size[0]
+            content.right + bor.left + bor.right - size.width
         };
         [
             x.max(0.0),
-            (far[1] + pad.bottom + bor.bottom - size[1]).max(0.0),
+            (content.bottom + bor.top + bor.bottom - size.height).max(0.0),
         ]
     }
 }
