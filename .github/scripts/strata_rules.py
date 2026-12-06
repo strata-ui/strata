@@ -13,7 +13,7 @@ Usage:
 `--source` is the directory that holds the canonical rule files: the repository itself
 in `strata`, a checkout of `strata-ui/strata` (CANONICAL_URL) at the pinned ref in satellite
 repositories. `pr` (alias `mr`) reads the pull request from the GitHub Actions event payload
-(GITHUB_EVENT_PATH of a `pull_request` or `pull_request_target` event) and, for the archived
+(GITHUB_EVENT_PATH of a `pull_request` event) and, for the archived
 GitLab setup, from the predefined CI_MERGE_REQUEST_* variables, unless the options are given.
 Requires Python 3.11 or newer and no third-party packages.
 """
@@ -418,7 +418,7 @@ def soft_limits(files: list[Path]) -> list[Finding]:
 def github_pull_request() -> dict[str, str]:
     """Base, head, title and labels of the pull request in the GitHub Actions event payload."""
     path = os.environ.get("GITHUB_EVENT_PATH", "")
-    if not os.environ.get("GITHUB_EVENT_NAME", "").startswith("pull_request") or not path:
+    if os.environ.get("GITHUB_EVENT_NAME", "") != "pull_request" or not path:
         return {}
     event = cast("dict[str, object]", json.loads(Path(path).read_text(encoding="utf-8")))
     pr = cast("dict[str, object]", event.get("pull_request") or {})

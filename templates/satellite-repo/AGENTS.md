@@ -10,7 +10,7 @@ It is an index: details live in the linked files, so keep it short.
 
 ## Organisation-wide rules
 
-The rules of the Strata organisation are canonical in one place: https://code.moddingforge.com/strata/strata/-/blob/master/docs/rules/README.md.
+The rules of the Strata organisation are canonical in one place: https://github.com/strata-ui/strata/blob/master/docs/rules/README.md.
 Link to them; never copy rule text into this repository.
 
 The block below is a machine-synced copy of `docs/rules/non-negotiables.md` at the `strata` commit pinned in `.strata-rules.toml`. Do not edit it here; CI fails while it differs.

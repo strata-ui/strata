@@ -6,7 +6,8 @@
 #
 # Required status check of the `master` ruleset: `CI result` (it fails when any job failed).
 # Report jobs use `continue-on-error` and never block (docs/rules/git-and-prs.md).
-# Third-party actions are pinned by full commit SHA (docs/rules/security.md).
+# Third-party actions are pinned by full commit SHA (docs/rules/security.md), the cargo tools
+# that taiki-e/install-action installs by exact version (docs/rules/dependencies.md).
 
 name: CI
 
@@ -139,6 +140,7 @@ jobs:
       - run: rustup toolchain install # the version pinned in rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: debug # also restored by `Rust: soft limits` and `C ABI` (key per OS)
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -178,7 +180,7 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.22.3
       - run: cargo deny check
 
   rust-coverage:
@@ -198,7 +200,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov@0.9.3
       - run: cargo llvm-cov --workspace --all-features --locked --summary-only
 
   rust-soft-limits:
@@ -215,6 +217,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: debug # saved by `Rust: build` on master
           save-if: false
       - run: cargo clippy --workspace --all-targets --locked -- -W clippy::too_many_lines
 
@@ -255,13 +258,24 @@ jobs:
           nightly=$(cat .github/nightly-toolchain)
           rustup toolchain install "$nightly" --profile minimal
           echo "NIGHTLY=$nightly" >>"$GITHUB_ENV"
+      - name: List the fuzz workspaces
+        id: fuzz-dirs
+        # Every fuzz directory is its own workspace that builds into <fuzz dir>/target.
+        run: |
+          {
+            echo "workspaces<<EOF"
+            echo ". -> target"
+            git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname | sed 's#$# -> target#'
+            echo "EOF"
+          } >>"$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: fuzz
+          workspaces: ${{ steps.fuzz-dirs.outputs.workspaces }}
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-fuzz
+          tool: cargo-fuzz@0.13.2
       - run: bash .github/scripts/run_fuzz.sh
         env:
           FUZZ_SECONDS: 60
@@ -280,6 +294,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: debug # saved by `Rust: build` on master
           save-if: false
       - run: cargo build -p strata-core --locked
       - run: python3 core/tests/c/run.py --library target/debug/libstrata.so
@@ -304,7 +319,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: release
+          shared-key: release # also restored by `Benchmarks (report)`
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build the core and the tools that exist
         run: |
@@ -337,7 +352,8 @@ jobs:
           for name in names:
               test = getattr(module, name, None)
               if test is None:
-                  print(f"skip {sys.argv[1]}.{name} (not in this branch)")
+                  # TODO(#2): drop this function-level skip once the migrated stack has landed.
+                  print(f"::warning::skip {sys.argv[1]}.{name} (not in this branch)")
                   continue
               print(f"run {sys.argv[1]}.{name}")
               test()
@@ -380,7 +396,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: release
+          shared-key: release # saved by `Python: core` on master
           save-if: false
       - run: cargo bench -p strata-ui --bench strata_bench --locked -- --runs 10
       - name: Python binding write rate

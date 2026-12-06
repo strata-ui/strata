@@ -4,7 +4,7 @@ Purpose: index of the rules for contributors and AI agents, who owns them and ho
 Rules state only what tools cannot check; everything a tool can check lives in that tool's configuration.
 
 Scope: organisation-wide. These files are canonical for every repository of the Strata organisation.
-Other repositories link here by absolute URL (`https://code.moddingforge.com/strata/strata/-/blob/master/docs/rules/`) and never copy rule text ([repositories.md](repositories.md)).
+Other repositories link here by absolute URL (`https://github.com/strata-ui/strata/blob/master/docs/rules/`) and never copy rule text ([repositories.md](repositories.md)).
 
 ## Index
 

@@ -1,7 +1,8 @@
 # Starter CI for Strata satellite repositories: copy to `.github/workflows/ci.yml`. Replace
 # STRATA_COMMIT with the canonical_ref from .strata-rules.toml (a full commit SHA); the weekly
-# rules bump opens a pull request that moves both together. Remove the jobs for languages this
-# repository does not use; `rules-check` and `pr-metadata` stay.
+# rules bump opens a pull request that moves both, and the ref in pr-metadata.yml, together. Remove
+# the jobs for languages this repository does not use; `rules-check` stays. The PR metadata check
+# lives in its own file (strata-pr-metadata.yml), so that editing a title or a label re-runs only it.
 #
 # Setup in the repository (docs/rules/repositories.md, "Creating a satellite repository"):
 # - Settings, Secrets and variables, Actions: secret STRATA_RULES_TOKEN, a fine-grained token with
@@ -14,7 +15,6 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, labeled, unlabeled, ready_for_review]
   push:
     branches: [master]
   schedule:
@@ -45,11 +45,6 @@ jobs:
       - run: python3 .strata-canonical/.github/scripts/strata_rules.py check --source .strata-canonical
       - run: python3 .strata-canonical/.github/scripts/strata_rules.py soft-limits
 
-  pr-metadata:
-    name: PR metadata
-    if: github.event_name == 'pull_request'
-    uses: strata-ui/strata/.github/workflows/pr-metadata.yml@STRATA_COMMIT
-
   rust:
     name: Rust
     if: github.event_name != 'schedule'
@@ -65,7 +60,7 @@ jobs:
       - run: cargo test --workspace --all-features --locked
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.22.3
       - run: cargo deny check
 
   python:
@@ -114,7 +109,7 @@ jobs:
           git clone --quiet --filter=blob:none https://github.com/strata-ui/strata.git .strata-canonical
           sha=$(git -C .strata-canonical rev-parse HEAD)
           sed -i "s/^canonical_ref = .*/canonical_ref = \"$sha\"/" .strata-rules.toml
-          sed -i -E "s#(strata-ui/strata/\.github/workflows/[^@]+@)[0-9a-f]{40}#\1$sha#" .github/workflows/ci.yml
+          sed -i -E "s#(strata-ui/strata/\.github/workflows/[^@]+@)[0-9a-f]{40}#\1$sha#" .github/workflows/pr-metadata.yml
           sed -i -E "s#^(  STRATA_COMMIT: )[0-9a-f]{40}#\1$sha#" .github/workflows/ci.yml
           python3 .strata-canonical/.github/scripts/strata_rules.py sync --source .strata-canonical
           rm -rf .strata-canonical

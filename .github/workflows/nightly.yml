@@ -78,7 +78,7 @@ jobs:
           echo "NIGHTLY=$nightly" >>"$GITHUB_ENV"
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
-          tool: cargo-fuzz
+          tool: cargo-fuzz@0.13.2
       - name: Restore the corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

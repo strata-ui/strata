@@ -14,7 +14,7 @@ Thank you for helping. Strata is one UI core for every programming language: a R
 2. Keep the change to one concern and add tests; behavior changes need conformance tests.
 3. Sign off every commit (`git commit -s`): you certify the [Developer Certificate of Origin](https://developercertificate.org/).
 4. Open a pull request whose title follows Conventional Commits, for example `fix(layout): keep gap with hidden children`, and complete the template.
-5. The required checks must pass and a maintainer must approve; the pull request is squash-merged.
+5. The required checks must pass and a maintainer must approve; the pull request is squash-merged. While the [migration exceptions](https://github.com/strata-ui/strata/blob/master/docs/rules/git-and-prs.md#migration-exceptions-2026-12-06) are in force, the ruleset requires no approval in GitHub.
 
 Contributions are accepted under the licenses of the project: MIT OR Apache-2.0.
 
