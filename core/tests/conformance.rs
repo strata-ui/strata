@@ -83,6 +83,10 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Overflow" => enums::overflow::from_name(value),
         "ResourceKind" => enums::resource_kind::from_name(value),
         "PixelFormat" => enums::pixel_format::from_name(value),
+        "HostPointerKind" => enums::host_pointer_kind::from_name(value),
+        "PointerType" => enums::pointer_type::from_name(value),
+        "MouseButton" => enums::mouse_button::from_name(value),
+        "Modifiers" => enums::modifiers::from_name(value),
         "ObjectFit" => enums::object_fit::from_name(value),
         "ImageRendering" => enums::image_rendering::from_name(value),
         "Position" => enums::position::from_name(value),
@@ -254,6 +258,11 @@ impl Writer {
                 if let Some(w) = op.get("width") {
                     v[0] = f(w);
                 }
+                // hit_test: f32[0..1] window position
+                if let (Some(x), Some(y)) = (op.get("x"), op.get("y")) {
+                    v[0] = f(x);
+                    v[1] = f(y);
+                }
                 if let Some(text) = op.get("text").and_then(Json::as_str) {
                     let [offset, len] = self.data(text.as_bytes());
                     v[2] = offset;
@@ -294,6 +303,58 @@ impl Writer {
                     format,
                     0,
                     [offset, len, 0, 0],
+                );
+            }
+            // spec 27.1: headless windows take input through HOST_POINTER
+            "HOST_POINTER" => {
+                let kind = lookup_enum("HostPointerKind", op["kind"].as_str().unwrap()).unwrap();
+                let name = |key: &str, e: &str, default: &str| {
+                    let v = op.get(key).and_then(Json::as_str).unwrap_or(default);
+                    lookup_enum(e, v).unwrap()
+                };
+                let b = (name("pointer", "PointerType", "mouse") << 8)
+                    | name("button", "MouseButton", "none")
+                    | (op
+                        .get("modifiers")
+                        .map_or(0, |m| enum_value("Modifiers", m))
+                        << 16);
+                let v = [
+                    f(&op["x"]),
+                    f(&op["y"]),
+                    op.get("dx").map_or(0, f),
+                    op.get("dy").map_or(0, f),
+                ];
+                self.rec(opcode::HOST_POINTER, 0, node, kind, b, v);
+            }
+            "POINTER_CAPTURE" => {
+                self.rec(
+                    opcode::POINTER_CAPTURE,
+                    0,
+                    node,
+                    u(op, "pointer"),
+                    0,
+                    [0; 4],
+                );
+            }
+            "POINTER_RELEASE" => {
+                self.rec(
+                    opcode::POINTER_RELEASE,
+                    0,
+                    node,
+                    u(op, "pointer"),
+                    0,
+                    [0; 4],
+                );
+            }
+            "DEBUG_SET" => self.rec(opcode::DEBUG_SET, 0, 0, u(op, "flags"), 0, [0; 4]),
+            "DEBUG_ADVANCE_TIME" => {
+                self.rec(
+                    opcode::DEBUG_ADVANCE_TIME,
+                    0,
+                    0,
+                    0,
+                    0,
+                    [f(&op["ms"]), 0, 0, 0],
                 );
             }
             "RAW" => {
@@ -482,6 +543,11 @@ fn layout() {
 #[test]
 fn render() {
     run("render");
+}
+
+#[test]
+fn interaction() {
+    run("interaction");
 }
 
 /// Runs every case of `conformance/<part>` headless, one frame per batch.

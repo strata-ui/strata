@@ -105,7 +105,7 @@ fn non_negative(w: [u32; 4]) -> [f32; 4] {
 }
 
 /// Scales radii down together when neighbors would overlap (CSS backgrounds 5.5).
-fn fit_radii(rect: Rect, radii: [f32; 4]) -> [f32; 4] {
+pub fn fit_radii(rect: Rect, radii: [f32; 4]) -> [f32; 4] {
     let [tl, tr, br, bl] = radii;
     let ratios = [
         rect.width / (tl + tr),
