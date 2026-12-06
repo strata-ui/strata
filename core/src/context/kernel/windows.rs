@@ -113,7 +113,9 @@ impl Kernel {
         self.cursors.remove(&d.id.0);
         self.cursor_at.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
-            self.ops.push(WindowOp::Close(d.id.0));
+            if self.surface(d.id.0).is_none() {
+                self.ops.push(WindowOp::Close(d.id.0));
+            }
             let mut e = Event::new(event_type::WINDOW_CLOSED);
             e.node = d.id.0;
             self.events.push(e);
@@ -170,6 +172,10 @@ impl Kernel {
             .map(|(id, m)| (*id, m.visible, m.changed))
             .collect();
         for (id, visible, fields) in changed {
+            // an embedded window has no native window of its own (spec 19.1)
+            if self.surface(id).is_some() {
+                continue;
+            }
             if let Some(slot) = self.nodes.slot(NodeId(id)) {
                 let spec = self.spec(slot, visible);
                 self.ops.push(WindowOp::Sync(id, spec, fields));
@@ -191,7 +197,12 @@ impl Kernel {
         self.frames.remove(&id);
         // a window opened again reports its insets again
         self.chrome_removed(id);
-        self.ops.push(WindowOp::Close(id));
+        if self.surface(id).is_none() {
+            self.ops.push(WindowOp::Close(id));
+        }
+        // reopened, it reports its cursor and caret again
+        self.cursors.remove(&id);
+        self.embed_closed(id);
         let mut e = Event::new(event_type::WINDOW_CLOSED);
         e.node = id;
         e.node_bound = true;
@@ -220,7 +231,8 @@ impl Kernel {
             action::SHOW | action::HIDE => {
                 // spec 16.1: the native window is created on the first show
                 let show = r.a == action::SHOW;
-                if show && !model.open {
+                let first = show && !model.open;
+                if first {
                     // the native window is created with every property
                     model.changed = field::ALL;
                     model.created_titlebar = Some(created_titlebar);
@@ -231,6 +243,10 @@ impl Kernel {
                     model.open = true;
                     model.visible = show;
                     self.repaint.insert(r.node);
+                }
+                // spec 19.1: `host_surface` connects the window to the host's surface
+                if first {
+                    self.connect_surface(r.node);
                 }
                 return Ok(());
             }
@@ -262,8 +278,9 @@ impl Kernel {
                 ));
             }
         };
-        // actions on a window that is not open have nothing to act on
-        if model.open {
+        // actions on a window that is not open have nothing to act on; the host owns the
+        // surface of an embedded one (spec 19)
+        if model.open && !self.embedding.surfaces.contains_key(&r.node) {
             // earlier changes in this batch (such as the first show) must reach the platform first
             if model.changed != 0 {
                 let (visible, fields) = (model.visible, model.changed);

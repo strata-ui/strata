@@ -220,7 +220,7 @@ impl Kernel {
         focused: Option<u32>,
         logical: u32,
         mods: u32,
-    ) {
+    ) -> bool {
         use super::focus::key;
         const LINE: f32 = 40.0;
         let shift = mods & crate::schema::enums::modifiers::SHIFT != 0;
@@ -263,7 +263,7 @@ impl Kernel {
                 // Home and End go along the axis the area scrolls (vertical first)
                 key::HOME => (usize::from(axes[1]), 0.0),
                 key::END => (usize::from(axes[1]), max[usize::from(axes[1])]),
-                _ => return,
+                _ => return false,
             };
             let target = target.clamp(0.0, max[axis]);
             if !axes[axis] || target.to_bits() == pos[axis].to_bits() {
@@ -277,8 +277,9 @@ impl Kernel {
                 scroll_behavior::SMOOTH
             };
             self.scroll_by_behavior(slot, id, to, behavior);
-            return;
+            return true;
         }
+        false
     }
 
     /// `SCROLL_TO` (spec 06): clamped to the valid range; smooth scrolls over 200 ms.

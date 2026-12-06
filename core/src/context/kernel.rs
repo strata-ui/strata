@@ -192,6 +192,8 @@ pub struct Kernel {
     chrome: titlebar::Chromes,
     /// Thumb drags, touch pans, flings and stretched edges (spec 13.2).
     scroll_input: scroll_input::ScrollInput,
+    /// Host surfaces of embedded windows (spec 19).
+    embedding: embed::Embedding,
 }
 
 impl Kernel {
@@ -235,6 +237,7 @@ impl Kernel {
             inputs: edit::Inputs::default(),
             chrome: titlebar::Chromes::default(),
             scroll_input: scroll_input::ScrollInput::default(),
+            embedding: embed::Embedding::default(),
         }
     }
 
@@ -345,6 +348,7 @@ impl Kernel {
                     self.scroll_snapshot(),
                     (self.cursors.clone(), self.cursor_at.clone()),
                     self.input_snapshot(),
+                    self.embedding.clone(),
                 ),
             )
         });
@@ -379,6 +383,7 @@ impl Kernel {
             self.scroll_restore(queries.6);
             (self.cursors, self.cursor_at) = queries.7;
             self.input_restore(queries.8);
+            self.embedding = queries.9;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -498,6 +503,9 @@ impl Kernel {
             opcode::SCROLL_TO => self.scroll_to(r),
             opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
             opcode::HOST_TEXT => self.host_text(batch, r),
+            opcode::HOST_RESIZE => self.host_resize(r),
+            opcode::HOST_VISIBILITY => self.host_visibility(r),
+            opcode::HOST_FOCUS => self.host_focus(r),
             opcode::INPUT_SET_SELECTION => self.input_set_selection(r),
             opcode::INPUT_REPLACE => self.input_replace(batch, r),
             op => match opcode::name(op) {
@@ -598,6 +606,7 @@ impl Kernel {
             self.input_removed(d.id.0);
             self.chrome_removed(d.id.0);
             self.scroll_input_removed(d.id.0);
+            self.embed_removed(d.id.0);
             self.transformed.remove(&d.id.0);
             self.layout_removed(d.slot, d.id.0);
             for p in self.pointers.values_mut() {
@@ -975,6 +984,7 @@ impl Kernel {
 
 mod animation;
 mod edit;
+mod embed;
 mod focus;
 mod input;
 mod layout_pass;
