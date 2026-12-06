@@ -5,7 +5,10 @@ use crate::schema::{DiagnosticCode, enums::node_type as nt};
 use crate::testing::{Buf, Ev, decode};
 
 fn kernel() -> Kernel {
-    Kernel::new(true, enums::renderer::SOFTWARE)
+    Kernel::new(
+        crate::platform::headless().info(),
+        enums::renderer::SOFTWARE,
+    )
 }
 
 fn run(k: &mut Kernel, buf: &Buf) -> Vec<Ev> {
@@ -30,11 +33,7 @@ fn hello_applies_without_errors() {
     let mut out = vec![0u8; 4096];
     let w = k.write_events(&mut out).unwrap();
     let (_, events) = decode(&out[..w.bytes]);
-    // WINDOW_ACTION is not implemented yet and reports an info diagnostic
-    assert_eq!(
-        diag_codes(&events),
-        [DiagnosticCode::UnsupportedOnPlatform as u32]
-    );
+    assert!(diag_codes(&events).is_empty());
     let applied = events.last().unwrap();
     assert_eq!(
         (applied.ty, applied.a, applied.b),
@@ -249,4 +248,86 @@ fn events_of_destroyed_nodes_are_dropped() {
     let mut out = vec![0u8; 4096];
     let w = k.write_events(&mut out).unwrap();
     assert_eq!(w.count, 0);
+}
+
+#[test]
+fn events_of_destroyed_nodes_do_not_count_as_waiting() {
+    let mut k = kernel();
+    let mut e = Event::new(event_type::LAYOUT);
+    e.node = 1;
+    e.node_bound = true;
+    k.events.push(e);
+    // strata_frame(-1) must keep blocking instead of returning zero events
+    assert!(!k.has_events());
+}
+
+#[test]
+fn strict_rollback_drops_window_operations() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert_eq!(k.take_platform_ops().len(), 1);
+    let mut b = Buf::new(2);
+    b.flags = flags::STRICT;
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::MAXIMIZE,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::DESTROY, 0, 999, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(
+        k.take_platform_ops().is_empty(),
+        "the rejected batch had no effect"
+    );
+}
+
+#[test]
+fn close_requested_respects_prevent_close() {
+    use crate::platform::{PlatformEvent, WindowOp};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::WINDOW);
+    b.set(2, prop::PREVENT_CLOSE, 0, [1, 0, 0, 0]);
+    for id in [1, 2] {
+        b.rec(
+            opcode::WINDOW_ACTION,
+            0,
+            id,
+            enums::window_action::SHOW,
+            0,
+            [0; 4],
+        );
+    }
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert_eq!(k.take_platform_ops().len(), 2);
+    k.platform_event(PlatformEvent::CloseRequested(1));
+    k.platform_event(PlatformEvent::CloseRequested(2));
+    assert_eq!(k.take_platform_ops(), [WindowOp::Close(1)]);
+    let mut out = vec![0u8; 4096];
+    let w = k.write_events(&mut out).unwrap();
+    let got: Vec<(u16, u32)> = decode(&out[..w.bytes])
+        .1
+        .iter()
+        .map(|e| (e.ty, e.node))
+        .collect();
+    let want = [
+        (event_type::WINDOW_CLOSE_REQUESTED, 1),
+        (event_type::WINDOW_CLOSED, 1),
+        (event_type::WINDOW_CLOSE_REQUESTED, 2),
+    ];
+    assert_eq!(got, want);
 }

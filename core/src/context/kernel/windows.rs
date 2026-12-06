@@ -1,0 +1,304 @@
+//! Windows in the kernel (spec 16.1, 06.6): the window model per `window` node, turning window
+//! properties and `WINDOW_ACTION` into platform operations and platform reports into events.
+
+use super::{D, Diagnostic, Kernel, diag};
+use crate::context::events::Event;
+use crate::nodes::{Destroyed, Slot};
+use crate::parser::Record;
+use crate::platform::{PlatformEvent, WindowOp, WindowRequest, WindowSpec, field};
+use crate::schema::enums::window_action as action;
+use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, event_type, prop};
+use crate::style::{Resolved, Value};
+
+/// Window state the kernel tracks beyond its properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct WindowModel {
+    /// The native window exists (after the first show, until close).
+    open: bool,
+    /// Shown or hidden while open.
+    visible: bool,
+    /// [`field`] bits of the properties changed since the last sync.
+    changed: u32,
+}
+
+/// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
+fn changed_fields(a: &WindowSpec, b: &WindowSpec) -> u32 {
+    let v = |x: [f32; 2]| x.map(f32::to_bits);
+    [
+        (a.title != b.title, field::TITLE),
+        (v(a.size) != v(b.size), field::SIZE),
+        (v(a.min_size) != v(b.min_size), field::MIN_SIZE),
+        (v(a.max_size) != v(b.max_size), field::MAX_SIZE),
+        (v(a.position) != v(b.position), field::POSITION),
+        (a.resizable != b.resizable, field::RESIZABLE),
+        (a.always_on_top != b.always_on_top, field::ALWAYS_ON_TOP),
+        (a.kind != b.kind, field::KIND),
+        (a.theme != b.theme, field::THEME),
+        (a.state != b.state, field::STATE),
+        (a.transparent != b.transparent, field::TRANSPARENT),
+    ]
+    .into_iter()
+    .filter(|(differs, _)| *differs)
+    .fold(0, |acc, (_, bit)| acc | bit)
+}
+
+/// The [`field`] bit a window property feeds; `None` for properties the platform ignores.
+fn field_of(prop_id: u16) -> Option<u32> {
+    Some(match prop_id {
+        prop::TITLE => field::TITLE,
+        prop::WINDOW_SIZE => field::SIZE,
+        prop::WINDOW_MIN_SIZE => field::MIN_SIZE,
+        prop::WINDOW_MAX_SIZE => field::MAX_SIZE,
+        prop::WINDOW_POSITION => field::POSITION,
+        prop::RESIZABLE => field::RESIZABLE,
+        prop::ALWAYS_ON_TOP => field::ALWAYS_ON_TOP,
+        prop::WINDOW_KIND => field::KIND,
+        prop::WINDOW_THEME => field::THEME,
+        prop::WINDOW_STATE => field::STATE,
+        prop::TRANSPARENT => field::TRANSPARENT,
+        _ => return None,
+    })
+}
+
+impl Kernel {
+    /// Records that the app set property `prop_id` of a window. Setting the current value
+    /// again counts too: it re-applies a size or state the user changed.
+    pub(super) fn touch(&mut self, slot: Slot, prop_id: u16) {
+        if let Some(bit) = field_of(prop_id) {
+            self.mark(slot, bit);
+        }
+    }
+
+    fn mark(&mut self, slot: Slot, bits: u32) {
+        if self.nodes.node_type(slot) == Some(NodeType::Window)
+            && let Some(model) = self.windows.get_mut(&self.nodes.id(slot).0)
+        {
+            model.changed |= bits;
+        }
+    }
+
+    /// The spec of a window node from its properties, for [`Kernel::touch_changed`].
+    pub(super) fn window_spec(&self, slot: Slot) -> Option<WindowSpec> {
+        (self.nodes.node_type(slot) == Some(NodeType::Window)).then(|| self.spec(slot, false))
+    }
+
+    /// Marks the fields whose effective value differs from `before`.
+    pub(super) fn touch_changed(&mut self, slot: Slot, before: Option<&WindowSpec>) {
+        if let Some(before) = before {
+            let bits = changed_fields(before, &self.spec(slot, false));
+            self.mark(slot, bits);
+        }
+    }
+
+    /// spec 06.1: destroying a window closes it and still reports `WINDOW_CLOSED`.
+    pub(super) fn forget_window(&mut self, d: &Destroyed) {
+        if d.node_type != NodeType::Window {
+            return;
+        }
+        // a close earlier in this batch already queued WINDOW_CLOSED; it must outlive the node
+        self.events.unbind(d.id.0, event_type::WINDOW_CLOSED);
+        if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
+            self.ops.push(WindowOp::Close(d.id.0));
+            let mut e = Event::new(event_type::WINDOW_CLOSED);
+            e.node = d.id.0;
+            self.events.push(e);
+        }
+    }
+
+    fn words(&self, slot: Slot, id: u16) -> [u32; 4] {
+        match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
+            Some(Resolved::Set(Value::Fixed(w))) => *w,
+            Some(Resolved::Default(DefaultValue::Fixed(w))) => w,
+            _ => [0; 4],
+        }
+    }
+
+    fn vec2(&self, slot: Slot, id: u16) -> [f32; 2] {
+        let w = self.words(slot, id);
+        [f32::from_bits(w[0]), f32::from_bits(w[1])]
+    }
+
+    fn text(&self, slot: Slot, id: u16) -> String {
+        match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
+            Some(Resolved::Set(Value::Data(d))) => String::from_utf8_lossy(d).into_owned(),
+            Some(Resolved::Default(DefaultValue::Text(t))) => t.to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    pub(super) fn spec(&self, slot: Slot, visible: bool) -> WindowSpec {
+        WindowSpec {
+            title: self.text(slot, prop::TITLE),
+            size: self.vec2(slot, prop::WINDOW_SIZE),
+            min_size: self.vec2(slot, prop::WINDOW_MIN_SIZE),
+            max_size: self.vec2(slot, prop::WINDOW_MAX_SIZE),
+            position: self.vec2(slot, prop::WINDOW_POSITION),
+            resizable: self.words(slot, prop::RESIZABLE)[0] != 0,
+            always_on_top: self.words(slot, prop::ALWAYS_ON_TOP)[0] != 0,
+            kind: self.words(slot, prop::WINDOW_KIND)[0],
+            theme: self.words(slot, prop::WINDOW_THEME)[0],
+            state: self.words(slot, prop::WINDOW_STATE)[0],
+            transparent: self.words(slot, prop::TRANSPARENT)[0] != 0,
+            visible,
+        }
+    }
+
+    /// Turns changed windows into `Sync` operations; called after every batch.
+    pub(super) fn sync_windows(&mut self) {
+        let changed: Vec<(u32, bool, u32)> = self
+            .windows
+            .iter()
+            .filter(|(_, m)| m.changed != 0 && m.open)
+            .map(|(id, m)| (*id, m.visible, m.changed))
+            .collect();
+        for (id, visible, fields) in changed {
+            if let Some(slot) = self.nodes.slot(NodeId(id)) {
+                let spec = self.spec(slot, visible);
+                self.ops.push(WindowOp::Sync(id, spec, fields));
+            }
+        }
+        for m in self.windows.values_mut() {
+            m.changed = 0;
+        }
+    }
+
+    fn close_window(&mut self, id: u32) {
+        let Some(m) = self.windows.get_mut(&id) else {
+            return;
+        };
+        if !m.open {
+            return;
+        }
+        *m = WindowModel::default();
+        self.ops.push(WindowOp::Close(id));
+        let mut e = Event::new(event_type::WINDOW_CLOSED);
+        e.node = id;
+        e.node_bound = true;
+        self.events.push(e);
+    }
+
+    /// `WINDOW_ACTION` (spec 06.6).
+    pub(super) fn window_action(&mut self, r: Record) -> Result<(), Diagnostic> {
+        let slot = self.slot(r.node)?;
+        if self.nodes.node_type(slot) != Some(NodeType::Window) {
+            return Err(diag(
+                D::WrongNodeType,
+                r.node,
+                format!("node {}: WINDOW_ACTION needs a window", r.node),
+            ));
+        }
+        let Some(model) = self.windows.get_mut(&r.node) else {
+            return Ok(());
+        };
+        let request = match r.a {
+            action::SHOW | action::HIDE => {
+                // spec 16.1: the native window is created on the first show
+                let show = r.a == action::SHOW;
+                if show && !model.open {
+                    // the native window is created with every property
+                    model.changed = field::ALL;
+                } else if model.open {
+                    model.changed |= field::VISIBLE;
+                }
+                if show || model.open {
+                    model.open = true;
+                    model.visible = show;
+                }
+                return Ok(());
+            }
+            // spec 06.6: close behaves like a close by the user but ignores prevent_close
+            action::CLOSE => {
+                self.close_window(r.node);
+                return Ok(());
+            }
+            action::BEGIN_MOVE => {
+                return Err(diag(
+                    D::InvalidValue,
+                    r.node,
+                    "begin_move is only valid during POINTER_DOWN",
+                ));
+            }
+            action::FOCUS => WindowRequest::Focus,
+            action::MINIMIZE => WindowRequest::Minimize,
+            action::MAXIMIZE => WindowRequest::Maximize,
+            action::RESTORE => WindowRequest::Restore,
+            action::ENTER_FULLSCREEN => WindowRequest::EnterFullscreen,
+            action::EXIT_FULLSCREEN => WindowRequest::ExitFullscreen,
+            action::CENTER => WindowRequest::Center,
+            action::REQUEST_ATTENTION => WindowRequest::RequestAttention,
+            other => {
+                return Err(diag(
+                    D::InvalidValue,
+                    r.node,
+                    format!("node {}: unknown window action {other}", r.node),
+                ));
+            }
+        };
+        // actions on a window that is not open have nothing to act on
+        if model.open {
+            // earlier changes in this batch (such as the first show) must reach the platform first
+            if model.changed != 0 {
+                let (visible, fields) = (model.visible, model.changed);
+                model.changed = 0;
+                let spec = self.spec(slot, visible);
+                self.ops.push(WindowOp::Sync(r.node, spec, fields));
+            }
+            self.ops.push(WindowOp::Request(r.node, request));
+        }
+        Ok(())
+    }
+
+    /// Operations for the platform since the last call, in order.
+    pub fn take_platform_ops(&mut self) -> Vec<WindowOp> {
+        std::mem::take(&mut self.ops)
+    }
+
+    /// Turns platform reports into events (spec 08, window group).
+    pub fn platform_event(&mut self, ev: PlatformEvent) {
+        let (id, mut e) = match ev {
+            PlatformEvent::CloseRequested(id) => {
+                (id, Event::new(event_type::WINDOW_CLOSE_REQUESTED))
+            }
+            PlatformEvent::Resized(id, size, scale) => {
+                let mut e = Event::new(event_type::WINDOW_RESIZED);
+                e.v = [size[0].to_bits(), size[1].to_bits(), scale.to_bits(), 0];
+                (id, e)
+            }
+            PlatformEvent::Moved(id, pos) => {
+                let mut e = Event::new(event_type::WINDOW_MOVED);
+                e.v = [pos[0].to_bits(), pos[1].to_bits(), 0, 0];
+                (id, e)
+            }
+            PlatformEvent::StateChanged(id, state) => {
+                let mut e = Event::new(event_type::WINDOW_STATE_CHANGED);
+                e.a = state;
+                (id, e)
+            }
+            PlatformEvent::FocusChanged(id, active) => {
+                let mut e = Event::new(event_type::WINDOW_FOCUS_CHANGED);
+                e.a = u32::from(active);
+                (id, e)
+            }
+            PlatformEvent::OcclusionChanged(id, visible) => {
+                let mut e = Event::new(event_type::WINDOW_OCCLUSION_CHANGED);
+                e.a = u32::from(visible);
+                (id, e)
+            }
+        };
+        // reports for windows that were closed meanwhile are stale
+        if !self.windows.get(&id).is_some_and(|m| m.open) {
+            return;
+        }
+        e.node = id;
+        e.node_bound = true;
+        let close_requested = e.ty == event_type::WINDOW_CLOSE_REQUESTED;
+        self.events.push(e);
+        // spec 16.1 step 4: without prevent_close the core closes the window itself
+        if close_requested
+            && let Some(slot) = self.nodes.slot(NodeId(id))
+            && self.words(slot, prop::PREVENT_CLOSE)[0] == 0
+        {
+            self.close_window(id);
+        }
+    }
+}

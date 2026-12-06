@@ -1,0 +1,180 @@
+//! Headless backend (spec 02.1 `STRATA_INIT_HEADLESS`, spec 27.1): windows are plain data and
+//! report deterministic events, so window behavior is testable without a display.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use super::{
+    Backend, PlatformEvent, PlatformInfo, Waker, WindowOp, WindowRequest, WindowSpec, field,
+};
+use crate::schema::enums::{platform, window_state};
+
+#[derive(Debug, Default)]
+struct Signal {
+    woken: Mutex<bool>,
+    wake: Condvar,
+}
+
+/// Headless windows.
+#[derive(Debug)]
+pub(super) struct Headless {
+    windows: HashMap<u32, (WindowSpec, u32)>,
+    queued: Vec<WindowOp>,
+    signal: Arc<Signal>,
+    /// Reports the operating system instead of `headless` (embedded mode).
+    embedded: bool,
+}
+
+impl Headless {
+    pub(super) fn new() -> Self {
+        Self {
+            windows: HashMap::new(),
+            queued: Vec::new(),
+            signal: Arc::default(),
+            embedded: false,
+        }
+    }
+
+    pub(super) fn embedded() -> Self {
+        Self {
+            embedded: true,
+            ..Self::new()
+        }
+    }
+
+    fn run(&mut self, op: WindowOp, out: &mut Vec<PlatformEvent>) {
+        match op {
+            WindowOp::Sync(id, spec, fields) => {
+                let (fields, old_state) = match self.windows.get(&id) {
+                    Some((_, state)) => (fields, *state),
+                    None => (field::ALL, window_state::NORMAL),
+                };
+                if fields & field::SIZE != 0 {
+                    // headless windows have scale 1 and exactly the requested size
+                    out.push(PlatformEvent::Resized(id, spec.size, 1.0));
+                }
+                // a changed window_state property is applied like the matching action
+                let state = if fields & field::STATE != 0 {
+                    spec.state
+                } else {
+                    old_state
+                };
+                if state != old_state {
+                    out.push(PlatformEvent::StateChanged(id, state));
+                }
+                self.windows.insert(id, (spec, state));
+            }
+            WindowOp::Close(id) => {
+                self.windows.remove(&id);
+            }
+            WindowOp::Request(id, request) => {
+                let Some((_, state)) = self.windows.get_mut(&id) else {
+                    return;
+                };
+                let new_state = match request {
+                    WindowRequest::Minimize => window_state::MINIMIZED,
+                    WindowRequest::Maximize => window_state::MAXIMIZED,
+                    WindowRequest::EnterFullscreen => window_state::FULLSCREEN,
+                    WindowRequest::Restore | WindowRequest::ExitFullscreen => window_state::NORMAL,
+                    WindowRequest::Focus => {
+                        out.push(PlatformEvent::FocusChanged(id, true));
+                        return;
+                    }
+                    WindowRequest::Center
+                    | WindowRequest::RequestAttention
+                    | WindowRequest::BeginMove => return,
+                };
+                if *state != new_state {
+                    *state = new_state;
+                    out.push(PlatformEvent::StateChanged(id, new_state));
+                }
+            }
+        }
+    }
+}
+
+/// The operating system the host runs on, for embedded mode.
+fn host_platform() -> u32 {
+    if cfg!(target_os = "windows") {
+        platform::WINDOWS
+    } else if cfg!(target_os = "macos") {
+        platform::MACOS
+    } else if cfg!(target_os = "ios") {
+        platform::IOS
+    } else if cfg!(target_os = "android") {
+        platform::ANDROID
+    } else if cfg!(target_family = "wasm") {
+        platform::WEB_CANVAS
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        // the host's toolkit prefers Wayland when a compositor is running
+        platform::LINUX_WAYLAND
+    } else {
+        platform::LINUX_X11
+    }
+}
+
+impl Backend for Headless {
+    fn info(&self) -> PlatformInfo {
+        if self.embedded {
+            // no window of its own can appear yet, so no window features
+            return PlatformInfo {
+                platform: host_platform(),
+                features: 0,
+            };
+        }
+        // feature bits 0 multiple windows, 26 full screen
+        PlatformInfo {
+            platform: platform::HEADLESS,
+            features: 1 | (1 << 26),
+        }
+    }
+
+    fn waker(&self) -> Waker {
+        let signal = Arc::clone(&self.signal);
+        Arc::new(move || {
+            if let Ok(mut woken) = signal.woken.lock() {
+                *woken = true;
+            }
+            signal.wake.notify_all();
+        })
+    }
+
+    fn apply(&mut self, op: WindowOp) {
+        self.queued.push(op);
+    }
+
+    fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>) {
+        for op in std::mem::take(&mut self.queued) {
+            self.run(op, out);
+        }
+        if !out.is_empty() || timeout == Some(Duration::ZERO) {
+            return;
+        }
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let Ok(mut woken) = self.signal.woken.lock() else {
+            return;
+        };
+        while !*woken {
+            let result = match deadline {
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    self.signal
+                        .wake
+                        .wait_timeout(woken, left)
+                        .map(|(guard, _)| guard)
+                        .map_err(|_| ())
+                }
+                None => self.signal.wake.wait(woken).map_err(|_| ()),
+            };
+            match result {
+                Ok(guard) => woken = guard,
+                Err(()) => return,
+            }
+        }
+        *woken = false;
+    }
+}

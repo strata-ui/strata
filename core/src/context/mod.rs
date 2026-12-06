@@ -7,13 +7,14 @@ mod platform_info;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 pub use kernel::{Diagnostic, Kernel};
 
 use crate::parser::{Batch, HeaderError};
+use crate::platform::{self, Backend, PlatformEvent, ThreadBound, Waker};
 
 /// Initialization flags (spec 02.1 `StrataInitFlags`).
 pub mod init_flags {
@@ -113,15 +114,25 @@ struct Pending {
     shut_down: bool,
 }
 
-#[derive(Debug)]
+/// State shared between the UI thread and submitting threads.
 struct Shared {
     pending: Mutex<Pending>,
-    wake: Condvar,
     kernel: Mutex<Kernel>,
+    /// The windowing backend; `None` after shutdown. Only usable on the UI thread.
+    backend: Mutex<Option<ThreadBound<Box<dyn Backend>>>>,
+    waker: Waker,
     ui_thread: ThreadId,
     embedded: bool,
     broken: AtomicBool,
     started: AtomicBool,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("ui_thread", &self.ui_thread)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Result of one `frame` call.
@@ -158,7 +169,8 @@ fn submit_to(shared: &Shared, buffer: &[u8]) -> Result<(), Error> {
     // spec 10.1: the queue position under this lock is the global arrival order
     pending.batches.push_back(batch);
     drop(pending);
-    shared.wake.notify_all();
+    // spec 02.2: a submit wakes a blocking strata_frame
+    (shared.waker)();
     Ok(())
 }
 
@@ -178,27 +190,34 @@ impl Context {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] for missing names, [`Error::Platform`] when no windowing
-    /// backend is available (only headless mode exists in this version),
-    /// [`Error::GpuUnavailable`] when the GPU renderer is required.
+    /// [`Error::InvalidArgument`] for missing names or an unknown renderer,
+    /// [`Error::Platform`] when no display or event loop is available,
+    /// [`Error::GpuUnavailable`] when the GPU renderer is required (no GPU renderer yet).
     pub fn new(config: &Config) -> Result<Self, Error> {
         if config.app_id.is_empty() || config.app_name.is_empty() {
             return Err(Error::InvalidArgument);
         }
-        let headless = config.flags & init_flags::HEADLESS != 0;
-        if !headless {
-            return Err(Error::Platform);
-        }
-        // spec 02.2 renderer choice; headless renders with the CPU renderer
+        // spec 02.2 renderer choice; only the CPU renderer exists so far
         let renderer = match config.renderer {
             0 | 2 => 2,
             1 => return Err(Error::GpuUnavailable),
             _ => return Err(Error::InvalidArgument),
         };
+        // spec 19.1: in embedded mode the core opens no event loop of its own. Pumping winit
+        // would also take the host's window messages, so until host surfaces exist (spec 29,
+        // milestone 2) embedded windows are data only, like headless ones.
+        let backend = if config.flags & init_flags::HEADLESS != 0 {
+            platform::headless()
+        } else if config.flags & init_flags::EMBEDDED != 0 {
+            platform::embedded()
+        } else {
+            platform::native().map_err(|_| Error::Platform)?
+        };
         let shared = Shared {
             pending: Mutex::new(Pending::default()),
-            wake: Condvar::new(),
-            kernel: Mutex::new(Kernel::new(headless, renderer)),
+            kernel: Mutex::new(Kernel::new(backend.info(), renderer)),
+            waker: backend.waker(),
+            backend: Mutex::new(Some(ThreadBound::new(backend))),
             ui_thread: std::thread::current().id(),
             embedded: config.flags & init_flags::EMBEDDED != 0,
             broken: AtomicBool::new(false),
@@ -254,79 +273,134 @@ impl Context {
         if self.shared.broken.load(Ordering::Acquire) {
             return Err(Error::Internal);
         }
-        if events.len() < MIN_EVENT_BUFFER {
+        // spec 02.2 defines 0, -1 and positive timeouts only
+        if events.len() < MIN_EVENT_BUFFER || timeout_ms < -1 {
             return Err(Error::InvalidArgument);
         }
         let timeout_ms = if self.shared.embedded { 0 } else { timeout_ms };
         let deadline = u64::try_from(timeout_ms)
             .ok()
             .map(|ms| Instant::now() + Duration::from_millis(ms));
+        let mut slot = self.shared.backend.lock().map_err(|_| Error::Internal)?;
+        let backend = slot
+            .as_mut()
+            .ok_or(Error::ShutDown)?
+            .get_mut()
+            .ok_or(Error::NotUiThread)?;
         if !self.shared.started.swap(true, Ordering::AcqRel) {
             self.kernel()?.startup_events();
         }
+        let mut reports = Vec::new();
         loop {
-            let batches = self.take_pending(timeout_ms, deadline)?;
-            let mut kernel = self.kernel()?;
+            // stage 1: operating system events (spec 10.2)
+            backend.pump(Some(Duration::ZERO), &mut reports);
+            self.report(&mut reports)?;
             // stage 2: apply pending batches in arrival order (spec 10.1)
+            let batches = self.take_pending()?;
+            let mut kernel = self.kernel()?;
             for batch in &batches {
                 kernel.apply(batch);
             }
-            let has_events = kernel.has_events();
+            drop(kernel);
+            self.flush_ops(backend.as_mut(), &mut reports)?;
+            let mut kernel = self.kernel()?;
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
-            if has_events || timeout_ms == 0 || timed_out {
+            if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
                 return Ok(FrameOutput {
                     events: written.count,
                     written: written.bytes,
                 });
             }
+            drop(kernel);
+            if self.has_pending()? {
+                continue;
+            }
+            // nothing to deliver: wait for the OS, a submit or the deadline
+            backend.pump(
+                deadline.map(|d| d.saturating_duration_since(Instant::now())),
+                &mut reports,
+            );
+            self.report(&mut reports)?;
         }
     }
 
-    /// Takes the queued batches, waiting for new ones when nothing is pending and the caller
-    /// asked to block.
-    fn take_pending(
+    /// Hands window operations to the platform until none are left; a report can cause new
+    /// ones (a close request without `prevent_close` closes the window, spec 16.1).
+    fn flush_ops(
         &self,
-        timeout_ms: i32,
-        deadline: Option<Instant>,
-    ) -> Result<Vec<Batch>, Error> {
+        backend: &mut dyn Backend,
+        reports: &mut Vec<PlatformEvent>,
+    ) -> Result<(), Error> {
+        loop {
+            let ops = self.kernel()?.take_platform_ops();
+            if ops.is_empty() {
+                return Ok(());
+            }
+            for op in ops {
+                backend.apply(op);
+            }
+            backend.pump(Some(Duration::ZERO), reports);
+            self.report(reports)?;
+        }
+    }
+
+    fn report(&self, reports: &mut Vec<PlatformEvent>) -> Result<(), Error> {
+        if reports.is_empty() {
+            return Ok(());
+        }
+        let mut kernel = self.kernel()?;
+        for ev in reports.drain(..) {
+            kernel.platform_event(ev);
+        }
+        Ok(())
+    }
+
+    fn take_pending(&self) -> Result<Vec<Batch>, Error> {
         let mut pending = self.shared.pending.lock().map_err(|_| Error::Internal)?;
         if pending.shut_down {
             return Err(Error::ShutDown);
         }
-        let has_events = self.kernel()?.has_events();
-        if pending.batches.is_empty() && timeout_ms != 0 && !has_events {
-            pending = match deadline {
-                Some(d) => {
-                    let wait = d.saturating_duration_since(Instant::now());
-                    self.shared
-                        .wake
-                        .wait_timeout(pending, wait)
-                        .map_err(|_| Error::Internal)?
-                        .0
-                }
-                None => self
-                    .shared
-                    .wake
-                    .wait(pending)
-                    .map_err(|_| Error::Internal)?,
-            };
-        }
         Ok(pending.batches.drain(..).collect())
     }
 
-    /// Shuts the context down (spec 02.2). Later submits return [`Error::ShutDown`].
+    fn has_pending(&self) -> Result<bool, Error> {
+        Ok(!self
+            .shared
+            .pending
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .batches
+            .is_empty())
+    }
+
+    /// Closes all windows and shuts the context down (spec 02.2). Later submits return
+    /// [`Error::ShutDown`].
     ///
     /// # Errors
     ///
     /// [`Error::NotUiThread`].
     pub fn shutdown(&self) -> Result<(), Error> {
         self.check_ui_thread()?;
-        if let Ok(mut pending) = self.shared.pending.lock() {
-            pending.shut_down = true;
-            pending.batches.clear();
-        }
-        self.shared.wake.notify_all();
+        // both locks guard plain data, so a panic elsewhere must not stop the shutdown: a
+        // backend left behind would keep native windows open and the event loop taken
+        let mut pending = self
+            .shared
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pending.shut_down = true;
+        pending.batches.clear();
+        drop(pending);
+        // dropping the backend on the UI thread closes its native windows
+        let backend = self
+            .shared
+            .backend
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(backend);
+        (self.shared.waker)();
         Ok(())
     }
 }
