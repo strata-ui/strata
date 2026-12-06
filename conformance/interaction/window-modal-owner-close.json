@@ -1,0 +1,36 @@
+{
+  "id": "interaction/window-modal-owner-close",
+  "spec": "16-windows-overlays.md#166-multiple-windows",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "CREATE", "node": 2, "type": "window" },
+        { "op": "CREATE", "node": 3, "type": "window" },
+        { "op": "SET", "node": 2, "prop": "window_size", "value": [40, 40] },
+        { "op": "SET", "node": 2, "prop": "modal_for", "value": 3 },
+        { "op": "SET", "node": 3, "prop": "window_size", "value": [60, 60] },
+        { "op": "SET", "node": 3, "prop": "modal_for", "value": 1 },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" },
+        { "op": "WINDOW_ACTION", "node": 2, "action": "show" },
+        { "op": "WINDOW_ACTION", "node": 3, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "WINDOW_ACTION", "node": 1, "action": "close" }]
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_RESIZED", "node": 3 },
+    { "type": "WINDOW_RESIZED", "node": 2 },
+    { "type": "WINDOW_CLOSED", "node": 2 },
+    { "type": "WINDOW_CLOSED", "node": 3 },
+    { "type": "WINDOW_CLOSED", "node": 1 }
+  ]
+}

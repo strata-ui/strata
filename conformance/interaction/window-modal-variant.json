@@ -1,0 +1,23 @@
+{
+  "id": "interaction/window-modal-variant",
+  "spec": "07-properties.md#72-state-variants",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "CREATE", "node": 2, "type": "window" },
+        { "op": "SET", "node": 2, "prop": "modal_for", "value": 1, "state": "hover" },
+        { "op": "SET", "node": 1, "prop": "modal_for", "value": 2 },
+        { "op": "SET", "node": 1, "prop": "modal_for", "value": 2, "state": "focus_within" },
+        { "op": "RESET", "node": 2, "prop": "modal_for", "state": "hover" },
+        { "op": "SET", "node": 1, "prop": "modal_for", "value": 2, "state": "focus_within" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "node": 1, "a": 3, "severity": "warning" },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "node": 1, "a": 4, "severity": "warning" }
+  ]
+}

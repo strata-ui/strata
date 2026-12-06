@@ -602,6 +602,34 @@ impl Kernel {
         Some([best[0].unwrap_or(pos[0]), best[1].unwrap_or(pos[1])])
     }
 
+    /// The pointers that drag a thumb or pan.
+    pub(super) fn scroll_pointers(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.scroll_input.pans.keys().copied().collect();
+        ids.extend(self.scroll_input.thumb.map(|d| d.pointer));
+        ids
+    }
+
+    /// The scroll node pointer `id` drags the thumb of or pans.
+    pub(super) fn scroll_held_node(&self, id: u32) -> Option<u32> {
+        self.scroll_input
+            .thumb
+            .filter(|d| d.pointer == id)
+            .map(|d| d.node)
+            .or_else(|| self.scroll_input.pans.get(&id).and_then(|p| p.node))
+    }
+
+    /// Ends the thumb drag or pan of pointer `id` where it is; the node snaps (spec 16.6: its
+    /// window became blocked).
+    pub(super) fn scroll_release(&mut self, id: u32) {
+        if let Some(drag) = self.scroll_input.thumb.filter(|d| d.pointer == id) {
+            self.scroll_input.thumb = None;
+            self.snap(drag.node, None);
+        }
+        if let Some(node) = self.scroll_input.pans.remove(&id).and_then(|p| p.node) {
+            self.snap(node, None);
+        }
+    }
+
     /// Whether pointer `id` drags a thumb or pans: the title bar leaves it alone.
     pub(super) fn scroll_held(&self, id: u32) -> bool {
         self.scroll_input.thumb.is_some_and(|d| d.pointer == id)

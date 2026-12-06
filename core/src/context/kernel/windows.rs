@@ -23,6 +23,9 @@ pub(super) struct WindowModel {
     pub(super) visible: bool,
     /// The platform was told that a window modal for this one blocks it (spec 16.6).
     pub(super) blocked: bool,
+    /// The `modal_for` the native window was created with: on Windows it belongs to that
+    /// window and goes with it (spec 16.6).
+    pub(super) native_owner: Option<u32>,
     /// [`field`] bits of the properties changed since the last sync.
     pub(super) changed: u32,
     /// Covered or minimized: not drawn (spec 10.3).
@@ -153,6 +156,8 @@ impl Kernel {
         self.cursors.remove(&d.id.0);
         self.cursor_at.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
+            // spec 16.6: the windows created modal for it go first
+            self.close_owned(d.id.0);
             // spec 16.6: the owner takes input again before its modal window goes
             self.sync_modality(true);
             if self.surface(d.id.0).is_none() {
@@ -218,12 +223,9 @@ impl Kernel {
             .filter(|(_, m)| m.changed != 0 && m.open)
             .map(|(id, m)| (*id, m.visible, m.changed))
             .collect();
-        // a window that belongs to another one is created after it (spec 16.6)
-        changed.sort_by_key(|(id, ..)| {
-            self.nodes
-                .slot(NodeId(*id))
-                .is_some_and(|s| self.words(s, prop::MODAL_FOR)[0] != 0)
-        });
+        // a window that belongs to another one is created after it, also along a chain
+        // (spec 16.6)
+        changed.sort_by_key(|(id, ..)| self.modal_depth(*id));
         for (id, visible, fields) in changed {
             // an embedded window has no native window of its own (spec 19.1)
             if self.surface(id).is_some() {
@@ -232,6 +234,11 @@ impl Kernel {
             if let Some(slot) = self.nodes.slot(NodeId(id)) {
                 let restore = self.windows.get_mut(&id).and_then(|m| m.restore.take());
                 let spec = restored(self.spec(slot, visible), restore);
+                if let Some(m) = self.windows.get_mut(&id)
+                    && m.native_owner.is_none()
+                {
+                    m.native_owner = Some(spec.owner);
+                }
                 self.ops.push(WindowOp::Sync(id, spec, fields));
             }
         }
@@ -239,6 +246,7 @@ impl Kernel {
             m.changed = 0;
         }
         self.sync_modality(false);
+        self.end_blocked_presses();
     }
 
     pub(super) fn close_window(&mut self, id: u32) {
@@ -258,6 +266,8 @@ impl Kernel {
         self.frames.remove(&id);
         // a window opened again reports its insets again
         self.chrome_removed(id);
+        // spec 16.6: the windows created modal for it go first
+        self.close_owned(id);
         // spec 16.6: the owner takes input again before its modal window goes
         self.sync_modality(true);
         if self.surface(id).is_none() {
@@ -415,6 +425,7 @@ impl Kernel {
 
     /// Operations for the platform since the last call, in order.
     pub fn take_platform_ops(&mut self) -> Vec<WindowOp> {
+        self.modal_update();
         std::mem::take(&mut self.ops)
     }
 
@@ -526,6 +537,17 @@ impl Kernel {
         }
         let (id, mut e) = match ev {
             PlatformEvent::CloseRequested(id) => {
+                // spec 16.6: a blocked owner cannot be closed from its title bar (outside
+                // Windows it is not disabled natively); the modal window comes forward
+                if self.window_blocked(id) {
+                    if let Some(modal) = self.modal_target(id)
+                        && self.surface(modal).is_none()
+                    {
+                        self.ops
+                            .push(WindowOp::Request(modal, WindowRequest::Focus));
+                    }
+                    return;
+                }
                 (id, Event::new(event_type::WINDOW_CLOSE_REQUESTED))
             }
             PlatformEvent::Resized(id, size, scale) => {

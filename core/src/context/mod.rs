@@ -288,6 +288,7 @@ impl Context {
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
         // spec 27.4: in debug mode templates and styles loaded by path reload on change
         kernel.set_hot_reload(config.flags & init_flags::DEBUG != 0);
+        kernel.set_embedded(config.flags & init_flags::EMBEDDED != 0);
         // spec 27.4: STRATA_INSPECT=1 opens the Inspector
         // only with windows of its own: headless and embedded contexts show none
         let native = config.flags & (init_flags::HEADLESS | init_flags::EMBEDDED) == 0;

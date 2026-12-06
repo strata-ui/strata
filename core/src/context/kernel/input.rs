@@ -479,6 +479,11 @@ impl Kernel {
 
     /// Handles one pointer event (spec 13.2).
     pub fn pointer(&mut self, mut input: PointerInput) {
+        // spec 16.6: a press held in a window that became blocked ends first (a state variant
+        // of `modal_for` blocks it without a batch)
+        if input.kind != host_pointer_kind::CANCEL {
+            self.end_blocked_presses();
+        }
         // spec 16.6: a window modal for this one blocks it; leaving and cancels still end
         // what was going on
         if !matches!(
@@ -682,6 +687,31 @@ impl Kernel {
             }
             _ => self.update_pressed(id, &path),
         }
+    }
+
+    /// The pointers that may hold a press, a capture or a scrollbar drag.
+    pub(super) fn held_pointers(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.pointers.keys().copied().collect();
+        ids.extend(self.scroll_pointers());
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// The node pointer `id` holds (its capture, the node under its press or the scroll node
+    /// it drags) and where it was pressed.
+    pub(super) fn pointer_hold(&self, id: u32) -> Option<(u32, Option<[f32; 2]>)> {
+        let state = self.pointers.get(&id);
+        let at = state.and_then(|s| s.down.as_ref()).map(|d| d.position);
+        let node = state
+            .and_then(|s| s.capture)
+            .or_else(|| {
+                state
+                    .and_then(|s| s.down.as_ref())
+                    .and_then(|d| d.path.first().copied())
+            })
+            .or_else(|| self.scroll_held_node(id))?;
+        Some((node, at))
     }
 
     /// Ends the press of pointer `id` as cancelled: a touch became a pan (spec 13.2).
