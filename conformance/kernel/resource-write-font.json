@@ -1,0 +1,31 @@
+{
+  "id": "kernel/resource-write-font",
+  "spec": "06-commands.md#64-resources",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "RESOURCE_CREATE", "node": 20, "kind": "image" },
+        {
+          "op": "RESOURCE_WRITE",
+          "node": 20,
+          "format": "rgba8_srgb",
+          "data_hex": "0300000002000000000000000000000003000000020000000c00000000000000ff0000ff00ff00ff0000ffffffffffff00000080ffffffff"
+        },
+        { "op": "RESOURCE_CREATE", "node": 30, "kind": "font", "path": "../core/fonts/NotoSans-Regular.ttf" },
+        { "op": "RESOURCE_CREATE", "node": 31, "kind": "font", "data_hex": "4f54544f00000000" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "RESOURCE_DESTROY", "node": 30 }]
+    }
+  ],
+  "expect": [
+    { "type": "RESOURCE_READY", "node": 20, "v": [3, 2, 0, 0] },
+    { "type": "RESOURCE_READY", "node": 30 },
+    { "type": "RESOURCE_FAILED", "node": 31, "code_b": "RESOURCE_DECODE_FAILED" }
+  ]
+}

@@ -4,11 +4,20 @@
 //! The headless renderer is bit-exact (spec 14.8, 27.1): it uses the scalar code path of
 //! `vello_cpu` on one thread, so the result does not depend on the CPU's SIMD features.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use vello_cpu::color::{AlphaColor, Srgb};
 use vello_cpu::kurbo::{self, Affine};
 use vello_cpu::peniko::Fill;
-use vello_cpu::{Level, Pixmap, RenderContext, RenderSettings, Resources};
 
+use vello_cpu::peniko::{Extend, ImageAlphaType, ImageQuality, ImageSampler};
+use vello_cpu::{
+    ImageSource, Level, PixelMetadata, Pixmap, RenderContext, RenderSettings, Resources, Tint,
+    TintMode,
+};
+
+use crate::layout::Rect;
+use crate::resource::Image;
 use crate::scene::{Color, Item, Scene, Shape, inner};
 
 /// Rendered pixels: sRGB, straight alpha, RGBA8, rows top to bottom.
@@ -52,16 +61,76 @@ fn path(shape: Shape) -> kurbo::BezPath {
     p
 }
 
-/// Renders `scene` at `scale` physical pixels per logical px into a `width` x `height` frame
-/// cleared to `clear`. `exact` selects the bit-exact scalar path (headless).
-pub fn render(
-    scene: &Scene,
-    width: u16,
-    height: u16,
-    scale: f32,
-    clear: Color,
-    exact: bool,
-) -> Frame {
+/// Images converted for the renderer, kept between frames while they are drawn.
+#[derive(Debug, Default)]
+pub struct ImageCache {
+    /// Pixmap and the sweep it was last used in.
+    pixmaps: HashMap<u64, (Arc<Pixmap>, u64)>,
+    sweeps: u64,
+}
+
+/// Sweeps an image may go unused before it leaves the cache: windows that did not change are
+/// not drawn, but their images are likely needed again.
+const KEEP_SWEEPS: u64 = 120;
+
+impl ImageCache {
+    /// Ends a frame: images unused for a while leave the cache.
+    pub fn sweep(&mut self) {
+        self.sweeps += 1;
+        let now = self.sweeps;
+        self.pixmaps
+            .retain(|_, (_, last)| now.saturating_sub(*last) <= KEEP_SWEEPS);
+    }
+
+    fn pixmap(&mut self, image: &Image) -> Option<Arc<Pixmap>> {
+        let now = self.sweeps;
+        if let Some((p, last)) = self.pixmaps.get_mut(&image.id) {
+            *last = now;
+            return Some(Arc::clone(p));
+        }
+        let (w, h) = (
+            u16::try_from(image.width).ok()?,
+            u16::try_from(image.height).ok()?,
+        );
+        let pixmap = Arc::new(Pixmap::from_parts(
+            image.pixels.to_vec(),
+            w,
+            h,
+            PixelMetadata {
+                may_have_transparency: true,
+                alpha_type: ImageAlphaType::AlphaPremultiplied,
+            },
+        ));
+        self.pixmaps.insert(image.id, (Arc::clone(&pixmap), now));
+        Some(pixmap)
+    }
+}
+
+/// Settings of one frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Target {
+    /// Width in physical pixels.
+    pub width: u16,
+    /// Height in physical pixels.
+    pub height: u16,
+    /// Physical pixels per logical px.
+    pub scale: f32,
+    /// Color the frame starts with.
+    pub clear: Color,
+    /// The bit-exact scalar path (headless).
+    pub exact: bool,
+}
+
+/// Renders `scene` into a frame. Images not drawn in this frame leave `cache`.
+pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
+    let Target {
+        width,
+        height,
+        scale,
+        clear,
+        exact,
+    } = target;
+
     let level = if exact {
         Level::fallback()
     } else {
@@ -110,6 +179,15 @@ pub fn render(
                 ctx.push_layer(clip.as_ref(), None, Some(*opacity), None, None);
                 depth += 1;
             }
+            Item::Image {
+                image,
+                dest,
+                clip,
+                smooth,
+                tint,
+            } => {
+                draw_image(&mut ctx, cache, image, *dest, *clip, *smooth, *tint);
+            }
             Item::Glyphs { origin, runs } => {
                 ctx.set_fill_rule(Fill::NonZero);
                 for run in runs {
@@ -153,13 +231,70 @@ pub fn render(
         ctx.pop_layer();
     }
     ctx.flush();
-    let mut target = Pixmap::new(width, height);
-    ctx.render(&mut target, &mut resources);
+    let mut pixmap = Pixmap::new(width, height);
+    ctx.render(&mut pixmap, &mut resources);
     Frame {
         width,
         height,
-        rgba: unpremultiply(target.data_as_u8_slice()),
+        rgba: unpremultiply(pixmap.data_as_u8_slice()),
     }
+}
+
+/// Draws an image scaled into `dest`, cut to `clip` (spec 14.4).
+fn draw_image(
+    ctx: &mut RenderContext,
+    cache: &mut ImageCache,
+    image: &Image,
+    dest: Rect,
+    clip: Rect,
+    smooth: bool,
+    tint: Option<Color>,
+) {
+    let x0 = dest.x.max(clip.x);
+    let y0 = dest.y.max(clip.y);
+    let x1 = (dest.x + dest.width).min(clip.x + clip.width);
+    let y1 = (dest.y + dest.height).min(clip.y + clip.height);
+    if x1 <= x0 || y1 <= y0 || image.width == 0 || image.height == 0 {
+        return;
+    }
+    let Some(pixmap) = cache.pixmap(image) else {
+        return;
+    };
+    let brush = vello_cpu::Image {
+        image: ImageSource::Pixmap(pixmap),
+        sampler: ImageSampler {
+            x_extend: Extend::Pad,
+            y_extend: Extend::Pad,
+            quality: if smooth {
+                ImageQuality::Medium
+            } else {
+                ImageQuality::Low
+            },
+            alpha: 1.0,
+        },
+    };
+    // image pixels to logical px: the brush is laid over `dest`
+    let sx = f64::from(dest.width) / f64::from(image.width);
+    let sy = f64::from(dest.height) / f64::from(image.height);
+    ctx.set_paint_transform(
+        Affine::translate((f64::from(dest.x), f64::from(dest.y)))
+            * Affine::scale_non_uniform(sx, sy),
+    );
+    ctx.set_paint(brush);
+    // spec 14.4: tint colors single-color icons, alpha = image alpha x tint alpha
+    ctx.set_tint(tint.map(|c| Tint {
+        color: paint(c),
+        mode: TintMode::AlphaMask,
+    }));
+    ctx.set_fill_rule(Fill::NonZero);
+    ctx.fill_rect(&kurbo::Rect::new(
+        f64::from(x0),
+        f64::from(y0),
+        f64::from(x1),
+        f64::from(y1),
+    ));
+    ctx.reset_tint();
+    ctx.reset_paint_transform();
 }
 
 /// A baseline rounded to the physical pixel grid.
