@@ -352,33 +352,42 @@ impl Kernel {
     }
 
     /// The window a node belongs to, walking up the tree and remembering the answer for every
-    /// node on the way.
+    /// ancestor on the way. The node itself is not remembered: most nodes asked about are
+    /// leaves, and a node that is also an ancestor of another is remembered on that walk.
+    /// `path` is scratch space, reused across calls.
     pub(super) fn window_of_cached(
         &self,
         id: u32,
         seen: &mut IdMap<u32, Option<u32>>,
+        path: &mut Vec<u32>,
     ) -> Option<u32> {
-        let mut path = Vec::new();
+        path.clear();
         let mut cur = self.nodes.slot(NodeId(id));
         let mut found = None;
+        let mut first = true;
         while let Some(slot) = cur {
             let node = self.nodes.id(slot).0;
             if let Some(known) = seen.get(&node) {
                 found = *known;
                 break;
             }
-            path.push(node);
-            if self.nodes.node_type(slot) == Some(NodeType::Window) {
-                found = Some(node);
-                break;
+            if !first {
+                path.push(node);
             }
-            if self.nodes.node_type(slot) == Some(NodeType::Overlay) {
-                found = self.overlay_owner(node);
-                break;
+            first = false;
+            match self.nodes.node_type(slot) {
+                Some(NodeType::Window) => {
+                    found = Some(node);
+                    break;
+                }
+                Some(NodeType::Overlay) => {
+                    found = self.overlay_owner(node);
+                    break;
+                }
+                _ => cur = self.nodes.parent(slot),
             }
-            cur = self.nodes.parent(slot);
         }
-        for node in path {
+        for node in path.drain(..) {
             seen.insert(node, found);
         }
         found

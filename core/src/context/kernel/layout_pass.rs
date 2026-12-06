@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::Kernel;
 use crate::context::events::{Event, Payload};
 use crate::layout;
-use crate::nodes::{IdMap, IdSet, Slot};
+use crate::nodes::{IdMap, Slot};
 use crate::schema::enums::{event_mask, query_status};
 use crate::schema::{NodeId, NodeType, PropertyInfo, event_type, prop, query_kind};
 
@@ -108,8 +108,8 @@ pub(super) struct PendingQuery {
 }
 
 /// Whether a property feeds layout; inherited ones affect whole subtrees.
-fn affects_layout(id: u16) -> Option<bool> {
-    match id {
+fn affects_layout(info: &PropertyInfo) -> Option<bool> {
+    match info.id {
         // inherited, or (`disabled`) a state of the whole subtree that selects variants
         prop::FONT_SIZE | prop::LAYOUT_DIRECTION | prop::DISABLED => Some(true),
         // only drawn: no layout, no shaping
@@ -120,9 +120,7 @@ fn affects_layout(id: u16) -> Option<bool> {
         | prop::SPAN_BACKGROUND
         | prop::TEXT_DECORATION => None,
         // text content and text styles change the size of text nodes (spec 11.3)
-        _ if PropertyInfo::get(id).is_some_and(|i| i.group == "Text") => {
-            PropertyInfo::get(id).map(|i| i.inherit)
-        }
+        _ if info.group == "Text" => Some(info.inherit),
         // `image` gives an image node its natural size (spec 11.3); the scroll position moves
         // the children
         prop::BORDER_WIDTH
@@ -138,9 +136,7 @@ fn affects_layout(id: u16) -> Option<bool> {
         // an input is one line high, or three with `multiline` (spec 11.3)
         | prop::INPUT_KIND
         | prop::IMAGE => Some(false),
-        _ => PropertyInfo::get(id)
-            .filter(|info| info.group == "Layout")
-            .map(|_| false),
+        _ => (info.group == "Layout").then_some(false),
     }
 }
 
@@ -181,31 +177,37 @@ impl layout::Source for Source<'_> {
 impl Kernel {
     /// A property of node `slot` changed (`None`: all of them).
     pub(super) fn layout_touch(&mut self, slot: Slot, p: Option<u16>) {
-        // `transparent` picks the clear color of the window (render stage)
-        if p == Some(prop::TRANSPARENT) {
+        if let Some(p) = p {
+            if let Some(info) = PropertyInfo::get(p) {
+                self.layout_touch_property(slot, info);
+            }
+        } else {
             let id = self.nodes.id(slot).0;
-            self.layout_dirty.mark(slot.index(), id, PAINT);
-            return;
+            self.layout_dirty.mark(slot.index(), id, SUBTREE);
         }
-        let bit = match p.map(affects_layout) {
-            Some(None)
-                if p.and_then(PropertyInfo::get).is_some_and(|i| {
-                    matches!(
-                        i.group,
-                        "Appearance" | "Text" | "Image" | "Transform" | "Input"
-                    )
-                }) =>
+    }
+
+    /// Property `info` of node `slot` changed.
+    pub(super) fn layout_touch_property(&mut self, slot: Slot, info: &PropertyInfo) {
+        let p = info.id;
+        // `transparent` picks the clear color of the window (render stage)
+        let bit = match affects_layout(info) {
+            _ if p == prop::TRANSPARENT => PAINT,
+            None if matches!(
+                info.group,
+                "Appearance" | "Text" | "Image" | "Transform" | "Input"
+            ) =>
             {
                 PAINT
             }
-            Some(None) => return,
-            Some(Some(false)) => RESTYLE,
+            None => return,
+            Some(false) => RESTYLE,
             // inherited properties reach the whole subtree
-            Some(Some(true)) | None => SUBTREE,
+            Some(true) => SUBTREE,
         };
         let id = self.nodes.id(slot).0;
         self.layout_dirty.mark(slot.index(), id, bit);
-        if let (RESTYLE, Some(p)) = (bit, p) {
+        if bit == RESTYLE {
             self.layout_dirty.mark_prop(slot.index(), p);
         }
     }
@@ -445,14 +447,18 @@ impl Kernel {
         for id in &dirty.removed {
             tree.remove(*id);
         }
-        // a mark is current only while its slot still holds the node it was made for
+        // a mark is current only while its slot still holds the node it was made for; without
+        // a node destroyed since the marks were made, every one is
+        let unchanged_slots = dirty.removed.is_empty() && !dirty.all;
         let live: Vec<(usize, u32, u8)> = dirty
             .marked
             .iter()
             .filter(|(slot, id)| {
-                self.nodes
-                    .slot(NodeId(*id))
-                    .is_some_and(|s| s.index() == *slot)
+                unchanged_slots
+                    || self
+                        .nodes
+                        .slot(NodeId(*id))
+                        .is_some_and(|s| s.index() == *slot)
             })
             .map(|&(slot, id)| (slot, id, dirty.bits.get(slot).copied().unwrap_or(0)))
             .collect();
@@ -510,7 +516,8 @@ impl Kernel {
         // spec 10.3: the windows with anything visible changed are drawn again
         let repaint_all = dirty.all;
         let resized = std::mem::take(&mut dirty.windows);
-        let touched: IdSet<u32> = live
+        // a node listed twice is found in the cache of `window_of_cached` the second time
+        let touched: Vec<u32> = live
             .iter()
             .map(|(_, id, _)| *id)
             .chain(changed.iter().map(|(id, _)| *id))
@@ -538,8 +545,9 @@ impl Kernel {
             self.repaint.extend(resized);
             // nodes of one window share their path upwards; stop at a known one
             let mut seen: IdMap<u32, Option<u32>> = IdMap::default();
+            let mut path = Vec::new();
             for id in touched {
-                if let Some(window) = self.window_of_cached(id, &mut seen) {
+                if let Some(window) = self.window_of_cached(id, &mut seen, &mut path) {
                     self.repaint.insert(window);
                 }
             }

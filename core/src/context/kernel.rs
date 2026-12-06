@@ -1050,6 +1050,16 @@ impl Kernel {
                 format!("node {node}: unknown property 0x{id:04x}"),
             )
         })?;
+        self.applicable(node, slot, info)
+    }
+
+    /// `info` if the property applies to the type of node `slot`.
+    fn applicable(
+        &self,
+        node: u32,
+        slot: Slot,
+        info: &'static PropertyInfo,
+    ) -> Result<&'static PropertyInfo, Diagnostic> {
         let node_type = self.nodes.node_type(slot).unwrap_or(NodeType::App);
         let applies = if node_type == NodeType::App {
             info.group == "Application"
@@ -1097,10 +1107,13 @@ impl Kernel {
         }
     }
 
+    /// `SET` of a fixed-size value; `known` is the property when the caller looked it up
+    /// already (`SET_BULK`: once for all entries).
     fn set_fixed(
         &mut self,
         node: u32,
         prop_id: u16,
+        known: Option<&'static PropertyInfo>,
         b: u32,
         words: [u32; 4],
     ) -> Result<bool, Diagnostic> {
@@ -1111,7 +1124,10 @@ impl Kernel {
             self.instance_set(node, prop_id, &Value::Fixed(words))?;
             return Ok(false);
         }
-        let info = self.property(node, slot, prop_id)?;
+        let info = match known {
+            Some(info) => self.applicable(node, slot, info)?,
+            None => self.property(node, slot, prop_id)?,
+        };
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
@@ -1126,7 +1142,7 @@ impl Kernel {
             ));
         }
         self.touch(slot, prop_id);
-        self.layout_touch(slot, Some(prop_id));
+        self.layout_touch_property(slot, info);
         if prop_id == prop::IMAGE {
             let node = self.nodes.id(slot).0;
             self.resource_used(node, value[0]);
@@ -1158,7 +1174,8 @@ impl Kernel {
     fn set(&mut self, r: Record) -> Result<(), Diagnostic> {
         // spec 04.1: unknown flag bits are dropped; the schema has no warning code for the
         // VALIDATE report yet (docs/implementation-status.md)
-        self.set_fixed(r.node, r.prop, r.b, r.v_words()).map(|_| ())
+        self.set_fixed(r.node, r.prop, None, r.b, r.v_words())
+            .map(|_| ())
     }
 
     fn set_data(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
@@ -1308,7 +1325,7 @@ impl Kernel {
             let (Ok(node), Ok(w0), Ok(w1), Ok(w2), Ok(w3)) = words else {
                 continue;
             };
-            if let Err(mut d) = self.set_fixed(node, r.prop, r.b, [w0, w1, w2, w3]) {
+            if let Err(mut d) = self.set_fixed(node, r.prop, Some(info), r.b, [w0, w1, w2, w3]) {
                 d.message = format!("SET_BULK entry {i}: {}", d.message);
                 self.report(st, index, r.opcode, &d);
             }

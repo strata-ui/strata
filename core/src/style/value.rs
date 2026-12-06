@@ -46,16 +46,22 @@ fn check_float(info: &PropertyInfo, words: &[u32; 4], count: usize) -> Result<()
 
 /// spec 04.2: which units a length property accepts.
 fn unit_allowed(info: &PropertyInfo, unit: u32) -> bool {
-    let is_size = matches!(
-        info.name,
-        "width" | "height" | "min_width" | "min_height" | "max_width" | "max_height" | "flex_basis"
-    );
-    let default_auto =
-        matches!(info.default, DefaultValue::Fixed([_, u, _, _]) if u == enums::unit::AUTO);
     match unit {
         enums::unit::PX | enums::unit::PERCENT | enums::unit::EM => true,
-        enums::unit::AUTO => default_auto || info.name.starts_with("margin_"),
-        enums::unit::MIN_CONTENT | enums::unit::MAX_CONTENT => is_size,
+        enums::unit::AUTO => {
+            matches!(info.default, DefaultValue::Fixed([_, u, _, _]) if u == enums::unit::AUTO)
+                || info.name.starts_with("margin_")
+        }
+        enums::unit::MIN_CONTENT | enums::unit::MAX_CONTENT => matches!(
+            info.name,
+            "width"
+                | "height"
+                | "min_width"
+                | "min_height"
+                | "max_width"
+                | "max_height"
+                | "flex_basis"
+        ),
         enums::unit::NONE => info.name.starts_with("max_"),
         // fr is only valid in grid tracks, which are TrackList data, not length properties
         _ => false,

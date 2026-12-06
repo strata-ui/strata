@@ -60,7 +60,10 @@ impl Kernel {
 
     /// The app changed `node`: its lints may be reported again.
     pub(super) fn lints_forget(&mut self, node: u32) {
-        self.lints.reported.remove(&node);
+        // most contexts never lint: no hashing per command then
+        if !self.lints.reported.is_empty() {
+            self.lints.reported.remove(&node);
+        }
     }
 
     /// Stage 6, after layout: the lint checks, when asked for and something changed.

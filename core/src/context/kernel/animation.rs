@@ -571,9 +571,15 @@ impl Kernel {
         if self.animations.transitions.is_empty() {
             return;
         }
-        let now = self.now_ms();
         let keys: Vec<u64> = match prop {
-            Some(p) => vec![key(node, p)],
+            // one property: a lookup, no list
+            Some(p) => {
+                let k = key(node, p);
+                if self.animations.transitions.contains_key(&k) {
+                    self.check_transition(k, self.now_ms());
+                }
+                return;
+            }
             None => self
                 .animations
                 .transitions
@@ -582,6 +588,7 @@ impl Kernel {
                 .filter(|k| split(*k).0 == node)
                 .collect(),
         };
+        let now = self.now_ms();
         for k in keys {
             if self.animations.transitions.contains_key(&k) {
                 self.check_transition(k, now);

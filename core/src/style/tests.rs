@@ -125,3 +125,55 @@ fn value_validation() {
         Err(ValueError::WrongCommand)
     );
 }
+
+#[test]
+fn shared_pool_keeps_values_apart_through_moves_and_compaction() {
+    // nodes outgrow their room in turn, so values move and the pool compacts
+    let mut nodes = NodeTable::default();
+    let slots: Vec<Slot> = (1..=200)
+        .map(|i| nodes.create(NodeId(i), NodeType::Box).unwrap())
+        .collect();
+    let props = [
+        prop::OPACITY,
+        prop::Z_INDEX,
+        prop::WIDTH,
+        prop::HEIGHT,
+        prop::PADDING_TOP,
+    ];
+    let mut st = Store::default();
+    for (k, p) in props.iter().enumerate() {
+        for (n, slot) in slots.iter().enumerate() {
+            let x = u32::try_from(n * 10 + k).unwrap();
+            st.set(*slot, PropertyId(*p), StateMask::BASE, v(x));
+            st.set(*slot, PropertyId(*p), HOVER, v(x + 1));
+        }
+    }
+    // half of the nodes go away, the others get more values and move again
+    for slot in slots.iter().step_by(2) {
+        st.clear(*slot);
+    }
+    for slot in slots.iter().skip(1).step_by(2) {
+        st.set(*slot, PropertyId(prop::MARGIN_TOP), StateMask::BASE, v(7));
+        st.reset(*slot, Some(PropertyId(prop::WIDTH)), None);
+    }
+    assert!(
+        st.holes < MIN_HOLES || st.holes * 2 <= st.pool.len(),
+        "the pool is compacted"
+    );
+    for (n, slot) in slots.iter().enumerate() {
+        if n % 2 == 0 {
+            assert_eq!(st.count(*slot), 0);
+            continue;
+        }
+        assert_eq!(st.count(*slot), 9);
+        for (k, p) in props.iter().enumerate() {
+            let x = u32::try_from(n * 10 + k).unwrap();
+            let want = (*p != prop::WIDTH).then(|| v(x + 1));
+            assert_eq!(st.own(*slot, PropertyId(*p), HOVER), want.as_ref());
+        }
+        assert_eq!(
+            st.own(*slot, PropertyId(prop::MARGIN_TOP), StateMask::BASE),
+            Some(&v(7))
+        );
+    }
+}

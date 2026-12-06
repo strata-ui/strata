@@ -10,6 +10,14 @@
 //! needs the reference machine and a stored baseline, both still open. Contexts are headless,
 //! so the numbers include the bit-exact scalar CPU path (spec 14.8) where something is drawn.
 //!
+//! `submit_10k_set` and `bulk_10k` also time variants of their batch on the same nodes, so the
+//! differences show where the time goes (spec 27.2 names only the totals): parsing alone, the
+//! same batch again once the values are stored (the difference is the store growing), a
+//! property without layout or paint effect (`value_now`; the difference is the dirty marking
+//! and the layout pass) and the batch with a transition registered on another node (the
+//! difference is the transition lookup). `STRATA_TRACE=file.json` splits each frame further
+//! into its stages (spec 27.4).
+//!
 //! The target is in `strata-ui` only because that crate already depends on both the core and
 //! layer 1 of the Rust binding; the benchmark itself belongs to `bench/` (architecture.md).
 #![expect(
@@ -23,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use strata::context::init_flags;
 use strata::{Config, Context};
-use strata_binding::ids::{event_type, node_type, prop, unit, window_action};
+use strata_binding::ids::{easing, event_type, node_type, prop, unit, window_action};
 use strata_binding::{Batch, read_events, string_list};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -241,32 +249,105 @@ fn apply(ctx: &Context, bytes: &[u8], ops: u32, events: &mut [u8]) -> Result<Vec
     ])
 }
 
+/// Times `submit` and the frame that applies `bytes`.
+fn submit_and_frame(ctx: &Context, bytes: &[u8], events: &mut [u8]) -> Result<Duration> {
+    let start = Instant::now();
+    ctx.submit(bytes).map_err(core)?;
+    frame(ctx, events)?;
+    Ok(start.elapsed())
+}
+
+/// Times parsing `bytes` the way the core does before applying: the header check and
+/// decoding every record (spec 03).
+fn parse(bytes: &[u8]) -> Result<Duration> {
+    let start = Instant::now();
+    let batch = strata::parser::Batch::new(bytes).map_err(|e| format!("{e:?}"))?;
+    black_box(batch.records().map(|r| r.node).fold(0, u32::wrapping_add));
+    Ok(start.elapsed())
+}
+
+/// A node outside the measured ones, for the transition.
+const OTHER: u32 = FIRST + NODES;
+
+/// The batch of `submit_10k_set` or `bulk_10k` with property `prop` and values for `run`.
+type Writer = fn(u16, u32) -> Result<Vec<u8>>;
+
+/// The breakdown of `submit_10k_set` and `bulk_10k`: `write` makes the measured batch. Every
+/// variant runs on the same 10,000 boxes in its own frame, in this order: the batch on fresh
+/// boxes (the spec 27.2 figure), again with values already stored, `value_now` (no layout or
+/// paint effect) for the first time, and again with a transition registered on another node.
+fn breakdown(name: &str, run: u32, write: Writer) -> Result<Vec<Sample>> {
+    let mut events = vec![0; EVENT_BUFFER];
+    let ctx = boxes(name, &mut events)?;
+    let bytes = write(prop::OPACITY, run)?;
+    let parsed = parse(&bytes)?;
+    let mut samples = apply(&ctx, &bytes, NODES, &mut events)?;
+    let again = submit_and_frame(&ctx, &write(prop::OPACITY, run + 1)?, &mut events)?;
+    let no_layout = submit_and_frame(&ctx, &write(prop::VALUE_NOW, run)?, &mut events)?;
+    // spec 04.4 TransitionSpec: duration, delay, easing, flags, four curve parameters
+    let mut spec = Vec::with_capacity(32);
+    spec.extend_from_slice(&100.0_f32.to_le_bytes());
+    spec.extend_from_slice(&0.0_f32.to_le_bytes());
+    spec.extend_from_slice(&easing::LINEAR.to_le_bytes());
+    spec.extend_from_slice(&[0; 20]);
+    let mut batch = Batch::new(3, 0);
+    batch.create(OTHER, node_type::BOX);
+    let data = batch.data(&spec);
+    batch.set_transition(OTHER, prop::OPACITY, [data[0], data[1], 0, 0]);
+    ctx.submit(&batch.finish()).map_err(core)?;
+    frame(&ctx, &mut events)?;
+    let transition = submit_and_frame(&ctx, &write(prop::OPACITY, run + 2)?, &mut events)?;
+    ctx.shutdown().map_err(core)?;
+    samples.splice(
+        1..1,
+        [Sample {
+            label: "parse only",
+            time: parsed,
+            ops: NODES,
+        }],
+    );
+    samples.extend([
+        Sample {
+            label: "again, values stored",
+            time: again,
+            ops: NODES,
+        },
+        Sample {
+            label: "value_now (no layout effect)",
+            time: no_layout,
+            ops: NODES,
+        },
+        Sample {
+            label: "again, with a transition",
+            time: transition,
+            ops: NODES,
+        },
+    ]);
+    Ok(samples)
+}
+
 /// `submit_10k_set`: one batch with 10,000 `SET`.
 fn submit_10k_set(run: u32) -> Result<Vec<Sample>> {
-    let mut events = vec![0; EVENT_BUFFER];
-    let ctx = boxes("submit_10k_set", &mut events)?;
-    let mut batch = Batch::new(2, 0);
-    for node in node_ids() {
-        batch.set_opacity(node, opacity(node, run), 0);
-    }
-    let samples = apply(&ctx, &batch.finish(), NODES, &mut events);
-    ctx.shutdown().map_err(core)?;
-    samples
+    breakdown("submit_10k_set", run, |p, run| {
+        let mut batch = Batch::new(2, 0);
+        for node in node_ids() {
+            batch.set(node, p, 0, [opacity(node, run).to_bits(), 0, 0, 0]);
+        }
+        Ok(batch.finish())
+    })
 }
 
 /// `bulk_10k`: one `SET_BULK` with 10,000 entries.
 fn bulk_10k(run: u32) -> Result<Vec<Sample>> {
-    let mut events = vec![0; EVENT_BUFFER];
-    let ctx = boxes("bulk_10k", &mut events)?;
-    let nodes = node_ids();
-    let values: Vec<f32> = nodes.iter().map(|n| opacity(*n, run)).collect();
-    let mut batch = Batch::new(2, 0);
-    batch
-        .set_bulk_f32(prop::OPACITY, &nodes, &values, 0)
-        .map_err(|e| format!("{e:?}"))?;
-    let samples = apply(&ctx, &batch.finish(), NODES, &mut events);
-    ctx.shutdown().map_err(core)?;
-    samples
+    breakdown("bulk_10k", run, |p, run| {
+        let nodes = node_ids();
+        let values: Vec<f32> = nodes.iter().map(|n| opacity(*n, run)).collect();
+        let mut batch = Batch::new(2, 0);
+        batch
+            .set_bulk_f32(p, &nodes, &values, 0)
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(batch.finish())
+    })
 }
 
 /// `cold_start`: from creating the context to the first frame drawn for a window with a
