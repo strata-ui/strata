@@ -81,6 +81,10 @@ impl scene::Source for Source<'_> {
         self.kernel.glyphs_of(id, width)
     }
 
+    fn may_transform(&self, id: u32) -> bool {
+        self.kernel.may_transform(id)
+    }
+
     fn image(&self, id: u32) -> Option<Image> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;
