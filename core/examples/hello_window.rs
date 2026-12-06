@@ -133,6 +133,32 @@ fn main() -> Result<(), String> {
         0,
         words([0.1, 0.2, 0.6, 1.0]),
     );
+    // a label in the card, in the bundled emergency font or a system font (spec 12.1)
+    w.rec(
+        opcode::SET,
+        prop::JUSTIFY_CONTENT,
+        2,
+        0,
+        [justify_content::CENTER, 0, 0, 0],
+    )
+    .rec(
+        opcode::SET,
+        prop::ALIGN_ITEMS,
+        2,
+        0,
+        [align_items::CENTER, 0, 0, 0],
+    )
+    .rec(opcode::CREATE, 0, 3, node_type::TEXT, [0; 4])
+    .rec(opcode::APPEND, 0, 2, 3, [0; 4])
+    .rec(
+        opcode::SET,
+        prop::FONT_SIZE,
+        3,
+        0,
+        [22.0f32.to_bits(), 0, 0, 0],
+    )
+    .rec(opcode::SET, prop::COLOR, 3, 0, words([1.0; 4]))
+    .text(3, prop::TEXT, "Hello, Strata");
     w.action(1, window_action::SHOW)
         .action(1, window_action::CENTER);
     ctx.submit(&w.finish(1))

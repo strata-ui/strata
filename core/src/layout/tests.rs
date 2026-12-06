@@ -40,6 +40,10 @@ impl Source for Tree {
         self.nodes.get(&id).map(|n| n.1.clone()).unwrap_or_default()
     }
 
+    fn measure(&self, _: u32, _: Option<f32>) -> Option<[f32; 2]> {
+        None
+    }
+
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         if let Some(w) = self.nodes.get(&id).and_then(|n| n.2.get(&p)) {
             return *w;

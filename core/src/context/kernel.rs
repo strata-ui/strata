@@ -3,6 +3,7 @@
 //! This is the one place where typed errors of the modules become diagnostic codes
 //! (docs/rules/error-handling.md).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -11,13 +12,14 @@ use super::platform_info;
 use crate::layout::Layout;
 use crate::nodes::{NodeTable, Slot, TreeError};
 use crate::parser::formats;
-use crate::parser::{Batch, DataError, Record, flags, utf8};
+use crate::parser::{Batch, DataError, DataRef, Record, flags, utf8};
 use crate::platform::{PlatformInfo, ThreadBound, WindowOp};
 use crate::schema::{
     DiagnosticCode as D, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, enums,
     event_type, opcode, prop, query_kind,
 };
 use crate::style::{Resolved, Store, Value, ValueError, validate_fixed};
+use crate::text::TextEngine;
 
 /// How many diagnostics of one code a batch reports in full before merging (spec 24.2).
 const DIAGNOSTICS_PER_CODE: u32 = 16;
@@ -147,6 +149,8 @@ pub struct Kernel {
     layout_queries: Vec<layout_pass::PendingQuery>,
     /// Content size and scale factor per window, as the platform last reported them.
     window_metrics: HashMap<u32, ([f32; 2], f32)>,
+    /// Shaped text per node; Parley's state is not `Send`, so it stays on the UI thread.
+    text: ThreadBound<RefCell<TextEngine>>,
     /// Windows to draw again in this frame (spec 10.3).
     repaint: BTreeSet<u32>,
     /// The last frame of each window, kept by the headless renderer for tests (spec 27.1).
@@ -174,6 +178,10 @@ impl Kernel {
             layout_dirty: layout_pass::Dirty::default(),
             layout_queries: Vec::new(),
             window_metrics: HashMap::new(),
+            // spec 12.1: headless uses only bundled fonts
+            text: ThreadBound::new(RefCell::new(TextEngine::new(
+                info.platform != enums::platform::HEADLESS,
+            ))),
             repaint: BTreeSet::new(),
             frames: HashMap::new(),
         }
@@ -366,7 +374,7 @@ impl Kernel {
             opcode::DEBUG_ADVANCE_TIME => self.advance_time(r),
             opcode::WINDOW_ACTION => self.window_action(r),
             opcode::QUERY => {
-                self.query(r);
+                self.query(batch, r);
                 Ok(())
             }
             op => match opcode::name(op) {
@@ -462,6 +470,7 @@ impl Kernel {
         for d in gone {
             self.forget_window(d);
             self.layout_removed(d.slot, d.id.0);
+            self.text_removed(d.id.0);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;
@@ -713,7 +722,7 @@ impl Kernel {
         Ok(())
     }
 
-    fn query(&mut self, r: Record) {
+    fn query(&mut self, batch: &Batch, r: Record) {
         if self.defer_query(r.a, r.node, r.b) {
             return;
         }
@@ -731,6 +740,28 @@ impl Kernel {
                 e.data = Some(platform_info::capabilities(self.info, self.renderer));
             }
             query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
+            // spec 09.3: f32[0] maximum width, u32[2..3] DataRef to the UTF-8 text
+            query_kind::TEXT_MEASURE => {
+                let text = batch
+                    .data(DataRef {
+                        offset: r.v_u32(2),
+                        length: r.v_u32(3),
+                    })
+                    .ok()
+                    .and_then(|bytes| utf8(bytes).ok());
+                match text.and_then(|t| self.measure_query(r.node, t, r.v_f32(0))) {
+                    Some(m) => {
+                        e.v = [
+                            m.width.to_bits(),
+                            m.height.to_bits(),
+                            m.baseline.to_bits(),
+                            m.lines,
+                        ];
+                    }
+                    None if text.is_none() => e.a = enums::query_status::FAILED,
+                    None => e.a = enums::query_status::NOT_FOUND,
+                }
+            }
             _ => e.a = enums::query_status::UNSUPPORTED,
         }
         self.events.push(e);
@@ -739,6 +770,7 @@ impl Kernel {
 
 mod layout_pass;
 mod render_pass;
+mod text_pass;
 mod windows;
 
 #[cfg(test)]

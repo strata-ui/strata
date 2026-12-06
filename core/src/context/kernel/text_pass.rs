@@ -1,0 +1,179 @@
+//! Text in the kernel (spec 12): resolves the text properties of a node into a
+//! [`text::Style`] and serves the layout and scene stages.
+
+use std::borrow::Cow;
+
+use super::Kernel;
+use crate::nodes::Slot;
+use crate::parser::formats::{Cursor, string_list};
+use crate::schema::enums::{font_style, layout_direction, text_wrap, unit};
+use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, prop};
+use crate::style::{Resolved, Value};
+use crate::text::{GlyphRun, Metrics, Style};
+
+/// Largest `line_height` in px; larger values are clamped (rule N6).
+const MAX_LINE_HEIGHT: f32 = 1.0e5;
+
+/// Largest `letter_spacing` in px, either way.
+const MAX_LETTER_SPACING: f32 = 1.0e4;
+
+/// Generic family names of spec 12.1; everything else is quoted as a family name.
+const GENERIC: [&str; 5] = ["system-ui", "sans-serif", "serif", "monospace", "emoji"];
+
+/// A family list as CSS `font-family` text.
+fn css_families<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for name in names {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        if name.is_empty() {
+            continue;
+        }
+        if GENERIC.contains(&name) {
+            out.push_str(name);
+        } else {
+            // quotes and backslashes cannot end the quoted name early
+            out.push('"');
+            out.extend(name.chars().filter(|c| *c != '"' && *c != '\\'));
+            out.push('"');
+        }
+    }
+    if out.is_empty() {
+        out.push_str("system-ui");
+    }
+    out
+}
+
+fn f32_of(w: [u32; 4]) -> f32 {
+    f32::from_bits(w[0])
+}
+
+fn finite_or(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() { v } else { fallback }
+}
+
+impl Kernel {
+    /// The bytes of a data or string property, borrowed from the store.
+    fn data(&self, slot: Slot, id: u16) -> Option<&[u8]> {
+        match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
+            Some(Resolved::Set(Value::Data(d))) => Some(d),
+            Some(Resolved::Default(DefaultValue::Text(t))) => Some(t.as_bytes()),
+            _ => None,
+        }
+    }
+
+    /// The text properties of a node, resolved with inheritance (spec 07.1).
+    pub(super) fn text_style(&self, slot: Slot) -> Style {
+        let families = match self.data(slot, prop::FONT_FAMILY) {
+            Some(bytes) => {
+                let mut cursor = Cursor::new(bytes);
+                match string_list(&mut cursor) {
+                    Ok(names) => css_families(names.into_iter()),
+                    // the schema default is plain text, not a StringList
+                    Err(_) => css_families(std::str::from_utf8(bytes).ok().into_iter()),
+                }
+            }
+            None => css_families(std::iter::empty()),
+        };
+        let size = finite_or(f32_of(self.words(slot, prop::FONT_SIZE)), 14.0).clamp(0.0, 4096.0);
+        let line_height = self.words(slot, prop::LINE_HEIGHT);
+        let line_height = match line_height[1] {
+            unit::PX => Some(f32::from_bits(line_height[0])),
+            unit::EM => Some(f32::from_bits(line_height[0]) * size),
+            unit::PERCENT => Some(f32::from_bits(line_height[0]) / 100.0 * size),
+            _ => None,
+        }
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.min(MAX_LINE_HEIGHT));
+        let color = self.words(slot, prop::COLOR).map(|w| {
+            let v = f32::from_bits(w);
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        Style {
+            families,
+            size,
+            weight: finite_or(f32_of(self.words(slot, prop::FONT_WEIGHT)), 400.0)
+                .clamp(1.0, 1000.0),
+            italic: self.words(slot, prop::FONT_STYLE)[0] != font_style::NORMAL,
+            line_height,
+            letter_spacing: finite_or(f32_of(self.words(slot, prop::LETTER_SPACING)), 0.0)
+                .clamp(-MAX_LETTER_SPACING, MAX_LETTER_SPACING),
+            color,
+            align: self.words(slot, prop::TEXT_ALIGN)[0],
+            wrap: self.words(slot, prop::TEXT_WRAP)[0] != text_wrap::NOWRAP,
+            rtl: self.words(slot, prop::LAYOUT_DIRECTION)[0] == layout_direction::RTL,
+        }
+    }
+
+    /// The plain text of a `text` node, borrowed; `rich_text` comes later (spec 12.4).
+    pub(super) fn text_of(&self, slot: Slot) -> Option<Cow<'_, str>> {
+        if self.nodes.node_type(slot) != Some(NodeType::Text) {
+            return None;
+        }
+        // SET_DATA checked the UTF-8; the lossy view never copies valid text
+        Some(String::from_utf8_lossy(
+            self.data(slot, prop::TEXT).unwrap_or_default(),
+        ))
+    }
+
+    /// Content size of a text node for layout (spec 11.3).
+    pub(super) fn measure_text(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        let content = self.text_of(slot)?;
+        let style = self.text_style(slot);
+        let engine = self.text.get()?;
+        let m = engine.borrow_mut().measure(id, &content, &style, width);
+        Some([m.width, m.height])
+    }
+
+    /// Glyph runs of a text node laid out at `width`, relative to its content box.
+    pub(super) fn glyphs_of(&self, id: u32, width: f32) -> Vec<GlyphRun> {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return Vec::new();
+        };
+        let Some(content) = self.text_of(slot) else {
+            return Vec::new();
+        };
+        let style = self.text_style(slot);
+        self.text.get().map_or_else(Vec::new, |engine| {
+            engine.borrow_mut().glyph_runs(id, &content, &style, width)
+        })
+    }
+
+    /// `text_measure` query (spec 09.3): `text` measured with the text style of `node`.
+    pub(super) fn measure_query(&self, node: u32, content: &str, width: f32) -> Option<Metrics> {
+        let slot = self.nodes.slot(NodeId(node))?;
+        let style = self.text_style(slot);
+        // a negative width is no room at all; infinity is no limit
+        let width = width.is_finite().then_some(width.max(0.0));
+        let engine = self.text.get()?;
+        let m = engine.borrow_mut().measure_free(content, &style, width);
+        Some(m)
+    }
+
+    /// A node was destroyed: its shaped text goes.
+    pub(super) fn text_removed(&mut self, id: u32) {
+        if let Some(engine) = self.text.get() {
+            engine.borrow_mut().forget(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::css_families;
+
+    #[test]
+    fn family_lists_become_css() {
+        assert_eq!(
+            css_families(["Inter", "system-ui", "We\"ird"].into_iter()),
+            "\"Inter\", system-ui, \"Weird\""
+        );
+        assert_eq!(css_families(std::iter::empty()), "system-ui");
+    }
+}
