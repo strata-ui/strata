@@ -1,0 +1,38 @@
+strata-template version=1
+
+template "Checkbox" {
+    description "Checkbox with label"
+    role "checkbox"
+    param "checked" type="bool" default=#false id=0x8101
+    param "label" type="string" default="" id=0x8102
+    param "disabled" type="bool" default=#false id=0x8103
+    behavior "focusable"
+    behavior "toggle" param="checked"
+
+    root {
+        set flex_direction="row" align_items="center" gap_column="token(spacing/sm)"
+        bind checked="checked" disabled="disabled" label="label"
+
+        node "box" part="box" {
+            set width="18px" height="18px" corner_radius="token(radius/sm)"
+            set background_color="token(bg/surface)"
+            set border_width="1px" border_color="token(border/strong)"
+            set background_color="token(accent/default)" border_width="0px" when="checked"
+            set background_color="token(bg/subtle)" border_color="token(border/default)" when="disabled"
+            set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+            transition "background_color" duration=120 easing="standard"
+
+            node "path" part="check" {
+                set width="12px" height="12px" view_box="0 0 12 12"
+                set path_data="M2.5 6.2L5 8.5L9.5 3.5"
+                set stroke_color="token(text/on-accent)" stroke_width="1.8" stroke_cap="round" stroke_join="round"
+                bind visible="checked"
+            }
+        }
+        node "text" part="label" {
+            set style="token(type/body)"
+            bind text="label"
+            set color="token(text/disabled)" when="disabled"
+        }
+    }
+}
