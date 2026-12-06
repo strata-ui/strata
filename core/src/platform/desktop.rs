@@ -26,8 +26,8 @@ use super::{
 };
 use crate::render::Frame;
 use crate::schema::enums::{
-    backdrop, cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
-    window_kind, window_state, window_theme,
+    backdrop, color_scheme, cursor, host_pointer_kind, modifiers, mouse_button, platform,
+    pointer_type, titlebar, window_kind, window_state, window_theme,
 };
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
@@ -83,8 +83,14 @@ struct Native {
     /// The AccessKit adapter (spec 18.4) and the window's latest tree.
     a11y: Option<a11y_bridge::Adapter>,
     a11y_latest: a11y_bridge::Latest,
-    /// A system material is behind the window: frames keep their alpha (spec 17.2).
-    material: bool,
+    /// The app's `window_theme` (enum `WindowTheme`).
+    theme: u32,
+    /// The system material behind the window (enum `Backdrop`, `none` without one) and
+    /// whether it is dark (spec 17.2); in front of a material frames keep their alpha.
+    backdrop: u32,
+    dark: bool,
+    /// DWM's dark title bar was set for this window once, so it is kept up to date.
+    dwm: bool,
 }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -102,7 +108,35 @@ impl Native {
             frame: None,
             a11y: None,
             a11y_latest: a11y_bridge::Latest::default(),
-            material: false,
+            theme: window_theme::SYSTEM,
+            backdrop: backdrop::NONE,
+            dark: false,
+            dwm: false,
+        }
+    }
+
+    /// Gives the title bar and the system material their light or dark look: with a
+    /// material the material's mode (spec 17.2), else the window theme, where `system`
+    /// follows the system's color scheme `system_dark`. Puts the material behind the window
+    /// or takes it away.
+    fn restyle(&mut self, system_dark: bool) {
+        let material = self.backdrop != backdrop::NONE;
+        let theme = if material {
+            Some(if self.dark { Theme::Dark } else { Theme::Light })
+        } else {
+            winit_theme(self.theme, system_dark)
+        };
+        self.window.set_theme(theme);
+        #[cfg(target_os = "windows")]
+        if material || self.dwm {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = self.window.window_handle()
+                && let RawWindowHandle::Win32(h) = handle.as_raw()
+            {
+                let dark = theme == Some(Theme::Dark);
+                super::materials::apply(h.hwnd.get(), self.backdrop, dark);
+                self.dwm = true;
+            }
         }
     }
 
@@ -125,7 +159,11 @@ impl Native {
         let Ok(mut buffer) = surface.buffer_mut() else {
             return;
         };
-        let alpha = if self.material { 0xFF } else { 0 };
+        let alpha = if self.backdrop == backdrop::NONE {
+            0
+        } else {
+            0xFF
+        };
         for (dst, px) in buffer.iter_mut().zip(frame.premultiplied().chunks_exact(4)) {
             *dst = (u32::from(px[3] & alpha) << 24)
                 | (u32::from(px[0]) << 16)
@@ -322,32 +360,18 @@ fn theme(value: u32) -> Option<Theme> {
     }
 }
 
-/// Puts the window's system material behind it, or takes it away (spec 17.2); returns
-/// whether one is there. Without a material the title bar follows the window's theme again.
-fn set_material(window: &Window, spec: &WindowSpec) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = window.window_handle() else {
-            return false;
-        };
-        let RawWindowHandle::Win32(h) = handle.as_raw() else {
-            return false;
-        };
-        let dark = if spec.backdrop == backdrop::NONE {
-            window.theme() == Some(Theme::Dark)
+/// The theme winit gets for `window_theme` `value`. On Windows always a fixed one, also
+/// for `system`, which then follows `system_dark` (the system settings, spec 17.1): winit
+/// re-themes a window created without a theme on every `WM_SETTINGCHANGE`, `set_theme` does
+/// not change that, and it would undo the mode of a system material (spec 17.2).
+fn winit_theme(value: u32, system_dark: bool) -> Option<Theme> {
+    theme(value).or_else(|| {
+        cfg!(target_os = "windows").then_some(if system_dark {
+            Theme::Dark
         } else {
-            spec.dark
-        };
-        super::materials::apply(h.hwnd.get(), spec.backdrop, dark);
-        spec.backdrop != backdrop::NONE
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        // the kernel draws the fallback: `CAPABILITIES` offers no material here
-        let _ = (window, spec);
-        false
-    }
+            Theme::Light
+        })
+    })
 }
 
 fn level(on_top: bool) -> WindowLevel {
@@ -365,13 +389,13 @@ fn decorated(spec: &WindowSpec) -> bool {
         && (cfg!(target_os = "macos") || spec.titlebar == titlebar::NATIVE)
 }
 
-fn attributes(spec: &WindowSpec) -> WindowAttributes {
+fn attributes(spec: &WindowSpec, system_dark: bool) -> WindowAttributes {
     let mut attrs = Window::default_attributes()
         .with_title(spec.title.clone())
         .with_resizable(spec.resizable)
         .with_min_inner_size(limit(spec.min_size, 0.0).unwrap_or(LogicalSize::new(1.0, 1.0)))
         .with_window_level(level(spec.always_on_top))
-        .with_theme(theme(spec.theme))
+        .with_theme(winit_theme(spec.theme, system_dark))
         .with_transparent(spec.transparent)
         .with_decorations(decorated(spec))
         // spec 16.1: shown only after the platform state is applied
@@ -767,8 +791,9 @@ impl State {
     }
 
     fn sync(&mut self, el: &ActiveEventLoop, id: u32, spec: &WindowSpec, fields: u32) {
+        let system_dark = self.settings.color_scheme == color_scheme::DARK;
         let Some(native) = self.windows.get_mut(&id) else {
-            let Ok(window) = el.create_window(attributes(spec)) else {
+            let Ok(window) = el.create_window(attributes(spec, system_dark)) else {
                 return;
             };
             apply_state(&window, spec.state);
@@ -792,21 +817,26 @@ impl State {
                     a11y_bridge::Deactivation,
                 )
             });
-            // spec 17.2: the material is there before the window shows
-            let material = spec.backdrop != backdrop::NONE && set_material(&window, spec);
-            window.set_visible(spec.visible);
-            // the state first: a maximized size is not the window's normal size
-            let state = current_state(&window);
-            if state != window_state::NORMAL {
-                self.events.push(PlatformEvent::StateChanged(id, state));
-            }
-            let (size, scale) = logical_size(&window);
-            self.events.push(PlatformEvent::Resized(id, size, scale));
-            self.ids.insert(window.id(), id);
-            let mut native = Native::new(window, state);
+            let mut native = Native::new(window, window_state::NORMAL);
             native.a11y = adapter;
             native.a11y_latest = latest;
-            native.material = material;
+            native.theme = spec.theme;
+            native.backdrop = spec.backdrop;
+            native.dark = spec.dark;
+            // spec 17.2: the material is there before the window shows
+            if spec.backdrop != backdrop::NONE {
+                native.restyle(system_dark);
+            }
+            native.window.set_visible(spec.visible);
+            // the state first: a maximized size is not the window's normal size
+            native.state = current_state(&native.window);
+            if native.state != window_state::NORMAL {
+                self.events
+                    .push(PlatformEvent::StateChanged(id, native.state));
+            }
+            let (size, scale) = logical_size(&native.window);
+            self.events.push(PlatformEvent::Resized(id, size, scale));
+            self.ids.insert(native.window.id(), id);
             self.windows.insert(id, native);
             // the badge goes on once the taskbar button exists (spec 17.5)
             if let Some(hwnd) = self.hwnd_of(id) {
@@ -842,9 +872,6 @@ impl State {
         if has(field::ALWAYS_ON_TOP) {
             w.set_window_level(level(spec.always_on_top));
         }
-        if has(field::THEME) {
-            w.set_theme(theme(spec.theme));
-        }
         // macOS takes the title bar style only when the window is created
         if has(field::TITLEBAR) {
             w.set_decorations(decorated(spec));
@@ -852,11 +879,15 @@ impl State {
         if has(field::STATE) {
             apply_state(w, spec.state);
         }
-        if has(field::BACKDROP) {
-            native.material = set_material(w, spec);
+        // the material is there before the window shows (spec 17.2)
+        if has(field::THEME | field::BACKDROP) {
+            native.theme = spec.theme;
+            native.backdrop = spec.backdrop;
+            native.dark = spec.dark;
+            native.restyle(system_dark);
         }
         if has(field::VISIBLE) {
-            w.set_visible(spec.visible);
+            native.window.set_visible(spec.visible);
         }
         if has(field::STATE) {
             self.track_state(id);
@@ -1005,6 +1036,12 @@ impl State {
         self.settings_dirty = false;
         let now = super::settings::read();
         if now != self.settings {
+            if now.color_scheme != self.settings.color_scheme {
+                let dark = now.color_scheme == color_scheme::DARK;
+                for native in self.windows.values_mut() {
+                    native.restyle(dark);
+                }
+            }
             self.settings = now.clone();
             self.events
                 .push(PlatformEvent::SystemSettings(Box::new(now)));

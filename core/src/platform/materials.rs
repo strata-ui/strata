@@ -13,14 +13,14 @@ const FIRST_BUILD: u32 = 22_621;
 pub(super) fn offered() -> u32 {
     #[cfg(target_os = "windows")]
     if windows_impl::build() >= FIRST_BUILD {
-        // `glass` shows as `acrylic` and `sidebar` as Mica Alt (spec 17.2 table)
+        // `sidebar` shows as Mica Alt; `glass` is not offered, the kernel falls back to
+        // `acrylic` (spec 17.2 table)
         return [
             backdrop::NONE,
             backdrop::MICA,
             backdrop::MICA_ALT,
             backdrop::ACRYLIC,
             backdrop::SIDEBAR,
-            backdrop::GLASS,
         ]
         .into_iter()
         .fold(0, |mask, b| mask | (1 << b));
@@ -79,7 +79,7 @@ mod windows_impl {
         match value {
             backdrop::MICA => DWMSBT_MAINWINDOW,
             backdrop::MICA_ALT | backdrop::SIDEBAR => DWMSBT_TABBEDWINDOW,
-            backdrop::ACRYLIC | backdrop::GLASS => DWMSBT_TRANSIENTWINDOW,
+            backdrop::ACRYLIC => DWMSBT_TRANSIENTWINDOW,
             _ => DWMSBT_AUTO,
         }
     }

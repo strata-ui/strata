@@ -17,7 +17,12 @@ pub(super) struct Material {
     clear: Option<[u32; 4]>,
 }
 
-/// Relative luminance of an sRGB color, enough to tell light from dark.
+/// Materials that stand in for one the platform does not offer (spec 17.2 table: `glass`
+/// on Windows 11 is `acrylic`). A stand-in is a fallback, so it is reported like one.
+const SUBSTITUTES: [(u32, u32); 1] = [(backdrop::GLASS, backdrop::ACRYLIC)];
+
+/// Perceived lightness of a gamma-encoded sRGB color (Rec. 709 weights on the encoded
+/// components, not relative luminance), enough to tell a light canvas from a dark one.
 fn luma(c: [f32; 4]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -34,9 +39,22 @@ impl Kernel {
         value < u32::BITS && self.info.backdrops & (1 << value) != 0
     }
 
-    /// The material of a window node (spec 17.2): `backdrop` where the platform offers it
-    /// and "reduce transparency" does not apply, otherwise an opaque surface in the style's
-    /// `bg/canvas` of the window's mode.
+    /// The material the platform shows for `Backdrop` value `wanted`: itself where it is
+    /// offered, else its offered stand-in (`SUBSTITUTES`), else none.
+    fn backdrop_shown(&self, wanted: u32) -> Option<u32> {
+        if self.backdrop_offered(wanted) {
+            return Some(wanted);
+        }
+        SUBSTITUTES
+            .iter()
+            .find(|(missing, _)| *missing == wanted)
+            .map(|(_, stand_in)| *stand_in)
+            .filter(|stand_in| self.backdrop_offered(*stand_in))
+    }
+
+    /// The material of a window node (spec 17.2): `backdrop` (or its stand-in) where the
+    /// platform offers it and "reduce transparency" does not apply, otherwise an opaque
+    /// surface in the style's `bg/canvas` of the window's mode.
     pub(super) fn material(&self, slot: Slot) -> Material {
         let wanted = self.words(slot, prop::BACKDROP)[0];
         if wanted == backdrop::NONE {
@@ -44,13 +62,15 @@ impl Kernel {
         }
         let mode = self.mode_of(Some(self.nodes.id(slot).0));
         let canvas = self.active_style().color("bg/canvas", &mode);
-        if self.backdrop_offered(wanted) && !self.reduce_transparency() {
+        if let Some(shown) = self.backdrop_shown(wanted)
+            && !self.reduce_transparency()
+        {
             // the material's light or dark look follows the mode's canvas
             let dark = canvas.map_or(self.system.color_scheme == color_scheme::DARK, |c| {
                 luma(c) < 0.5
             });
             return Material {
-                backdrop: wanted,
+                backdrop: shown,
                 dark,
                 clear: Some([0; 4]),
             };
@@ -96,13 +116,17 @@ impl Kernel {
             if wanted != backdrop::NONE && !self.backdrop_offered(wanted) && !self.backdrop_reported
             {
                 self.backdrop_reported = true;
+                let fallback = match self.backdrop_shown(wanted) {
+                    Some(stand_in) => format!("the window shows backdrop value {stand_in}"),
+                    None => "the window uses the opaque bg/canvas fallback".to_owned(),
+                };
                 // the diagnostic belongs to no command, so it names neither batch nor command
                 self.push_load_diag(&diag(
                     D::UnsupportedOnPlatform,
                     id,
                     format!(
                         "node {id}: backdrop: this platform shows no system material of this \
-                         kind; the window uses the opaque bg/canvas fallback (spec 17.2)"
+                         kind; {fallback} (spec 17.2)"
                     ),
                 ));
             }
@@ -131,8 +155,10 @@ mod tests {
     use crate::schema::{DiagnosticCode, event_type, opcode};
     use crate::testing::{Buf, decode};
 
-    /// Every `Backdrop` value, as Windows 11 build 22621 and later offers them.
+    /// Every `Backdrop` value.
     const ALL_BACKDROPS: u32 = (1 << 6) - 1;
+    /// The `Backdrop` values Windows 11 build 22621 and later offer: all but `glass`.
+    const WINDOWS_11: u32 = ALL_BACKDROPS & !(1 << backdrop::GLASS);
 
     fn kernel(platform: u32, backdrops: u32) -> Kernel {
         Kernel::new(
@@ -215,7 +241,7 @@ mod tests {
 
     #[test]
     fn windows_11_shows_the_material_behind_a_transparent_frame() {
-        let mut k = kernel(platform::WINDOWS, ALL_BACKDROPS);
+        let mut k = kernel(platform::WINDOWS, WINDOWS_11);
         assert!(window(&mut k, 1, backdrop::MICA).is_empty());
         assert_eq!(synced(&mut k, 1), [(backdrop::MICA, false, true)]);
         assert_eq!(clear(&k, 1), [0; 4]);
@@ -238,6 +264,26 @@ mod tests {
     }
 
     #[test]
+    fn glass_shows_acrylic_where_only_that_is_offered_and_reports_it() {
+        let mut k = kernel(platform::WINDOWS, WINDOWS_11);
+        assert_eq!(
+            window(&mut k, 1, backdrop::GLASS),
+            [DiagnosticCode::UnsupportedOnPlatform as u32]
+        );
+        assert_eq!(synced(&mut k, 1), [(backdrop::ACRYLIC, false, true)]);
+        assert_eq!(clear(&k, 1), [0; 4]);
+        // where `glass` is offered it shows itself
+        let mut k = kernel(platform::MACOS, ALL_BACKDROPS);
+        assert!(window(&mut k, 1, backdrop::GLASS).is_empty());
+        assert_eq!(synced(&mut k, 1), [(backdrop::GLASS, false, true)]);
+        // without `acrylic` either, the opaque fallback
+        let mut k = kernel(platform::WINDOWS, 1 << backdrop::NONE);
+        window(&mut k, 1, backdrop::GLASS);
+        assert_eq!(synced(&mut k, 1), [(backdrop::NONE, false, true)]);
+        assert_eq!(clear(&k, 1), canvas("light"));
+    }
+
+    #[test]
     fn windows_10_falls_back_like_any_platform_without_materials() {
         let mut k = kernel(platform::WINDOWS, 1 << backdrop::NONE);
         assert_eq!(
@@ -250,7 +296,7 @@ mod tests {
 
     #[test]
     fn reduce_transparency_falls_back_live_when_followed() {
-        let mut k = kernel(platform::WINDOWS, ALL_BACKDROPS);
+        let mut k = kernel(platform::WINDOWS, WINDOWS_11);
         assert!(window(&mut k, 1, backdrop::ACRYLIC).is_empty());
         let _ = k.take_platform_ops();
         let mut s = k.system.clone();
