@@ -361,7 +361,7 @@ impl Kernel {
     }
 
     /// `p` relative to the border box of `node`, before its transform (spec 08).
-    fn local(&self, node: u32, p: [f32; 2]) -> [f32; 2] {
+    pub(super) fn local(&self, node: u32, p: [f32; 2]) -> [f32; 2] {
         let Some(layout) = self.layout.get().and_then(Option::as_ref) else {
             return p;
         };
@@ -481,6 +481,7 @@ impl Kernel {
         };
         match input.kind {
             host_pointer_kind::MOVE => {
+                self.input_drag(input.window, input.position, host_pointer_kind::MOVE);
                 if let Some(down) = self.pointers.get_mut(&id).and_then(|s| s.down.as_mut()) {
                     down.moved = down.moved.max(distance(down.position, input.position));
                 }
@@ -506,9 +507,16 @@ impl Kernel {
                 // spec 13.3: a press focuses the deepest focusable node on its path
                 if !blocked && input.button == mouse_button::PRIMARY {
                     self.focus_on_press(input.window, &path);
+                    // spec 12.7: a press in an input places the caret or selects
+                    if let Some(h) = hit {
+                        let at = self.local(h, input.position);
+                        let shift = input.modifiers & crate::schema::enums::modifiers::SHIFT != 0;
+                        self.input_pointer(h, at, host_pointer_kind::DOWN, shift);
+                    }
                 }
             }
             host_pointer_kind::UP => {
+                self.input_drag(input.window, input.position, host_pointer_kind::UP);
                 if let Some(t) = target(self, event_mask::POINTER_BUTTONS) {
                     self.pointer_event(event_type::POINTER_UP, t, &input, id);
                 }
@@ -540,6 +548,7 @@ impl Kernel {
                 }
             }
             host_pointer_kind::CANCEL => {
+                self.input_drag(input.window, input.position, host_pointer_kind::CANCEL);
                 let down = self.pointers.get_mut(&id).and_then(|s| s.down.take());
                 let to = match capture {
                     Some(c) => self.nodes.slot(NodeId(c)).map(|s| (c, s)),

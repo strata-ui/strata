@@ -133,6 +133,8 @@ fn affects_layout(id: u16) -> Option<bool> {
         | prop::VIRTUAL_OVERSCAN
         | prop::SCROLL_ANCHORING
         | prop::WINDOW_SIZE
+        // an input is one line high, or three with `multiline` (spec 11.3)
+        | prop::INPUT_KIND
         | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
@@ -186,7 +188,10 @@ impl Kernel {
         let bit = match p.map(affects_layout) {
             Some(None)
                 if p.and_then(PropertyInfo::get).is_some_and(|i| {
-                    matches!(i.group, "Appearance" | "Text" | "Image" | "Transform")
+                    matches!(
+                        i.group,
+                        "Appearance" | "Text" | "Image" | "Transform" | "Input"
+                    )
                 }) =>
             {
                 PAINT
@@ -201,6 +206,12 @@ impl Kernel {
         if let (RESTYLE, Some(p)) = (bit, p) {
             self.layout_dirty.mark_prop(slot.index(), p);
         }
+    }
+
+    /// Something `slot` draws changed, but not its size: its window draws again.
+    pub(super) fn layout_paint(&mut self, slot: Slot) {
+        let id = self.nodes.id(slot).0;
+        self.layout_dirty.mark(slot.index(), id, PAINT);
     }
 
     /// The children of `slot` changed.
@@ -286,6 +297,8 @@ impl Kernel {
             self.run_layout();
             self.cursor_dirty = true;
         }
+        // TEXT_CHANGED, SELECTION_CHANGED and SUBMIT of this frame (spec 12.7)
+        self.input_events();
         // SCROLL_INTO_VIEW needs this frame's rectangles; what it moves is laid out at once
         if self.reveal_after_layout() && self.layout_dirty.any() {
             self.run_layout();

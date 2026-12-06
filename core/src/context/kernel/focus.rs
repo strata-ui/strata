@@ -15,17 +15,19 @@ use crate::schema::{NodeId, NodeType, event_type, prop};
 use crate::style::Value;
 
 /// Logical keys used by the kernel (spec 04.5).
-mod key {
-    pub(super) const ENTER: u32 = 0x0011_0000;
+pub(super) mod key {
+    pub(in crate::context::kernel) const ENTER: u32 = 0x0011_0000;
     pub(super) const TAB: u32 = 0x0011_0001;
+    pub(in crate::context::kernel) const BACKSPACE: u32 = 0x0011_0002;
     pub(super) const ESCAPE: u32 = 0x0011_0003;
-    pub(super) const HOME: u32 = 0x0011_0006;
-    pub(super) const END: u32 = 0x0011_0007;
+    pub(in crate::context::kernel) const DELETE: u32 = 0x0011_0004;
+    pub(in crate::context::kernel) const HOME: u32 = 0x0011_0006;
+    pub(in crate::context::kernel) const END: u32 = 0x0011_0007;
     pub(super) const SPACE_NAMED: u32 = 0x0011_000A;
-    pub(super) const LEFT: u32 = 0x0011_000C;
-    pub(super) const RIGHT: u32 = 0x0011_000D;
-    pub(super) const UP: u32 = 0x0011_000E;
-    pub(super) const DOWN: u32 = 0x0011_000F;
+    pub(in crate::context::kernel) const LEFT: u32 = 0x0011_000C;
+    pub(in crate::context::kernel) const RIGHT: u32 = 0x0011_000D;
+    pub(in crate::context::kernel) const UP: u32 = 0x0011_000E;
+    pub(in crate::context::kernel) const DOWN: u32 = 0x0011_000F;
     pub(super) const SPACE: u32 = 0x20;
 }
 
@@ -90,7 +92,7 @@ impl Kernel {
     }
 
     /// The window a node is attached to, or `None`.
-    fn window_of_slot(&self, slot: Slot) -> Option<u32> {
+    pub(super) fn window_of_slot(&self, slot: Slot) -> Option<u32> {
         let mut cur = Some(slot);
         while let Some(s) = cur {
             if self.nodes.node_type(s) == Some(NodeType::Window) {
@@ -207,6 +209,7 @@ impl Kernel {
         }
         self.focus.within.insert(window, within);
         self.focus_event(event_type::FOCUS, node, reason, visible);
+        self.input_focused(node, reason == focus_reason::KEYBOARD);
     }
 
     /// Takes the focus of `window` away: the state bits of the node and its former
@@ -247,7 +250,7 @@ impl Kernel {
     }
 
     /// The focused node of the active window, if it is still focusable there.
-    fn focused_now(&self) -> Option<(u32, u32, bool)> {
+    pub(super) fn focused_now(&self) -> Option<(u32, u32, bool)> {
         let window = self.focus.active?;
         let (node, visible) = self.focus.focused.get(&window).copied()?;
         let here = self
@@ -415,10 +418,13 @@ impl Kernel {
 
     /// Spec 08.5: the stages a key press passes; the first that consumes it ends it.
     fn key_down(&mut self, window: u32, logical: u32, mods: u32, codes: [u32; 2], repeat: bool) {
-        let focused = self
-            .focused_now()
-            .filter(|(w, _, _)| *w == window)
-            .map(|(_, n, _)| n);
+        let focused = self.focused_in(window);
+        // stage 2: the focused input edits (stage 1, IME, and 3, native menus, come later)
+        if let Some(node) = focused
+            && self.input_key(node, logical, mods)
+        {
+            return;
+        }
         // stage 4: shortcuts
         if let Some(node) = self.shortcut_target(window, focused, logical, mods, codes[0]) {
             self.activate(node, activate_source::SHORTCUT);

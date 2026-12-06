@@ -85,6 +85,10 @@ impl scene::Source for Source<'_> {
         self.kernel.may_transform(id)
     }
 
+    fn input(&self, id: u32, width: f32) -> Option<scene::InputDraw> {
+        self.kernel.input_view(id, width)
+    }
+
     fn image(&self, id: u32) -> Option<Image> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;
