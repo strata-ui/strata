@@ -1,0 +1,579 @@
+{
+  "id": "interaction/template-behaviors",
+  "spec": "21-templates-widgets.md#213-behavior-building-blocks",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/toggle.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "path": "templates/slider.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 52,
+          "kind": "template",
+          "path": "templates/choices.kdl"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 53,
+          "kind": "template",
+          "path": "templates/field.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 52
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 13,
+          "resource": 53
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 5,
+          "y": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Space",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 11
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowRight",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "End",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Home",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 10,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 80,
+          "y": 60
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 98,
+          "y": 60
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 60,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 60,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 90,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 11
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "PageDown",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "disabled",
+          "value": true
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 55,
+          "y": 25
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 15,
+          "y": 35
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 15,
+          "y": 35
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 5,
+          "y": 45
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 5,
+          "y": 45
+        },
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "hi"
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 13,
+          "id": 32769,
+          "text": "xyz"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 51
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 52
+    },
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 53
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32769,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32769,
+      "v": [
+        {
+          "u32": 0
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        6.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        7.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        10.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        0.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        1.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        5.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        8.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        10.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        6.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 11,
+      "a": 32769,
+      "v": [
+        0.0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 12
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 12,
+      "a": 32769,
+      "text": "b"
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 13,
+      "text": "hi"
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 13,
+      "a": 32769,
+      "text": "hi"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 13,
+      "a": 2,
+      "b": 2
+    }
+  ]
+}
