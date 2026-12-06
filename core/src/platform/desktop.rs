@@ -95,7 +95,7 @@ impl Native {
         }
     }
 
-    /// Copies the frame into the window. sRGB with straight alpha becomes 0RGB over black.
+    /// Copies the frame into the window: premultiplied sRGB is already the color over black.
     fn show(&mut self) {
         let (Some(surface), Some(frame)) = (self.surface.as_mut(), self.frame.as_ref()) else {
             return;
@@ -112,9 +112,8 @@ impl Native {
         let Ok(mut buffer) = surface.buffer_mut() else {
             return;
         };
-        for (dst, px) in buffer.iter_mut().zip(frame.rgba.chunks_exact(4)) {
-            let over = |c: u8| (u32::from(c) * u32::from(px[3]) + 127) / 255;
-            *dst = (over(px[0]) << 16) | (over(px[1]) << 8) | over(px[2]);
+        for (dst, px) in buffer.iter_mut().zip(frame.premultiplied().chunks_exact(4)) {
+            *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
         }
         let _ = buffer.present();
     }

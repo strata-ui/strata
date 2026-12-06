@@ -20,15 +20,29 @@ use crate::layout::Rect;
 use crate::resource::Image;
 use crate::scene::{Color, Item, Scene, Shape, inner};
 
-/// Rendered pixels: sRGB, straight alpha, RGBA8, rows top to bottom.
+/// Rendered pixels: sRGB, RGBA8, rows top to bottom. Kept premultiplied as the renderer
+/// produces them; presenting over an opaque background needs nothing else, and straight alpha
+/// is computed only when someone reads the frame (spec 27.1 render tests).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     /// Width in physical pixels.
     pub width: u16,
     /// Height in physical pixels.
     pub height: u16,
-    /// `width * height * 4` bytes.
-    pub rgba: Vec<u8>,
+    /// `width * height * 4` bytes, premultiplied alpha.
+    premul: Vec<u8>,
+}
+
+impl Frame {
+    /// The pixels with premultiplied alpha, `width * height * 4` bytes.
+    pub fn premultiplied(&self) -> &[u8] {
+        &self.premul
+    }
+
+    /// The pixels with straight alpha, `width * height * 4` bytes.
+    pub fn rgba(&self) -> Vec<u8> {
+        unpremultiply(&self.premul)
+    }
 }
 
 fn paint(c: Color) -> AlphaColor<Srgb> {
@@ -48,15 +62,47 @@ fn path(shape: Shape) -> kurbo::BezPath {
     let [tl, tr, br, bl] = shape.radii.map(|c| c.map(f64::from));
     let k = |v: f64| v * (1.0 - KAPPA);
     let mut p = kurbo::BezPath::new();
+    // a corner without radius is a plain vertex: a degenerate curve would only cost
+    // flattening time (most boxes have square corners)
+    let corner =
+        |p: &mut kurbo::BezPath, c1: (f64, f64), c2: (f64, f64), end: (f64, f64), r: [f64; 2]| {
+            if r != [0.0, 0.0] {
+                p.curve_to(c1, c2, end);
+            }
+        };
     p.move_to((x0 + tl[0], y0));
     p.line_to((x1 - tr[0], y0));
-    p.curve_to((x1 - k(tr[0]), y0), (x1, y0 + k(tr[1])), (x1, y0 + tr[1]));
+    corner(
+        &mut p,
+        (x1 - k(tr[0]), y0),
+        (x1, y0 + k(tr[1])),
+        (x1, y0 + tr[1]),
+        tr,
+    );
     p.line_to((x1, y1 - br[1]));
-    p.curve_to((x1, y1 - k(br[1])), (x1 - k(br[0]), y1), (x1 - br[0], y1));
+    corner(
+        &mut p,
+        (x1, y1 - k(br[1])),
+        (x1 - k(br[0]), y1),
+        (x1 - br[0], y1),
+        br,
+    );
     p.line_to((x0 + bl[0], y1));
-    p.curve_to((x0 + k(bl[0]), y1), (x0, y1 - k(bl[1])), (x0, y1 - bl[1]));
+    corner(
+        &mut p,
+        (x0 + k(bl[0]), y1),
+        (x0, y1 - k(bl[1])),
+        (x0, y1 - bl[1]),
+        bl,
+    );
     p.line_to((x0, y0 + tl[1]));
-    p.curve_to((x0, y0 + k(tl[1])), (x0 + k(tl[0]), y0), (x0 + tl[0], y0));
+    corner(
+        &mut p,
+        (x0, y0 + k(tl[1])),
+        (x0 + k(tl[0]), y0),
+        (x0 + tl[0], y0),
+        tl,
+    );
     p.close_path();
     p
 }
@@ -67,6 +113,9 @@ pub struct ImageCache {
     /// Pixmap and the sweep it was last used in.
     pixmaps: HashMap<u64, (Arc<Pixmap>, u64)>,
     sweeps: u64,
+    /// The render context of the last frame with its `exact` flag: reusing it keeps the
+    /// buffers it grew (spec 10.2, frames cost what changed, not setup).
+    context: Option<(bool, RenderContext)>,
 }
 
 /// Sweeps an image may go unused before it leaves the cache: windows that did not change are
@@ -140,7 +189,13 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
         level,
         num_threads: 0,
     };
-    let mut ctx = RenderContext::new_with(width, height, settings);
+    let mut ctx = match cache.context.take() {
+        Some((was_exact, mut ctx)) if was_exact == exact => {
+            ctx.reset_and_resize(width, height);
+            ctx
+        }
+        _ => RenderContext::new_with(width, height, settings),
+    };
     if clear[3] > 0.0 {
         ctx.set_paint(paint(clear));
         ctx.fill_rect(&kurbo::Rect::new(
@@ -165,7 +220,14 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
             Item::Fill(shape, color) => {
                 ctx.set_fill_rule(Fill::NonZero);
                 ctx.set_paint(paint(*color));
-                ctx.fill_path(&path(*shape));
+                if shape.radii == [[0.0; 2]; 4] {
+                    let r = shape.rect;
+                    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+                    let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
+                    ctx.fill_rect(&kurbo::Rect::new(x0, y0, x1, y1));
+                } else {
+                    ctx.fill_path(&path(*shape));
+                }
             }
             Item::Border(shape, widths, color) => {
                 let mut ring = path(*shape);
@@ -233,10 +295,12 @@ pub fn render(scene: &Scene, target: Target, cache: &mut ImageCache) -> Frame {
     ctx.flush();
     let mut pixmap = Pixmap::new(width, height);
     ctx.render(&mut pixmap, &mut resources);
+    let premul = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+    cache.context = Some((exact, ctx));
     Frame {
         width,
         height,
-        rgba: unpremultiply(pixmap.data_as_u8_slice()),
+        premul,
     }
 }
 
@@ -309,17 +373,20 @@ fn baseline(y: f32, scale: f64) -> f32 {
 
 /// Premultiplied RGBA8 to straight alpha, rounding to nearest.
 fn unpremultiply(premul: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(premul.len());
-    for px in premul.chunks_exact(4) {
+    let mut out = premul.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        // opaque pixels, most of a window, are the same premultiplied or not
         let a = px[3];
+        if a == u8::MAX {
+            continue;
+        }
         if a == 0 {
-            out.extend([0, 0, 0, 0]);
+            px.fill(0);
         } else {
-            let un = |c: u8| {
-                let v = (u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a);
-                u8::try_from(v.min(255)).unwrap_or(u8::MAX)
-            };
-            out.extend([un(px[0]), un(px[1]), un(px[2]), a]);
+            for c in &mut px[..3] {
+                let v = (u32::from(*c) * 255 + u32::from(a) / 2) / u32::from(a);
+                *c = u8::try_from(v.min(255)).unwrap_or(u8::MAX);
+            }
         }
     }
     out

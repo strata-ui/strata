@@ -1,12 +1,12 @@
 //! Frame stage 6 (spec 10.2): lays out changed subtrees, reports `LAYOUT` and answers queries
 //! with layout dependency (spec 09.1).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::Kernel;
 use crate::context::events::Event;
 use crate::layout;
-use crate::nodes::Slot;
+use crate::nodes::{IdMap, IdSet, Slot};
 use crate::schema::enums::{event_mask, query_status};
 use crate::schema::{NodeId, NodeType, PropertyInfo, event_type, prop, query_kind};
 
@@ -17,11 +17,21 @@ const RECHILD: u8 = 4;
 /// Only the drawing changed (spec 14), not the layout.
 const PAINT: u8 = 8;
 
+/// Properties remembered per node for a partial restyle; with more, the node is read whole.
+const PATCH_PROPS: usize = 4;
+/// `count` of a node that is read whole.
+const WHOLE: u8 = u8::MAX;
+
 /// What changed since the last layout pass. A bit per slot keeps marking free of allocations
 /// on the hot path of `SET`; the list holds each marked node once.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Dirty {
     bits: Vec<u8>,
+    /// Per slot the layout properties set since the last pass, for a partial restyle (most
+    /// frames change a few properties of many nodes, spec 27.2 `python_10k_animate`).
+    props: Vec<[u16; PATCH_PROPS]>,
+    /// Per slot how many of `props` are used, or [`WHOLE`].
+    count: Vec<u8>,
     /// (slot index, node ID) of the marked nodes.
     marked: Vec<(usize, u32)>,
     removed: Vec<u32>,
@@ -46,10 +56,39 @@ impl Dirty {
         self.bits[slot] |= bit;
     }
 
+    /// Remembers that property `p` of a slot marked with `RESTYLE` changed.
+    fn mark_prop(&mut self, slot: usize, p: u16) {
+        if self.count.len() <= slot {
+            self.count.resize(slot + 1, 0);
+            self.props.resize(slot + 1, [0; PATCH_PROPS]);
+        }
+        let n = self.count[slot];
+        if n == WHOLE || self.props[slot][..usize::from(n)].contains(&p) {
+            return;
+        }
+        if usize::from(n) == PATCH_PROPS {
+            self.count[slot] = WHOLE;
+        } else {
+            self.props[slot][usize::from(n)] = p;
+            self.count[slot] = n + 1;
+        }
+    }
+
+    /// The properties to patch of a slot, `None` when it must be read whole.
+    fn changed_props(&self, slot: usize) -> Option<&[u16]> {
+        match self.count.get(slot).copied() {
+            Some(n) if n != WHOLE && n > 0 => self.props.get(slot).map(|p| &p[..usize::from(n)]),
+            _ => None,
+        }
+    }
+
     /// Forgets the marks of a slot whose node was destroyed, so a reuse marks it afresh.
     fn clear(&mut self, slot: usize) {
         if let Some(b) = self.bits.get_mut(slot) {
             *b = 0;
+        }
+        if let Some(n) = self.count.get_mut(slot) {
+            *n = 0;
         }
     }
 }
@@ -139,6 +178,9 @@ impl Kernel {
         };
         let id = self.nodes.id(slot).0;
         self.layout_dirty.mark(slot.index(), id, bit);
+        if let (RESTYLE, Some(p)) = (bit, p) {
+            self.layout_dirty.mark_prop(slot.index(), p);
+        }
     }
 
     /// The children of `slot` changed.
@@ -259,7 +301,7 @@ impl Kernel {
             tree.remove(*id);
         }
         // a mark is current only while its slot still holds the node it was made for
-        let live: Vec<(u32, u8)> = dirty
+        let live: Vec<(usize, u32, u8)> = dirty
             .marked
             .iter()
             .filter(|(slot, id)| {
@@ -267,26 +309,29 @@ impl Kernel {
                     .slot(NodeId(*id))
                     .is_some_and(|s| s.index() == *slot)
             })
-            .map(|&(slot, id)| (id, dirty.bits.get(slot).copied().unwrap_or(0)))
+            .map(|&(slot, id)| (slot, id, dirty.bits.get(slot).copied().unwrap_or(0)))
             .collect();
         // a node destroyed and created again in the same slot was marked twice
         let mut live = live;
-        live.sort_unstable_by_key(|(id, _)| *id);
-        live.dedup_by_key(|(id, _)| *id);
+        live.sort_unstable_by_key(|(_, id, _)| *id);
+        live.dedup_by_key(|(_, id, _)| *id);
         if dirty.all {
             tree.restyle_all(&src);
         } else {
-            for &(id, bits) in &live {
+            for &(slot, id, bits) in &live {
                 if bits & SUBTREE != 0 {
                     tree.restyle_subtree(&src, id);
                 } else if bits & RESTYLE != 0 {
-                    tree.restyle(&src, id);
+                    match dirty.changed_props(slot) {
+                        Some(props) => tree.restyle_props(&src, id, props),
+                        None => tree.restyle(&src, id),
+                    }
                 }
             }
             let rechild: Vec<u32> = live
                 .iter()
-                .filter(|(_, bits)| bits & RECHILD != 0)
-                .map(|(id, _)| *id)
+                .filter(|(_, _, bits)| bits & RECHILD != 0)
+                .map(|(_, id, _)| *id)
                 .collect();
             tree.rechild(&src, &rechild);
         }
@@ -294,6 +339,9 @@ impl Kernel {
         for &(slot, _) in &dirty.marked {
             if let Some(b) = dirty.bits.get_mut(slot) {
                 *b = 0;
+            }
+            if let Some(n) = dirty.count.get_mut(slot) {
+                *n = 0;
             }
         }
         dirty.marked.clear();
@@ -317,9 +365,9 @@ impl Kernel {
         // spec 10.3: the windows with anything visible changed are drawn again
         let repaint_all = dirty.all;
         let resized = std::mem::take(&mut dirty.windows);
-        let touched: HashSet<u32> = live
+        let touched: IdSet<u32> = live
             .iter()
-            .map(|(id, _)| *id)
+            .map(|(_, id, _)| *id)
             .chain(changed.iter().map(|(id, _)| *id))
             .collect();
         let reports: Vec<(u32, layout::Rect)> = changed
@@ -334,6 +382,8 @@ impl Kernel {
             *slot = Some(tree);
         }
         self.layout_dirty.bits = dirty.bits;
+        self.layout_dirty.props = dirty.props;
+        self.layout_dirty.count = dirty.count;
         self.layout_dirty.marked = dirty.marked;
         self.layout_dirty.removed = dirty.removed;
         if repaint_all {
@@ -341,7 +391,7 @@ impl Kernel {
         } else {
             self.repaint.extend(resized);
             // nodes of one window share their path upwards; stop at a known one
-            let mut seen: HashMap<u32, Option<u32>> = HashMap::new();
+            let mut seen: IdMap<u32, Option<u32>> = IdMap::default();
             for id in touched {
                 if let Some(window) = self.window_of_cached(id, &mut seen) {
                     self.repaint.insert(window);

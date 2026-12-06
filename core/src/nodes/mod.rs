@@ -4,7 +4,7 @@
 //! map. Children form an intrusive doubly linked list, so append, insert, move and detach are
 //! O(1) apart from the cycle and depth checks, which walk at most the depth limit.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::schema::{ChildRule, NodeId, NodeType, node_group};
@@ -50,7 +50,9 @@ pub enum TreeError {
     InvalidValue,
 }
 
-/// Fibonacci hashing for app-assigned IDs, which are dense and increasing (spec 05.2).
+/// Multiplicative hash for app-assigned IDs, which are mostly dense and increasing (spec 05.2),
+/// and for other small integer handles. Unkeyed: IDs sharing many low bits (multiples of a
+/// large power of two) share probe groups, which costs speed, never correctness.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct IdHasher(u64);
 
@@ -68,7 +70,18 @@ impl Hasher for IdHasher {
     fn write_u32(&mut self, v: u32) {
         self.0 = u64::from(v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
+
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0 ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
 }
+
+/// A map keyed by node IDs or other small integer handles. App-assigned IDs come from the app
+/// itself, the one trusted side (spec 01), so a fast unkeyed hash is enough.
+pub type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+
+/// A set of node IDs or other small integer handles, see [`IdMap`].
+pub type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
 
 /// A destroyed node, reported so other modules can drop their per-node state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +97,7 @@ pub struct Destroyed {
 /// The node table of a context.
 #[derive(Clone, Debug, Default)]
 pub struct NodeTable {
-    index: HashMap<u32, Slot, BuildHasherDefault<IdHasher>>,
+    index: IdMap<u32, Slot>,
     ids: Vec<NodeId>,
     types: Vec<Option<NodeType>>,
     parent: Vec<Slot>,

@@ -109,16 +109,33 @@ impl Store {
     /// The value set on the node itself for this property and state, without inheritance.
     /// Applies the variant selection rule of spec 07.2.
     pub fn own(&self, slot: Slot, prop: PropertyId, state: StateMask) -> Option<&Value> {
+        self.own_lazy(slot, prop, || state)
+    }
+
+    /// Like [`Store::own`], but computes the node's state only when it has state variants
+    /// for `prop`: most properties are set without variants, and the state costs a walk up the
+    /// tree (`disabled` of ancestors).
+    fn own_lazy(
+        &self,
+        slot: Slot,
+        prop: PropertyId,
+        state: impl FnOnce() -> StateMask,
+    ) -> Option<&Value> {
         let entries = self.values(slot);
         let start = entries.partition_point(|e| e.prop < prop);
-        entries
-            .get(start..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(|e| e.prop == prop)
-            .filter(|e| e.mask.matches(state))
-            .max_by_key(|e| (e.mask.specificity(), e.seq))
-            .map(|e| &e.value)
+        let candidates = entries.get(start..).unwrap_or_default();
+        let count = candidates.iter().take_while(|e| e.prop == prop).count();
+        match &candidates[..count] {
+            [] => None,
+            [only] if only.mask == StateMask::BASE => Some(&only.value),
+            some => {
+                let state = state();
+                some.iter()
+                    .filter(|e| e.mask.matches(state))
+                    .max_by_key(|e| (e.mask.specificity(), e.seq))
+                    .map(|e| &e.value)
+            }
+        }
     }
 
     /// Effective value (spec 07.1 steps 2 to 5; animations come later). `state_of` and
@@ -133,7 +150,7 @@ impl Store {
         let prop = PropertyId(info.id);
         let mut cur = slot;
         loop {
-            if let Some(v) = self.own(cur, prop, state_of(cur)) {
+            if let Some(v) = self.own_lazy(cur, prop, || state_of(cur)) {
                 return Resolved::Set(v);
             }
             match parent_of(cur) {
