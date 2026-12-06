@@ -1,0 +1,46 @@
+# cargo-fuzz targets of strata-core (spec 26.3, docs/rules/security.md "A fuzz target from
+# the first MR"). Not a workspace member: they build only with nightly and cargo-fuzz.
+#   cargo +nightly fuzz run --fuzz-dir core/fuzz <target>
+[package]
+name = "strata-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# its own workspace, outside the repository workspace
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+strata-core = { path = ".." }
+
+[[bin]]
+name = "buffer"
+path = "fuzz_targets/buffer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "resource"
+path = "fuzz_targets/resource.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "formats"
+path = "fuzz_targets/formats.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false

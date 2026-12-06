@@ -114,12 +114,19 @@ rust:fuzz:
       exists:
         - Cargo.toml
   script:
-    # Run every fuzz target for 60 seconds.
+    # Run every fuzz target for 60 seconds, seeded from the conformance cases where a test named
+    # fuzz_seeds writes them (core/tests/conformance.rs). An input that runs longer than 10 s or
+    # allocates more than 1 GiB (2 GiB in total) is a finding (rule N6).
     - rustup toolchain install "$NIGHTLY" --profile minimal
     - cargo install --locked cargo-fuzz
     - |
+      if [ -f core/tests/conformance.rs ]; then
+        cargo test --locked -p strata-core --test conformance -- --ignored --exact fuzz_seeds
+      fi
+    - |
       for dir in $(git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname); do
         for target in $(cargo +"$NIGHTLY" fuzz list --fuzz-dir "$dir"); do
-          cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target" -- -max_total_time=60
+          mkdir -p "$dir/corpus/$target" "$dir/seeds/$target"
+          cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target"             "$dir/corpus/$target" "$dir/seeds/$target" --             -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024
         done
       done

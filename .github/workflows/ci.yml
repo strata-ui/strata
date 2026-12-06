@@ -279,6 +279,14 @@ jobs:
       - run: bash .github/scripts/run_fuzz.sh
         env:
           FUZZ_SECONDS: 60
+      - name: Keep crash inputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: "**/fuzz/artifacts/"
+          retention-days: 30
+          if-no-files-found: ignore
 
   c-ffi:
     # The C test program of the C interface (spec 29.5 step 6): strata.h against the built core,
