@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FamilyId, FontWidth, GenericFamily, SourceCache,
+};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
     LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
@@ -129,12 +131,7 @@ pub struct TextEngine {
 }
 
 /// A face of a registered font: family and the attributes that identify it.
-type RegisteredFace = (
-    parley::fontique::FamilyId,
-    parley::fontique::FontWidth,
-    FontStyle,
-    FontWeight,
-);
+type RegisteredFace = (FamilyId, FontWidth, FontStyle, FontWeight);
 
 impl std::fmt::Debug for TextEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
