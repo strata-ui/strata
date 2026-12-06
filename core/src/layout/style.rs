@@ -20,6 +20,15 @@ struct Len {
 }
 
 impl Len {
+    /// Sizes, padding and gaps are never negative (spec 11.1); NaN counts as 0 too. A negative
+    /// value can come from the app or from an animation that overshoots.
+    fn non_negative(self) -> Self {
+        Self {
+            value: if self.value > 0.0 { self.value } else { 0.0 },
+            ..self
+        }
+    }
+
     fn dimension(self) -> tf::Dimension {
         match self.unit {
             unit::PX => tf::Dimension::length(self.value),
@@ -93,6 +102,11 @@ impl<'a, S: Source> Reader<'a, S> {
         } else {
             Len { value, unit: w[1] }
         }
+    }
+
+    /// [`Self::len`] for sizes, padding and gaps, which are never negative.
+    fn size(&self, p: u16) -> Len {
+        self.len(p).non_negative()
     }
 
     fn rect<T>(&self, props: [u16; 4], map: impl Fn(Len) -> T) -> tf::Rect<T> {
@@ -223,23 +237,23 @@ pub(super) fn patch(src: &impl Source, id: u32, style: &mut tf::Style, props: &[
                     }
                 }
             }
-            prop::WIDTH => style.size.width = r.len(p).dimension(),
-            prop::HEIGHT => style.size.height = r.len(p).dimension(),
-            prop::MIN_WIDTH => style.min_size.width = r.len(p).or_auto(),
-            prop::MIN_HEIGHT => style.min_size.height = r.len(p).or_auto(),
-            prop::MAX_WIDTH => style.max_size.width = r.len(p).or_auto(),
-            prop::MAX_HEIGHT => style.max_size.height = r.len(p).or_auto(),
+            prop::WIDTH => style.size.width = r.size(p).dimension(),
+            prop::HEIGHT => style.size.height = r.size(p).dimension(),
+            prop::MIN_WIDTH => style.min_size.width = r.size(p).or_auto(),
+            prop::MIN_HEIGHT => style.min_size.height = r.size(p).or_auto(),
+            prop::MAX_WIDTH => style.max_size.width = r.size(p).or_auto(),
+            prop::MAX_HEIGHT => style.max_size.height = r.size(p).or_auto(),
             prop::MARGIN_TOP => style.margin.top = r.len(p).or_auto(),
             prop::MARGIN_RIGHT => style.margin.right = r.len(p).or_auto(),
             prop::MARGIN_BOTTOM => style.margin.bottom = r.len(p).or_auto(),
             prop::MARGIN_LEFT => style.margin.left = r.len(p).or_auto(),
-            prop::PADDING_TOP => style.padding.top = r.len(p).or_zero(),
-            prop::PADDING_RIGHT => style.padding.right = r.len(p).or_zero(),
-            prop::PADDING_BOTTOM => style.padding.bottom = r.len(p).or_zero(),
-            prop::PADDING_LEFT => style.padding.left = r.len(p).or_zero(),
-            prop::GAP_COLUMN => style.gap.width = r.len(p).or_zero(),
-            prop::GAP_ROW => style.gap.height = r.len(p).or_zero(),
-            prop::FLEX_BASIS => style.flex_basis = r.len(p).dimension(),
+            prop::PADDING_TOP => style.padding.top = r.size(p).or_zero(),
+            prop::PADDING_RIGHT => style.padding.right = r.size(p).or_zero(),
+            prop::PADDING_BOTTOM => style.padding.bottom = r.size(p).or_zero(),
+            prop::PADDING_LEFT => style.padding.left = r.size(p).or_zero(),
+            prop::GAP_COLUMN => style.gap.width = r.size(p).or_zero(),
+            prop::GAP_ROW => style.gap.height = r.size(p).or_zero(),
+            prop::FLEX_BASIS => style.flex_basis = r.size(p).dimension(),
             prop::FLEX_GROW => style.flex_grow = r.f(p).max(0.0),
             prop::FLEX_SHRINK => style.flex_shrink = r.f(p).max(0.0),
             _ => return false,
@@ -269,17 +283,17 @@ fn position<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
 
 fn box_model<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
     style.size = tf::Size {
-        width: r.len(prop::WIDTH).dimension(),
-        height: r.len(prop::HEIGHT).dimension(),
+        width: r.size(prop::WIDTH).dimension(),
+        height: r.size(prop::HEIGHT).dimension(),
     };
     style.min_size = tf::Size {
-        width: r.len(prop::MIN_WIDTH).or_auto(),
-        height: r.len(prop::MIN_HEIGHT).or_auto(),
+        width: r.size(prop::MIN_WIDTH).or_auto(),
+        height: r.size(prop::MIN_HEIGHT).or_auto(),
     };
     // `none` is auto in Taffy
     style.max_size = tf::Size {
-        width: r.len(prop::MAX_WIDTH).or_auto(),
-        height: r.len(prop::MAX_HEIGHT).or_auto(),
+        width: r.size(prop::MAX_WIDTH).or_auto(),
+        height: r.size(prop::MAX_HEIGHT).or_auto(),
     };
     style.aspect_ratio = Some(r.f(prop::ASPECT_RATIO)).filter(|a| a.is_finite() && *a > 0.0);
     style.margin = r.rect(
@@ -298,7 +312,7 @@ fn box_model<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
             prop::PADDING_BOTTOM,
             prop::PADDING_LEFT,
         ],
-        Len::or_zero,
+        |l| l.non_negative().or_zero(),
     );
     // `border_width` is a vec4 top, right, bottom, left in px
     let w = r.src.fixed(r.id, prop::BORDER_WIDTH).map(f32::from_bits);
@@ -317,8 +331,8 @@ fn flex_and_grid<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
     style.align_content = align_lines(r.u(prop::ALIGN_CONTENT));
     style.justify_content = justify(r.u(prop::JUSTIFY_CONTENT));
     style.gap = tf::Size {
-        width: r.len(prop::GAP_COLUMN).or_zero(),
-        height: r.len(prop::GAP_ROW).or_zero(),
+        width: r.size(prop::GAP_COLUMN).or_zero(),
+        height: r.size(prop::GAP_ROW).or_zero(),
     };
     style.flex_direction = match r.u(prop::FLEX_DIRECTION) {
         flex_direction::COLUMN => tf::FlexDirection::Column,
@@ -331,7 +345,7 @@ fn flex_and_grid<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
         flex_wrap::WRAP_REVERSE => tf::FlexWrap::WrapReverse,
         _ => tf::FlexWrap::NoWrap,
     };
-    style.flex_basis = r.len(prop::FLEX_BASIS).dimension();
+    style.flex_basis = r.size(prop::FLEX_BASIS).dimension();
     style.flex_grow = r.f(prop::FLEX_GROW).max(0.0);
     style.flex_shrink = r.f(prop::FLEX_SHRINK).max(0.0);
     style.grid_auto_flow = match r.u(prop::GRID_AUTO_FLOW) {
