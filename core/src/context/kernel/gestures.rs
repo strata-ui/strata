@@ -76,6 +76,33 @@ impl Kernel {
     /// One finger on a touchscreen (spec 13.2): the first finger is the touch pointer; a second
     /// one in the same window may start `PINCH` and `ROTATE`.
     pub(super) fn touch_input(&mut self, window: u32, t: TouchReport) {
+        // fingers of a window that closed lift nowhere (winit reports no cancel on Windows)
+        let closed: Vec<u32> = self
+            .gestures
+            .fingers
+            .iter()
+            .map(|f| f.window)
+            .filter(|w| !self.windows.get(w).is_some_and(|m| m.open))
+            .collect();
+        for w in closed {
+            self.forget_fingers(w, true);
+        }
+        if t.kind == host_pointer_kind::DOWN
+            && let Some(stale) = self
+                .gestures
+                .fingers
+                .iter()
+                .find(|f| f.id == t.finger)
+                .copied()
+        {
+            // the ID of a finger whose lift never came touches again: that touch is over
+            let cancel = TouchReport {
+                kind: host_pointer_kind::CANCEL,
+                position: stale.at,
+                ..t
+            };
+            self.touch_input(stale.window, cancel);
+        }
         let g = &mut self.gestures;
         let known = g.fingers.iter().position(|f| f.id == t.finger);
         match (t.kind, known) {
@@ -85,6 +112,7 @@ impl Kernel {
                     window,
                     at: t.position,
                 };
+                let mut second = false;
                 match g.fingers.as_slice() {
                     [] => {
                         g.spent = false;
@@ -99,12 +127,17 @@ impl Kernel {
                             angle,
                             node: None,
                         });
+                        second = true;
                     }
                     _ => {}
                 }
                 g.fingers.push(finger);
                 if g.primary == Some(t.finger) {
                     self.touch_pointer(window, t);
+                }
+                // two fingers resting are no long press, they may still become a gesture
+                if second {
+                    self.end_long_press(pointer_type::TOUCH + 1);
                 }
             }
             (host_pointer_kind::MOVE, Some(i)) => {
@@ -119,7 +152,14 @@ impl Kernel {
             }
             (host_pointer_kind::UP | host_pointer_kind::CANCEL, Some(i)) => {
                 g.fingers[i].at = t.position;
-                if let Some(two) = g.two.filter(|two| two.fingers.contains(&t.finger)) {
+                let lifted = |two: &TwoFingers| two.fingers.contains(&t.finger);
+                // movement since the last report is a last `changed` before `ended`
+                if t.kind == host_pointer_kind::UP
+                    && g.two.is_some_and(|two| two.node.is_some() && lifted(&two))
+                {
+                    self.two_fingers_moved();
+                }
+                if let Some(two) = self.gestures.two.filter(lifted) {
                     let phase = if t.kind == host_pointer_kind::UP {
                         gesture_phase::ENDED
                     } else {
@@ -306,8 +346,36 @@ impl Kernel {
         self.events.push(e);
     }
 
-    /// A destroyed node reports no more gestures.
+    /// Forgets the fingers in `window`, which closed or went away: their lift never comes.
+    /// `cancel` reports a running gesture there as cancelled.
+    fn forget_fingers(&mut self, window: u32, cancel: bool) {
+        if let Some(two) = self.gestures.two.filter(|two| two.window == window) {
+            let center = self.center(two);
+            self.gestures.two = None;
+            if let Some(node) = two
+                .node
+                .filter(|&n| cancel && self.nodes.slot(NodeId(n)).is_some())
+            {
+                let phase = gesture_phase::CANCELLED;
+                self.gesture_event(event_type::PINCH, node, phase, 1.0, center);
+                self.gesture_event(event_type::ROTATE, node, phase, 0.0, center);
+            }
+        }
+        let g = &mut self.gestures;
+        g.fingers.retain(|f| f.window != window);
+        if g.primary
+            .is_some_and(|p| g.fingers.iter().all(|f| f.id != p))
+        {
+            g.primary = None;
+        }
+        if g.fingers.is_empty() {
+            g.spent = false;
+        }
+    }
+
+    /// A destroyed node reports no more gestures; a destroyed window keeps no fingers.
     pub(super) fn gestures_removed(&mut self, node: u32) {
+        self.forget_fingers(node, false);
         let g = &mut self.gestures;
         if let Some(two) = g.two.as_mut()
             && two.node == Some(node)
@@ -556,6 +624,128 @@ mod tests {
         );
         pad(&mut k, p, gesture_phase::CHANGED, 1.5, [10.0, 10.0]);
         assert!(gestures(&frame(&mut k)).is_empty());
+    }
+
+    #[test]
+    fn movement_before_the_lift_is_a_last_change() {
+        let mut k = scene(ALL);
+        touch(&mut k, 1, host_pointer_kind::DOWN, [40.0, 50.0]);
+        touch(&mut k, 2, host_pointer_kind::DOWN, [60.0, 50.0]);
+        touch(&mut k, 2, host_pointer_kind::MOVE, [80.0, 50.0]);
+        assert_eq!(gestures(&frame(&mut k)).len(), 2, "began");
+        // lifted 20 px further out than the last move: 40 -> 60 px
+        touch(&mut k, 2, host_pointer_kind::UP, [100.0, 50.0]);
+        let (pinch, rotate) = (event_type::PINCH, event_type::ROTATE);
+        assert_eq!(
+            gestures(&frame(&mut k)),
+            [
+                (pinch, gesture_phase::CHANGED, 1.5, 70.0, 50.0),
+                (pinch, gesture_phase::ENDED, 1.0, 70.0, 50.0),
+                (rotate, gesture_phase::ENDED, 0.0, 70.0, 50.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn two_fingers_resting_are_no_long_press() {
+        let mut k = scene(ALL | event_mask::CONTEXT_MENU);
+        let mut b = Buf::new(4);
+        b.flags = flags::QUIET;
+        b.rec(
+            opcode::DEBUG_SET,
+            0,
+            0,
+            super::super::MANUAL_CLOCK,
+            0,
+            [0; 4],
+        );
+        let _ = run(&mut k, &b);
+        let hold = |k: &mut Kernel| {
+            let mut b = Buf::new(5);
+            b.flags = flags::QUIET;
+            let ms = 600f32.to_bits();
+            b.rec(opcode::DEBUG_ADVANCE_TIME, 0, 0, 0, 0, [ms, 0, 0, 0]);
+            let _ = run(k, &b);
+            k.tick_input();
+            frame(k).iter().any(|e| e.ty == event_type::CONTEXT_MENU)
+        };
+        // one finger held still is a long press
+        touch(&mut k, 1, host_pointer_kind::DOWN, [40.0, 50.0]);
+        assert!(hold(&mut k));
+        touch(&mut k, 1, host_pointer_kind::UP, [40.0, 50.0]);
+        let _ = frame(&mut k);
+        // two fingers held still may still become a gesture
+        touch(&mut k, 1, host_pointer_kind::DOWN, [40.0, 50.0]);
+        touch(&mut k, 2, host_pointer_kind::DOWN, [60.0, 50.0]);
+        assert!(!hold(&mut k));
+        touch(&mut k, 2, host_pointer_kind::MOVE, [80.0, 50.0]);
+        assert_eq!(gestures(&frame(&mut k)).len(), 2, "began");
+    }
+
+    #[test]
+    fn fingers_of_a_destroyed_window_do_not_block_touch() {
+        let mut k = scene(ALL);
+        // window 3 with box 4 at its origin
+        let mut b = Buf::new(4);
+        b.flags = flags::QUIET;
+        b.create(3, nt::WINDOW).create(4, nt::BOX).append(3, 4);
+        let side = 200f32.to_bits();
+        b.set(3, prop::WINDOW_SIZE, 0, [side, side, 0, 0]);
+        b.set(3, prop::ALIGN_ITEMS, 0, [align_items::START, 0, 0, 0]);
+        b.set_f32(4, prop::WIDTH, 100.0)
+            .set_f32(4, prop::HEIGHT, 100.0);
+        b.set(4, prop::EVENTS, 0, [ALL, 0, 0, 0]);
+        b.rec(opcode::WINDOW_ACTION, 0, 3, window_action::SHOW, 0, [0; 4]);
+        let _ = run(&mut k, &b);
+        // a finger down in window 1, which goes away before the finger lifts
+        touch(&mut k, 1, host_pointer_kind::DOWN, [40.0, 50.0]);
+        let mut b = Buf::new(5);
+        b.flags = flags::QUIET;
+        b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+        let _ = run(&mut k, &b);
+        let _ = frame(&mut k);
+        let tap = |k: &mut Kernel, finger: u64| {
+            for kind in [host_pointer_kind::DOWN, host_pointer_kind::UP] {
+                k.platform_event(PlatformEvent::Touch(
+                    3,
+                    TouchReport {
+                        finger,
+                        kind,
+                        modifiers: 0,
+                        position: [20.0, 20.0],
+                    },
+                ));
+            }
+            types(&frame(k))
+        };
+        // a new finger in window 3 is the touch pointer again
+        let click = [
+            event_type::POINTER_DOWN,
+            event_type::POINTER_UP,
+            event_type::CLICK,
+        ];
+        assert_eq!(tap(&mut k, 2), click);
+        // and so is a finger that reuses the stale ID
+        assert_eq!(tap(&mut k, 1), click);
+    }
+
+    #[test]
+    fn a_reused_finger_id_starts_a_new_touch() {
+        let mut k = scene(ALL);
+        // the lift of finger 1 never came
+        touch(&mut k, 1, host_pointer_kind::DOWN, [80.0, 80.0]);
+        let _ = frame(&mut k);
+        touch(&mut k, 1, host_pointer_kind::DOWN, [20.0, 20.0]);
+        touch(&mut k, 1, host_pointer_kind::UP, [20.0, 20.0]);
+        assert_eq!(
+            types(&frame(&mut k)),
+            [
+                event_type::POINTER_CANCEL,
+                event_type::POINTER_DOWN,
+                event_type::POINTER_UP,
+                event_type::CLICK
+            ]
+        );
     }
 
     #[test]

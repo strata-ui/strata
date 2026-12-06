@@ -736,6 +736,13 @@ impl Kernel {
         }
     }
 
+    /// The press of pointer `id` becomes no long press: a second finger touched (spec 13.2).
+    pub(super) fn end_long_press(&mut self, id: u32) {
+        if let Some(down) = self.pointers.get_mut(&id).and_then(|s| s.down.as_mut()) {
+            down.long_press = false;
+        }
+    }
+
     /// How many ms until a held touch or pen becomes a long press.
     pub(super) fn long_press_wake_in(&self) -> Option<f64> {
         let now = self.now_ms();
