@@ -1,7 +1,7 @@
 {
   "id": "layout/scroll-overflow",
   "spec": "11-layout.md#1111-scroll-range",
-  "note": "Window row of scroll nodes. 74 = grandchild 120 - padding box 46 (end padding is not added to descendant overflow, as in browsers); 50 = absolute grandchild at 40 + 60 - 50; 31.72 = three lines of 27.24 - 50 (text 'H H H' at 20 px wrapped at 20 px).",
+  "note": "Window row of scroll nodes. 74 = grandchild 120 - padding box 46 (border; end padding is not added to descendant overflow, as in browsers); 50 = absolute grandchild at 40 + 60 - 50; 31.72 = three lines of 27.24 - 50 (text 'H H H' at 20 px wrapped at 20 px); 5 = child 45 + end padding 10 - 50 (0 if the end padding were ignored); 0 = multiline input 10 tall in a 20-tall scroll (its three natural lines add nothing).",
   "batches": [
     {
       "batch_id": 1,
@@ -729,6 +729,124 @@
           "value": 10
         },
         {
+          "op": "CREATE",
+          "node": 27,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 27
+        },
+        {
+          "op": "SET",
+          "node": 27,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 27,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 27,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 27,
+          "prop": "padding_bottom",
+          "value": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 28,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 27,
+          "child": 28
+        },
+        {
+          "op": "SET",
+          "node": 28,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 28,
+          "prop": "height",
+          "value": 45
+        },
+        {
+          "op": "SET",
+          "node": 28,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 29,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 29
+        },
+        {
+          "op": "SET",
+          "node": 29,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 29,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 29,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 29,
+          "child": 30
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "input_kind",
+          "value": "multiline"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "height",
+          "value": 10
+        },
+        {
           "op": "QUERY",
           "node": 2,
           "kind": "scroll_state",
@@ -787,6 +905,18 @@
           "node": 25,
           "kind": "scroll_state",
           "request": 10
+        },
+        {
+          "op": "QUERY",
+          "node": 27,
+          "kind": "scroll_state",
+          "request": 11
+        },
+        {
+          "op": "QUERY",
+          "node": 29,
+          "kind": "scroll_state",
+          "request": 12
         }
       ]
     }
@@ -904,6 +1034,28 @@
         0,
         0,
         31.72
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 11,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        5
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 12,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
       ]
     }
   ]
