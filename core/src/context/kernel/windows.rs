@@ -1,6 +1,8 @@
 //! Windows in the kernel (spec 16.1, 06.6): the window model per `window` node, turning window
 //! properties and `WINDOW_ACTION` into platform operations and platform reports into events.
 
+use std::collections::HashMap;
+
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
 use crate::nodes::{Destroyed, Slot};
@@ -19,6 +21,8 @@ pub(super) struct WindowModel {
     visible: bool,
     /// [`field`] bits of the properties changed since the last sync.
     changed: u32,
+    /// Covered or minimized: not drawn (spec 10.3).
+    occluded: bool,
 }
 
 /// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
@@ -97,6 +101,7 @@ impl Kernel {
         }
         // a close earlier in this batch already queued WINDOW_CLOSED; it must outlive the node
         self.events.unbind(d.id.0, event_type::WINDOW_CLOSED);
+        self.frames.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
             self.ops.push(WindowOp::Close(d.id.0));
             let mut e = Event::new(event_type::WINDOW_CLOSED);
@@ -170,6 +175,7 @@ impl Kernel {
             return;
         }
         *m = WindowModel::default();
+        self.frames.remove(&id);
         self.ops.push(WindowOp::Close(id));
         let mut e = Event::new(event_type::WINDOW_CLOSED);
         e.node = id;
@@ -203,6 +209,7 @@ impl Kernel {
                 if show || model.open {
                     model.open = true;
                     model.visible = show;
+                    self.repaint.insert(r.node);
                 }
                 return Ok(());
             }
@@ -248,6 +255,42 @@ impl Kernel {
         Ok(())
     }
 
+    /// Whether a window is open and shown, so that it is drawn.
+    pub(super) fn is_shown(&self, id: u32) -> bool {
+        self.windows
+            .get(&id)
+            .is_some_and(|m| m.open && m.visible && !m.occluded)
+    }
+
+    /// The window a node belongs to, walking up the tree and remembering the answer for every
+    /// node on the way.
+    pub(super) fn window_of_cached(
+        &self,
+        id: u32,
+        seen: &mut HashMap<u32, Option<u32>>,
+    ) -> Option<u32> {
+        let mut path = Vec::new();
+        let mut cur = self.nodes.slot(NodeId(id));
+        let mut found = None;
+        while let Some(slot) = cur {
+            let node = self.nodes.id(slot).0;
+            if let Some(known) = seen.get(&node) {
+                found = *known;
+                break;
+            }
+            path.push(node);
+            if self.nodes.node_type(slot) == Some(NodeType::Window) {
+                found = Some(node);
+                break;
+            }
+            cur = self.nodes.parent(slot);
+        }
+        for node in path {
+            seen.insert(node, found);
+        }
+        found
+    }
+
     /// Operations for the platform since the last call, in order.
     pub fn take_platform_ops(&mut self) -> Vec<WindowOp> {
         std::mem::take(&mut self.ops)
@@ -289,8 +332,18 @@ impl Kernel {
         if !self.windows.get(&id).is_some_and(|m| m.open) {
             return;
         }
-        if let PlatformEvent::Resized(_, size, scale) = ev {
-            self.layout_window(id, size, scale);
+        match ev {
+            PlatformEvent::Resized(_, size, scale) => self.layout_window(id, size, scale),
+            PlatformEvent::OcclusionChanged(_, visible) => {
+                if let Some(m) = self.windows.get_mut(&id) {
+                    m.occluded = !visible;
+                }
+                // nothing was drawn while covered
+                if visible {
+                    self.repaint.insert(id);
+                }
+            }
+            _ => {}
         }
         e.node = id;
         e.node_bound = true;

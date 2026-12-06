@@ -14,6 +14,10 @@ pub mod style;
 
 pub mod layout;
 
+pub mod scene;
+
+pub mod render;
+
 pub mod platform;
 
 pub mod context;

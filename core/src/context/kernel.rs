@@ -3,7 +3,7 @@
 //! This is the one place where typed errors of the modules become diagnostic codes
 //! (docs/rules/error-handling.md).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::events::{Event, EventQueue, Payload};
@@ -147,6 +147,10 @@ pub struct Kernel {
     layout_queries: Vec<layout_pass::PendingQuery>,
     /// Content size and scale factor per window, as the platform last reported them.
     window_metrics: HashMap<u32, ([f32; 2], f32)>,
+    /// Windows to draw again in this frame (spec 10.3).
+    repaint: BTreeSet<u32>,
+    /// The last frame of each window, kept by the headless renderer for tests (spec 27.1).
+    frames: HashMap<u32, crate::render::Frame>,
 }
 
 impl Kernel {
@@ -170,6 +174,8 @@ impl Kernel {
             layout_dirty: layout_pass::Dirty::default(),
             layout_queries: Vec::new(),
             window_metrics: HashMap::new(),
+            repaint: BTreeSet::new(),
+            frames: HashMap::new(),
         }
     }
 
@@ -732,6 +738,7 @@ impl Kernel {
 }
 
 mod layout_pass;
+mod render_pass;
 mod windows;
 
 #[cfg(test)]
