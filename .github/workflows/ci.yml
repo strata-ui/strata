@@ -1,0 +1,551 @@
+# CI of strata-ui/strata: the checks of AGENTS.md "Before you finish" and the jobs of spec 29.5.
+# Every job skips itself until its code exists (the `detect` job, .github/scripts/detect.sh), so
+# that branches written before a module existed and branches that add it run the same file.
+# Pull request metadata (title, labels, sign-off) is checked in pr-metadata.yml; Miri over the
+# nightly selection, 10-minute fuzzing and the sanitizers also run in nightly.yml.
+#
+# Required status check of the `master` ruleset: `CI result` (it fails when any job failed).
+# Report jobs use `continue-on-error` and never block (docs/rules/git-and-prs.md).
+# Third-party actions are pinned by full commit SHA (docs/rules/security.md), the cargo tools
+# that taiki-e/install-action installs by exact version (docs/rules/dependencies.md).
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Newer runs of the same PR or branch cancel older ones; every push to master runs to the end.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTDOCFLAGS: -D warnings
+  PYRIGHT_VERSION: "1.1.414" # the only place this pin is set (docs/rules/codestyle-python.md)
+
+jobs:
+  detect:
+    name: Detect code
+    runs-on: ubuntu-latest
+    outputs:
+      rules: ${{ steps.detect.outputs.rules }}
+      cargo: ${{ steps.detect.outputs.cargo }}
+      deny: ${{ steps.detect.outputs.deny }}
+      schema: ${{ steps.detect.outputs.schema }}
+      generated: ${{ steps.detect.outputs.generated }}
+      python: ${{ steps.detect.outputs.python }}
+      pytest: ${{ steps.detect.outputs.pytest }}
+      typescript: ${{ steps.detect.outputs.typescript }}
+      typescript_core: ${{ steps.detect.outputs.typescript_core }}
+      python_core: ${{ steps.detect.outputs.python_core }}
+      c_ffi: ${{ steps.detect.outputs.c_ffi }}
+      bench: ${{ steps.detect.outputs.bench }}
+      fuzz: ${{ steps.detect.outputs.fuzz }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: detect
+        run: bash .github/scripts/detect.sh
+
+  rules-check:
+    # Synced copies, links, marker comments, unsafe placement, crate lints.
+    name: "Rules: check"
+    needs: detect
+    if: needs.detect.outputs.rules == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python3 .github/scripts/strata_rules.py check
+
+  rules-soft-limits:
+    # Report only: prints warnings and never fails.
+    name: "Rules: soft limits"
+    needs: detect
+    if: needs.detect.outputs.rules == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python3 .github/scripts/strata_rules.py soft-limits
+
+  schema:
+    # Schema tables of the spec up to date (N4).
+    name: Schema
+    needs: detect
+    if: needs.detect.outputs.schema == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11" # minimum for tools/schema_tool.py
+      - run: python3 tools/schema_tool.py verify
+
+  generated:
+    # Generated bindings up to date (N4, spec 23.2): strata-gen regenerates every backend and
+    # fails on any difference.
+    name: Generated code
+    needs: detect
+    if: needs.detect.outputs.generated == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11" # minimum for tools/strata_gen.py (tomllib)
+      - run: python3 tools/strata_gen.py check
+      - name: Deprecation markers (spec 25.3)
+        if: hashFiles('tools/tests/test_deprecations.py') != ''
+        run: >-
+          python3 -c "import sys; sys.path[:0] = ['tools', 'tools/tests']; import test_deprecations;
+          [f() for n, f in vars(test_deprecations).items() if n.startswith('test_')]"
+
+  rust-build:
+    # One job per platform (spec 29.5 step 1): rustfmt, clippy, tests and docs on the toolchain
+    # pinned in rust-toolchain.toml.
+    name: "Rust: build (${{ matrix.os }})"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # the version pinned in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: debug # also restored by `Rust: soft limits` and `C ABI` (key per OS)
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo doc --workspace --all-features --no-deps --locked
+
+  rust-msrv:
+    # Check with the rust-version of the workspace (docs/rules/codestyle-rust.md).
+    name: "Rust: MSRV"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the MSRV toolchain
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          rustup toolchain install "$msrv" --profile minimal
+          echo "MSRV=$msrv" >>"$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: msrv
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: cargo +"$MSRV" check --workspace --all-targets --all-features --locked
+
+  rust-deny:
+    # Licenses, advisories, bans and sources (deny.toml).
+    name: "Rust: cargo-deny"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true' && needs.detect.outputs.deny == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny check
+
+  rust-coverage:
+    # Reports line coverage; the 80 % target is soft and never fails the job (docs/rules/testing.md).
+    name: "Rust: coverage"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: coverage
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-llvm-cov@0.9.3
+      - run: cargo llvm-cov --workspace --all-features --locked --summary-only
+
+  rust-soft-limits:
+    # Function length report, never blocks.
+    name: "Rust: soft limits"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: debug # saved by `Rust: build` on master
+          save-if: false
+      - run: cargo clippy --workspace --all-targets --locked -- -W clippy::too_many_lines
+
+  rust-miri:
+    # Miri on the parser and the FFI module in every run (docs/rules/security.md, N5). Miri
+    # isolation forbids the file system tests, so only these modules run here.
+    name: "Rust: Miri"
+    needs: detect
+    if: needs.detect.outputs.cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned nightly with Miri
+        run: |
+          nightly=$(cat .github/nightly-toolchain)
+          rustup toolchain install "$nightly" --profile minimal --component miri,rust-src
+          echo "NIGHTLY=$nightly" >>"$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: miri
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - run: 'cargo +"$NIGHTLY" miri test --locked -p strata-core --lib -- ffi:: parser::'
+
+  rust-fuzz:
+    # Every cargo-fuzz target for 60 seconds; nightly.yml runs them for 10 minutes.
+    name: "Rust: fuzz"
+    needs: detect
+    if: needs.detect.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned nightly
+        run: |
+          nightly=$(cat .github/nightly-toolchain)
+          rustup toolchain install "$nightly" --profile minimal
+          echo "NIGHTLY=$nightly" >>"$GITHUB_ENV"
+      - name: List the fuzz workspaces
+        id: fuzz-dirs
+        # Every fuzz directory is its own workspace that builds into <fuzz dir>/target.
+        run: |
+          {
+            echo "workspaces<<EOF"
+            echo ". -> target"
+            git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname | sed 's#$# -> target#'
+            echo "EOF"
+          } >>"$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: fuzz
+          workspaces: ${{ steps.fuzz-dirs.outputs.workspaces }}
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-fuzz@0.13.2
+      - run: bash .github/scripts/run_fuzz.sh
+        env:
+          FUZZ_SECONDS: 60
+
+  c-ffi:
+    # The C test program of the C interface (spec 29.5 step 6): strata.h against the built core,
+    # compiled with gcc -Wall -Wextra -Werror; every schema ID comes from the schema (N3).
+    name: C ABI
+    needs: detect
+    if: needs.detect.outputs.c_ffi == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: debug # saved by `Rust: build` on master
+          save-if: false
+      - run: cargo build -p strata-core --locked
+      - run: python3 core/tests/c/run.py --library target/debug/libstrata.so
+
+  python-core:
+    # The Python binding against the built core (spec 29.5 step 14): layer 0 through the C ABI,
+    # layer 2 (components, keyed diffing, queries, run_async), both over strata-host (spec 20),
+    # the counter example clicking its button headless, and a short run of the proof benchmark
+    # (a smoke test: hosted runners are no reference machine, spec 27.2). Test modules, examples
+    # and tool crates that do not exist yet are skipped.
+    name: "Python: core"
+    needs: detect
+    if: needs.detect.outputs.python_core == 'true' && needs.detect.outputs.cargo == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release # also restored by `Benchmarks (report)`
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Build the core and the tools that exist
+        run: |
+          packages=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
+          import json, sys
+          wanted = ["strata-core", "strata-host", "strata-replay", "strata-mcp"]
+          names = {p["name"] for p in json.load(sys.stdin)["packages"]}
+          print(" ".join(f"-p {n}" for n in wanted if n in names))')
+          cargo build --release --locked $packages
+          release="$PWD/target/release"
+          echo "STRATA_LIBRARY=$release/libstrata.so" >>"$GITHUB_ENV"
+          for tool in host replay mcp; do
+            if [ -f "$release/strata-$tool" ]; then
+              echo "STRATA_${tool^^}=$release/strata-$tool" >>"$GITHUB_ENV"
+            fi
+          done
+      - name: Binding tests
+        run: |
+          run_tests() {
+            if [ ! -f "bindings/python/tests/$1.py" ]; then
+              echo "skip $1 (not in this branch)"
+              return 0
+            fi
+            python3 - "$@" <<'EOF'
+          import sys
+
+          sys.path[:0] = ["bindings/python", "bindings/python/tests"]
+          module = __import__(sys.argv[1])
+          names = sys.argv[2:] or [n for n in vars(module) if n.startswith("test_")]
+          for name in names:
+              test = getattr(module, name, None)
+              if test is None:
+                  # TODO(#2): drop this function-level skip once the migrated stack has landed.
+                  print(f"::warning::skip {sys.argv[1]}.{name} (not in this branch)")
+                  continue
+              print(f"run {sys.argv[1]}.{name}")
+              test()
+          EOF
+          }
+          run_tests test_ffi test_hello_through_the_c_abi
+          run_tests test_ui
+          run_tests test_transport
+          run_tests test_record \
+            test_a_recording_hides_passwords_and_replays_without_the_files \
+            test_a_trace_shows_the_frame_stages
+          run_tests test_agent \
+            test_an_agent_reads_the_tree_and_presses_a_button \
+            test_strata_mcp_operates_the_app \
+            test_mixed_access_refuses_when_nobody_can_be_asked
+      - name: Counter example
+        if: hashFiles('examples/python/counter.py') != ''
+        run: python3 examples/python/counter.py --auto 3
+      - name: Proof benchmark (smoke test)
+        if: hashFiles('bench/python_10k_animate.py') != ''
+        run: python3 bench/python_10k_animate.py --frames 30
+
+  bench:
+    # The benchmarks of spec 27.2 in bench/. Reports only: hosted runners are no reference
+    # machine, so the job never fails the run yet.
+    # Planned: the 5 % regression gate of spec 27.2; it needs the reference machine and a stored
+    # baseline (docs/rules/performance.md, "Measuring").
+    name: Benchmarks (report)
+    needs: detect
+    if: needs.detect.outputs.bench == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release # saved by `Python: core` on master
+          save-if: false
+      - run: cargo bench -p strata-ui --bench strata_bench --locked -- --runs 10
+      - name: Python binding write rate
+        if: hashFiles('bench/python_binding_write_rate.py') != ''
+        run: python3 bench/python_binding_write_rate.py
+
+  python-lint:
+    # ruff format, ruff lint and pyright strict (docs/rules/codestyle-python.md).
+    name: "Python: lint"
+    needs: detect
+    if: needs.detect.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the pinned ruff and pyright
+        # The ruff pin is `required-version` in ruff.toml (satellites: .strata/ruff.toml).
+        run: |
+          ruff_spec=$(python3 - <<'EOF'
+          import pathlib
+          import tomllib
+
+          for name in ("ruff.toml", ".strata/ruff.toml"):
+              path = pathlib.Path(name)
+              if path.is_file():
+                  data = tomllib.loads(path.read_text(encoding="utf-8"))
+                  if "required-version" in data:
+                      print(data["required-version"])
+                      break
+          EOF
+          )
+          python3 -m pip install "ruff${ruff_spec}" "pyright==${PYRIGHT_VERSION}"
+      - run: ruff format --check .
+      - run: ruff check --output-format=github .
+      - run: pyright
+
+  python-test:
+    name: "Python: test (${{ matrix.python }})"
+    needs: detect
+    if: needs.detect.outputs.pytest == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest
+      - run: python -m pytest
+
+  prettier:
+    # Prettier for every text format it knows (docs/rules/codestyle-typescript.md).
+    name: Prettier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install prettier --check .
+
+  typescript-lint:
+    # ESLint and tsc for every tsconfig.json (docs/rules/codestyle-typescript.md).
+    name: "TypeScript: lint"
+    needs: detect
+    if: needs.detect.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx --no-install eslint --max-warnings 0 .
+      - name: tsc
+        run: |
+          for project in $(git ls-files '*tsconfig.json'); do
+            npx --no-install tsc -p "$project" --noEmit
+          done
+
+  typescript-core:
+    # The TypeScript binding (spec 23.6): conformance vectors of writer/ and reader/, framing and
+    # query matching; the strata-host test needs a built host and skips itself here.
+    name: "TypeScript: core"
+    needs: detect
+    if: needs.detect.outputs.typescript_core == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - working-directory: bindings/typescript
+        run: |
+          npx --no-install tsc -p .
+          node --test tests/
+
+  result:
+    # The one required status check: fails when any job above failed or was cancelled. Skipped
+    # jobs (code that does not exist yet) do not fail it; the report jobs (soft limits,
+    # benchmarks) are not listed.
+    name: CI result
+    if: always()
+    needs:
+      - detect
+      - rules-check
+      - schema
+      - generated
+      - rust-build
+      - rust-msrv
+      - rust-deny
+      - rust-coverage
+      - rust-miri
+      - rust-fuzz
+      - c-ffi
+      - python-core
+      - python-lint
+      - python-test
+      - prettier
+      - typescript-lint
+      - typescript-core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the job results
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$FAILED" = "true" ]; then
+            echo "::error::at least one CI job failed or was cancelled"
+            exit 1
+          fi
+          echo "all CI jobs passed or skipped themselves"

@@ -5,16 +5,16 @@ Run from the repository root. Settings live in `.strata-rules.toml`; the rules b
 each check are listed in docs/rules/README.md ("Checks without a dedicated tool").
 
 Usage:
-    python3 .gitlab/scripts/strata_rules.py check [--source DIR]
-    python3 .gitlab/scripts/strata_rules.py sync [--source DIR]
-    python3 .gitlab/scripts/strata_rules.py mr [--base SHA] [--head SHA] [--title T] [--labels A,B]
-    python3 .gitlab/scripts/strata_rules.py soft-limits
+    python3 .github/scripts/strata_rules.py check [--source DIR]
+    python3 .github/scripts/strata_rules.py sync [--source DIR]
+    python3 .github/scripts/strata_rules.py pr [--base SHA] [--head SHA] [--title T] [--labels A,B]
+    python3 .github/scripts/strata_rules.py soft-limits
 
 `--source` is the directory that holds the canonical rule files: the repository itself
-in `strata`, a checkout of `strata/strata` (CANONICAL_URL) at the pinned ref in satellite
-repositories. `mr` reads the merge request from the predefined GitLab CI variables
-(CI_MERGE_REQUEST_DIFF_BASE_SHA, CI_MERGE_REQUEST_SOURCE_BRANCH_SHA or CI_COMMIT_SHA,
-CI_MERGE_REQUEST_TITLE, CI_MERGE_REQUEST_LABELS) unless the options are given.
+in `strata`, a checkout of `strata-ui/strata` (CANONICAL_URL) at the pinned ref in satellite
+repositories. `pr` (alias `mr`) reads the pull request from the GitHub Actions event payload
+(GITHUB_EVENT_PATH of a `pull_request` event) and, for the archived
+GitLab setup, from the predefined CI_MERGE_REQUEST_* variables, unless the options are given.
 Requires Python 3.11 or newer and no third-party packages.
 """
 
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import os
 import re
 import shutil
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import cast
 
 MANIFEST = Path(".strata-rules.toml")
-CANONICAL_URL = "https://code.moddingforge.com/strata/strata.git"
+CANONICAL_URL = "https://github.com/strata-ui/strata.git"
 CODE_SUFFIXES = frozenset(
     {".rs", ".py", ".pyi", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".kdl", ".wgsl", ".c", ".h"}
     | {".toml", ".yml", ".yaml"}
@@ -48,9 +49,14 @@ UNSAFE_ALLOW_RE = re.compile(r"#!?\[\s*(allow|expect)\s*\([^\]]*\bunsafe_code\b"
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(\([a-z0-9,-]+\))?(?P<bang>!)?: ")
-# Authors exempt from the DCO check: GitLab project and group access token bots
-# (`project_<id>_bot_<suffix>@noreply.<host>`). `[mr] bot_emails` adds patterns.
-BOT_EMAIL_RE = re.compile(r"^(project|group)_\d+_bot(_\w+)?@noreply\.")
+# Authors exempt from the DCO check: GitHub Apps and bots such as Dependabot and
+# github-actions (`<id>+<name>[bot]@users.noreply.github.com`) and the GitLab project and group
+# access token bots of the archived GitLab setup. `[mr] bot_emails` adds patterns.
+BOT_EMAIL_RE = re.compile(
+    r"(\[bot\]@users\.noreply\.github\.com$)|(^(project|group)_\d+_bot(_\w+)?@noreply\.)"
+)
+HARDWARE_BACKLOG = "Hardware verification backlog"
+LEVELS = frozenset({"error", "warning"})
 EM_DASH = chr(0x2014)  # written as a code point so this file passes its own check
 SOFT_FILE_LINES = 500
 SOFT_FUNCTION_LINES = 60
@@ -81,6 +87,8 @@ class Config:
     conformance_required_for: tuple[str, ...]
     conformance_dir: str
     bot_emails: tuple[str, ...] = ()
+    signoff_level: str = "error"
+    hardware_level: str = "error"
 
 
 @dataclass(frozen=True)
@@ -93,8 +101,15 @@ class Finding:
     level: str = "error"
 
     def render(self) -> str:
-        """Format the finding as `path:line: level: message` (also in the GitLab job log)."""
+        """Format the finding as `path:line: level: message`."""
         return f"{self.path}:{self.line}: {self.level}: {self.message}"
+
+    def annotation(self) -> str:
+        """Format the finding as a GitHub Actions workflow command (shown on the PR diff)."""
+        message = self.message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        if self.line > 0:
+            return f"::{self.level} file={self.path},line={self.line}::{message}"
+        return f"::{self.level}::{message}"
 
 
 def _table(data: dict[str, object], key: str) -> dict[str, object]:
@@ -111,6 +126,14 @@ def _strings(data: dict[str, object], key: str) -> tuple[str, ...]:
         msg = f"{key} must be a list of strings"
         raise ConfigError(msg)
     return tuple(cast("list[str]", value))
+
+
+def _level(data: dict[str, object], key: str) -> str:
+    value = data.get(key, "error")
+    if value not in LEVELS:
+        msg = f"{key} must be one of {sorted(LEVELS)}"
+        raise ConfigError(msg)
+    return str(value)
 
 
 def load_config(path: Path = MANIFEST) -> Config:
@@ -143,6 +166,8 @@ def load_config(path: Path = MANIFEST) -> Config:
         conformance_required_for=_strings(mr, "conformance_required_for"),
         conformance_dir=str(mr.get("conformance_dir", "conformance/")),
         bot_emails=_strings(mr, "bot_emails"),
+        signoff_level=_level(mr, "signoff_level"),
+        hardware_level=_level(mr, "hardware_level"),
     )
 
 
@@ -216,7 +241,7 @@ def check_sync(cfg: Config, source: Path, *, write: bool) -> list[Finding]:
             expected = dst_text[: dst_span[0]] + block + dst_text[dst_span[1] :]
         if expected != dst_text:
             if write:
-                dst.write_text(expected, encoding="utf-8")
+                dst.write_text(expected, encoding="utf-8", newline="\n")
             else:
                 findings.append(
                     Finding(entry.target, 1, f"sync: differs from {entry.source}; run `sync`")
@@ -236,13 +261,19 @@ def _strip_code(text: str) -> list[str]:
 
 
 def anchors(path: Path) -> set[str]:
-    """GitLab heading anchors of a Markdown file (runs of hyphens collapse to one)."""
+    """GitHub heading anchors of a Markdown file.
+
+    Runs of hyphens are kept as GitHub renders them; GitLab collapsed them, and both spellings
+    are accepted while documents written for GitLab are still being rebased.
+    """
     seen: dict[str, int] = {}
     for line in _strip_code(path.read_text(encoding="utf-8")):
         match = HEADING_RE.match(line)
         if match:
             slug = re.sub(r"[^\w\- ]", "", match.group(1).lower()).replace(" ", "-")
-            slug = re.sub(r"-{2,}", "-", slug)
+            collapsed = re.sub(r"-{2,}", "-", slug)
+            if collapsed != slug:
+                seen[collapsed] = seen.get(collapsed, -1) + 1
             seen[slug] = seen.get(slug, -1) + 1
     result: set[str] = set()
     for slug, count in seen.items():
@@ -318,7 +349,7 @@ def _git(*args: str) -> str:
 
 
 def check_mr(cfg: Config, base: str, head: str, title: str, labels: set[str]) -> list[Finding]:
-    """Merge request rules from docs/rules/git-and-prs.md and docs/rules/testing.md."""
+    """Pull request rules from docs/rules/git-and-prs.md and docs/rules/testing.md."""
     findings: list[Finding] = []
     commits = _git("rev-list", "--no-merges", f"{base}..{head}").split()
     messages: list[str] = []
@@ -329,7 +360,8 @@ def check_mr(cfg: Config, base: str, head: str, title: str, labels: set[str]) ->
             re.search(pattern, author) for pattern in cfg.bot_emails
         )
         if not is_bot and not re.search(r"^Signed-off-by: .+ <.+>$", message, re.MULTILINE):
-            findings.append(Finding("MR", 0, f"commit {sha[:10]} lacks a DCO `Signed-off-by` line"))
+            text = f"commit {sha[:10]} lacks a DCO `Signed-off-by` line"
+            findings.append(Finding("PR", 0, text, cfg.signoff_level))
     match = TITLE_RE.match(title)
     if (
         match
@@ -337,25 +369,29 @@ def check_mr(cfg: Config, base: str, head: str, title: str, labels: set[str]) ->
         and not any(re.search(r"^BREAKING CHANGE: ", m, re.MULTILINE) for m in messages)
     ):
         findings.append(
-            Finding("MR", 0, "title has `!` but no commit has a `BREAKING CHANGE:` footer")
+            Finding("PR", 0, "title has `!` but no commit has a `BREAKING CHANGE:` footer")
         )
     changed = [Path(p) for p in _git("diff", "--name-only", f"{base}...{head}").split()]
     if any(_under(p, cfg.rules_paths) for p in changed) and "rules" not in labels:
-        findings.append(Finding("MR", 0, "rule files changed: add the `rules` label"))
+        findings.append(Finding("PR", 0, "rule files changed: add the `rules` label"))
     if "needs-hardware-verification" in labels:
-        findings.append(
-            Finding(
-                "MR",
-                0,
+        if cfg.hardware_level == "error":
+            text = (
                 "label `needs-hardware-verification`: waiting for manual hardware verification "
-                "(testing.md); a maintainer removes the label, then re-runs the pipeline",
+                "(testing.md); a maintainer removes the label, then re-runs the checks"
             )
-        )
+        else:
+            text = (
+                "label `needs-hardware-verification`: list the spec 27.3 items of this PR in the "
+                f"issue '{HARDWARE_BACKLOG}' (migration exception, git-and-prs.md); "
+                "merging is not blocked"
+            )
+        findings.append(Finding("PR", 0, text, cfg.hardware_level))
     needs_conformance = match is not None and match["type"] in {"feat", "fix"}
     if needs_conformance and any(_under(p, cfg.conformance_required_for) for p in changed):
         touched = any(_under(p, (cfg.conformance_dir,)) for p in changed)
         if not touched and "no-conformance-change" not in labels:
-            findings.append(Finding("MR", 0, "behavior change without conformance test (N8)"))
+            findings.append(Finding("PR", 0, "behavior change without conformance test (N8)"))
     return findings
 
 
@@ -379,6 +415,24 @@ def soft_limits(files: list[Path]) -> list[Finding]:
     return findings
 
 
+def github_pull_request() -> dict[str, str]:
+    """Base, head, title and labels of the pull request in the GitHub Actions event payload."""
+    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if os.environ.get("GITHUB_EVENT_NAME", "") != "pull_request" or not path:
+        return {}
+    event = cast("dict[str, object]", json.loads(Path(path).read_text(encoding="utf-8")))
+    pr = cast("dict[str, object]", event.get("pull_request") or {})
+    base = cast("dict[str, object]", pr.get("base") or {})
+    head = cast("dict[str, object]", pr.get("head") or {})
+    labels = cast("list[dict[str, object]]", pr.get("labels") or [])
+    return {
+        "base": str(base.get("sha", "")),
+        "head": str(head.get("sha", "")),
+        "title": str(pr.get("title", "")),
+        "labels": ",".join(str(label.get("name", "")) for label in labels),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; returns the process exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
@@ -386,12 +440,15 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("check", "sync"):
         sub.add_parser(name).add_argument("--source", type=Path, default=Path())
     env = os.environ.get
-    mr = sub.add_parser("mr")
-    mr.add_argument("--base", default=env("CI_MERGE_REQUEST_DIFF_BASE_SHA", ""))
+    github = github_pull_request()
+    pr = sub.add_parser("pr", aliases=["mr"])
+    pr.add_argument(
+        "--base", default=github.get("base") or env("CI_MERGE_REQUEST_DIFF_BASE_SHA", "")
+    )
     head = env("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA") or env("CI_COMMIT_SHA", "")
-    mr.add_argument("--head", default=head)  # source branch tip, also in merged results pipelines
-    mr.add_argument("--title", default=env("CI_MERGE_REQUEST_TITLE", ""))
-    mr.add_argument("--labels", default=env("CI_MERGE_REQUEST_LABELS", ""))
+    pr.add_argument("--head", default=github.get("head") or head)  # branch tip, not a merge ref
+    pr.add_argument("--title", default=github.get("title") or env("CI_MERGE_REQUEST_TITLE", ""))
+    pr.add_argument("--labels", default=github.get("labels") or env("CI_MERGE_REQUEST_LABELS", ""))
     sub.add_parser("soft-limits")
     args = parser.parse_args(argv)
     try:
@@ -404,10 +461,10 @@ def main(argv: list[str] | None = None) -> int:
         for finding in soft_limits(files):
             print(finding.render())
         return 0
-    if args.command == "mr":
+    if args.command in {"pr", "mr"}:
         if not (args.base and args.head and args.title):
             print(
-                "error: pass --base, --head and --title outside merge request pipelines",
+                "error: pass --base, --head and --title outside pull request workflows",
                 file=sys.stderr,
             )
             return 2
@@ -420,8 +477,9 @@ def main(argv: list[str] | None = None) -> int:
             findings += (
                 check_links(cfg, files) + check_text_rules(cfg, files) + check_crate_lints(files)
             )
+    annotate = os.environ.get("GITHUB_ACTIONS") == "true"
     for finding in findings:
-        print(finding.render())
+        print(finding.annotation() if annotate else finding.render())
     return 1 if any(finding.level == "error" for finding in findings) else 0
 
 

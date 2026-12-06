@@ -7,7 +7,7 @@ Scope: organisation-wide.
 
 ## Adding a dependency
 
-- **Justify every new runtime dependency** in the MR: what it does, why the standard library or an existing dependency is not enough, its maintenance health (activity, maintainers, release history), and what it pulls in transitively. _Enforced by: review._
+- **Justify every new runtime dependency** in the PR: what it does, why the standard library or an existing dependency is not enough, its maintenance health (activity, maintainers, release history), and what it pulls in transitively. _Enforced by: review._
 - **Prefer what spec 01.3 names.** The core uses the building blocks listed there (winit, Taffy, Parley, Vello, AccessKit, ...); alternatives need an RFC. They stay behind internal interfaces ([architecture.md](architecture.md#dependency-direction-in-the-core)). _Enforced by: review._
 - **Memory-safe decoders** for untrusted data: images, fonts and SVG are decoded with safe Rust libraries (spec 26.2). _Enforced by: review._
 - **Tools are dev dependencies** and never ship in a released artifact. _Enforced by: review of manifests._
@@ -21,7 +21,7 @@ Scope: organisation-wide.
 - **Lockfiles are committed** (`Cargo.lock`, `package-lock.json`, and the Python lockfile once bindings exist) and CI installs exactly from them (`--locked`, `npm ci`). Why: reproducible builds (spec 26.4). _Enforced by: CI flags._
 - **Ranges in manifests, exact pins for formatters.** Manifests use caret ranges; tools whose output must not drift are pinned exactly: Rust toolchain ([rust-toolchain.toml](../../rust-toolchain.toml)), ruff (`required-version`), Prettier (exact version). _Enforced by: rustup, ruff, review of `package.json`._
 - **Known vulnerabilities fail CI.** _Enforced by: cargo-deny `advisories` (RustSec) in every run; npm and PyPI: vulnerability alerts of the dependency bot._
-- **Regular updates.** A dependency bot (proposal: Renovate running on the GitLab instance, weekly, grouped per ecosystem) proposes updates; security updates are merged first. _Enforced by: bot configuration (to be added with the first lockfile)._
+- **Regular updates.** A dependency bot (Dependabot, weekly, grouped per ecosystem: Cargo, npm, GitHub Actions) proposes updates; security updates are merged first. _Enforced by: [.github/dependabot.yml](../../.github/dependabot.yml), Dependabot security updates (repository setting)._
 - **One version per crate where possible.** Duplicate versions in the dependency tree are reported. _Enforced by: cargo-deny `bans` (`multiple-versions = "warn"`)._
-- **CI inputs are pinned.** `include: project` names a full commit SHA, and CI images are pinned by digest with the tag in a comment. Why: tags and branches can be moved. _Enforced by: review (the current CI files use image tags until digests are resolved, see the notes in their headers)._
-- **Remove what is unused** in the MR that stops using it. _Enforced by: review (proposal: cargo-machete in CI)._
+- **CI inputs are pinned.** Actions and reusable workflows are referenced by full commit SHA with the version in a comment, and container images, where a job uses one, by digest. Why: tags and branches can be moved. _Enforced by: review, Dependabot (`github-actions`)._
+- **Remove what is unused** in the PR that stops using it. _Enforced by: review (proposal: cargo-machete in CI)._

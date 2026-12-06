@@ -1,0 +1,18 @@
+# PR metadata check for Strata satellite repositories: copy to `.github/workflows/pr-metadata.yml`
+# next to strata-ci.yml and replace STRATA_COMMIT with the same full commit SHA; the weekly rules
+# bump in ci.yml moves it. Kept apart from ci.yml so that editing a title or a label re-runs only
+# this check. Required status check of the `master` ruleset: `PR metadata / PR metadata`.
+
+name: PR metadata
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-metadata:
+    name: PR metadata
+    uses: strata-ui/strata/.github/workflows/pr-metadata.yml@STRATA_COMMIT

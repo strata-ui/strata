@@ -1,6 +1,6 @@
 # Ruff (formatter and linter). Canonical for all Strata repositories.
 # Rules: docs/rules/codestyle-python.md. Satellites sync this file (docs/rules/repositories.md).
-# Changing this file changes a rule: open the MR with the `rules` label.
+# Changing this file changes a rule: open the PR with the `rules` label.
 
 required-version = "==0.16.9"
 target-version = "py310" # minimum CPython of the bindings (spec 23.6)

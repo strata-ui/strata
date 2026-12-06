@@ -1,0 +1,67 @@
+# Pull request rules: Conventional Commit title, DCO sign-off, breaking-change footer, labels and
+# conformance tests (docs/rules/git-and-prs.md, docs/rules/testing.md). Runs again when the title
+# or the labels change. Required status check of the `master` ruleset: `PR metadata`.
+#
+# Satellites call this file as a reusable workflow at their pinned commit:
+#   uses: strata-ui/strata/.github/workflows/pr-metadata.yml@<canonical_ref>
+# It then checks out strata-ui/strata at the `canonical_ref` of their .strata-rules.toml for the
+# rule script.
+#
+# Migration exceptions of 2026-12-06 (git-and-prs.md): a missing sign-off and the label
+# `needs-hardware-verification` are reported as warnings (`signoff_level`, `hardware_level` in
+# .strata-rules.toml) and do not fail the check.
+
+name: PR metadata
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled, ready_for_review]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-metadata-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  metadata:
+    name: PR metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole PR history, for sign-off and diff checks
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Find the canonical rule files
+        # This checkout in strata ("local"), else strata-ui/strata at the pinned canonical_ref.
+        run: |
+          ref=$(python3 -c 'import tomllib; print(tomllib.load(open(".strata-rules.toml", "rb"))["canonical_ref"])')
+          if [ "$ref" = "local" ]; then
+            echo "STRATA_SOURCE=." >>"$GITHUB_ENV"
+          else
+            git clone --quiet --filter=blob:none https://github.com/strata-ui/strata.git .strata-canonical
+            git -C .strata-canonical checkout --quiet "$ref"
+            echo "STRATA_SOURCE=.strata-canonical" >>"$GITHUB_ENV"
+          fi
+      - name: Install commitlint
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+          elif [ -f package.json ]; then npm install --no-audit --no-fund
+          else npm install --no-save --no-audit --no-fund @commitlint/cli @commitlint/config-conventional
+          fi
+      - name: Title follows Conventional Commits
+        # Untrusted values only through the environment (docs/rules/security.md).
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | npx --no-install commitlint --verbose
+      - name: Sign-off, breaking-change footer, labels, conformance
+        # Reads base, head, title and labels from the event payload (GITHUB_EVENT_PATH).
+        run: python3 "$STRATA_SOURCE/.github/scripts/strata_rules.py" pr

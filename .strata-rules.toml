@@ -1,4 +1,4 @@
-# Rule sync and repository checks, read by .gitlab/scripts/strata_rules.py.
+# Rule sync and repository checks, read by .github/scripts/strata_rules.py.
 # Format and purpose: docs/rules/repositories.md "Sync mechanism".
 
 # Commit of strata/strata whose canonical rule files this repository mirrors.
@@ -7,15 +7,13 @@ canonical_ref = "local"
 
 [checks]
 unsafe_allowed = ["core/src/ffi", "core/src/platform"] # N5
-english_docs = [".gitlab", "AGENTS.md", "CLAUDE.md", "docs", "templates"]
+english_docs = [".github", "AGENTS.md", "CLAUDE.md", "docs", "templates"]
 
 [mr]
 # Changes to these paths are rule changes and need the `rules` label (docs/rules/README.md).
 rules_paths = [
   ".editorconfig",
-  ".gitlab/ci",
-  ".gitlab/merge_request_templates",
-  ".gitlab/scripts",
+  ".github",
   ".prettierrc.json",
   ".strata-rules.toml",
   "AGENTS.md",
@@ -32,9 +30,14 @@ rules_paths = [
   "templates",
   "tsconfig.base.json",
 ]
-# `feat` and `fix` merge requests touching these paths need a conformance change (N8).
+# `feat` and `fix` pull requests touching these paths need a conformance change (N8).
 conformance_required_for = ["bindings", "core", "host"]
 conformance_dir = "conformance"
+# Migration exceptions of 2026-12-06 (docs/rules/git-and-prs.md): a missing DCO sign-off is a
+# warning until 1.0, and `needs-hardware-verification` points to the hardware backlog issue
+# instead of blocking the merge. Set both back to "error" to restore the strict rules.
+signoff_level = "warning"
+hardware_level = "warning"
 
 # Copies inside this repository. Satellites list their own copies (templates/satellite-repo/).
 [[sync]]
@@ -58,5 +61,5 @@ target = "templates/satellite-repo/CLAUDE.md"
 [[sync]]
 mode = "block"
 name = "org-checklist"
-source = ".gitlab/merge_request_templates/Default.md"
-target = "templates/org-gitlab/.gitlab/merge_request_templates/Default.md"
+source = ".github/pull_request_template.md"
+target = "templates/org-github/.github/pull_request_template.md"

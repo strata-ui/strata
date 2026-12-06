@@ -1,5 +1,5 @@
 {
-  "include": ["bindings/python", "conformance", "examples", "tools", ".gitlab/scripts"],
+  "include": ["bindings/python", "conformance", "examples", "tools", ".github/scripts"],
   "exclude": ["**/node_modules", "**/__pycache__", "**/.venv", "**/target"],
   "pythonVersion": "3.10",
   "typeCheckingMode": "strict",
@@ -16,7 +16,7 @@
       "pythonVersion": "3.11"
     },
     {
-      "root": ".gitlab/scripts",
+      "root": ".github/scripts",
       "pythonVersion": "3.11"
     },
     {

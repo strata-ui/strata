@@ -1,0 +1,6 @@
+{
+  "name": "Strata satellite PR metadata",
+  "description": "Checks the title, labels and sign-off of a pull request in a Strata satellite repository.",
+  "iconName": "octicon checklist",
+  "categories": ["Rust", "Python", "TypeScript"]
+}

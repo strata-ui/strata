@@ -7,12 +7,12 @@ Scope: organisation-wide. The schema changes only in `strata`; the generated-cod
 
 ## Changing the schema
 
-1. **RFC first.** Every schema change needs an accepted RFC in `spec/rfcs/` (spec 29.3). _Enforced by: review; the MR links the RFC._
+1. **RFC first.** Every schema change needs an accepted RFC in `spec/rfcs/` (spec 29.3). _Enforced by: review; the PR links the RFC._
 2. **Edit** `schema/strata.schema.toml`.
 3. **Regenerate the spec tables** with `python3 tools/schema_tool.py render` and commit them. _Enforced by: `schema_tool.py verify` in CI._
 4. **Regenerate the bindings** with `strata-gen` (spec 23.2) and commit the output. _Enforced by: the `generated` CI job (regenerates and fails on any diff)._
-5. **Update in the same MR** the spec prose, the decision log (spec 01.4) and the conformance tests (spec 29.3, N8). _Enforced by: review, `strata_rules.py mr`._
-6. **Version it.** Before 1.0 every change bumps the draft number of `schema_version` (spec 25.4); after 1.0 the compatibility rules of spec 25.1 decide between minor and major, and incompatible changes are breaking commits ([git-and-prs.md](git-and-prs.md#commits-and-mr-titles)). _Enforced by: review._
+5. **Update in the same PR** the spec prose, the decision log (spec 01.4) and the conformance tests (spec 29.3, N8). _Enforced by: review, `strata_rules.py pr`._
+6. **Version it.** Before 1.0 every change bumps the draft number of `schema_version` (spec 25.4); after 1.0 the compatibility rules of spec 25.1 decide between minor and major, and incompatible changes are breaking commits ([git-and-prs.md](git-and-prs.md#commits-and-pr-titles)). _Enforced by: review._
 
 ## Generated code
 
@@ -26,4 +26,4 @@ Scope: organisation-wide. The schema changes only in `strata`; the generated-cod
 
 ## Binding repositories outside `strata`
 
-- **Pin, do not fork.** Satellite bindings pin a released schema version and the matching `strata-gen` version and regenerate in the MR that bumps them; they never modify the schema locally. _Enforced by: their `generated` CI job, review._
+- **Pin, do not fork.** Satellite bindings pin a released schema version and the matching `strata-gen` version and regenerate in the PR that bumps them; they never modify the schema locally. _Enforced by: their `generated` CI job, review._

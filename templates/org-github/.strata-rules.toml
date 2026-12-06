@@ -1,0 +1,19 @@
+# Rule sync for the organisation repository `strata-ui/.github` (docs/rules/repositories.md in strata).
+canonical_ref = "0000000000000000000000000000000000000000"
+
+[checks]
+unsafe_allowed = []
+english_docs = ["."]
+
+[mr]
+rules_paths = ["."] # everything here is organisation-wide
+conformance_required_for = []
+conformance_dir = "conformance"
+signoff_level = "warning" # migration exception until 1.0 (git-and-prs.md)
+hardware_level = "warning" # migration exception (git-and-prs.md)
+
+[[sync]]
+mode = "block"
+name = "org-checklist"
+source = ".github/pull_request_template.md"
+target = ".github/pull_request_template.md"

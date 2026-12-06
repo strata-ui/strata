@@ -1,6 +1,6 @@
 // ESLint flat config. Canonical for all Strata repositories.
 // Rules: docs/rules/codestyle-typescript.md. Formatting belongs to Prettier, so no style rules here.
-// Changing this file changes a rule: open the MR with the `rules` label.
+// Changing this file changes a rule: open the PR with the `rules` label.
 // Satellites import a synced copy from .strata/ and set their own `tsconfigRootDir`.
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
