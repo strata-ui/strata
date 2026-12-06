@@ -21,6 +21,8 @@ pub(super) struct Loader {
     /// `None` = decode in the calling thread (headless).
     worker: Option<Worker>,
     waker: Waker,
+    /// Jobs sent to the worker whose results were not taken yet.
+    in_flight: std::sync::atomic::AtomicUsize,
 }
 
 struct Worker {
@@ -146,6 +148,7 @@ impl Loader {
             root,
             worker,
             waker,
+            in_flight: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -159,8 +162,9 @@ impl Loader {
                         Some(tx) => tx.send(job).map_err(|mpsc::SendError(job)| job),
                         None => Err(job),
                     };
-                    if let Err(job) = sent {
-                        now.push(run(self.root.as_deref(), &job));
+                    match sent {
+                        Ok(()) => drop(self.in_flight.fetch_add(1, Ordering::AcqRel)),
+                        Err(job) => now.push(run(self.root.as_deref(), &job)),
                     }
                 }
                 None => now.push(run(self.root.as_deref(), &job)),
@@ -173,13 +177,25 @@ impl Loader {
 
     /// Results of the worker since the last call.
     pub(super) fn finished(&self) -> Vec<LoadResult> {
-        self.worker.as_ref().map_or_else(Vec::new, |w| {
+        let done: Vec<LoadResult> = self.worker.as_ref().map_or_else(Vec::new, |w| {
             w.done
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(..)
                 .collect()
-        })
+        });
+        // the only thread that takes results: no other change can come in between
+        let left = self
+            .in_flight
+            .load(Ordering::Acquire)
+            .saturating_sub(done.len());
+        self.in_flight.store(left, Ordering::Release);
+        done
+    }
+
+    /// Whether loads are still running (spec 19.1 step 4: an embedded host must call again).
+    pub(super) fn busy(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) > 0
     }
 }
 

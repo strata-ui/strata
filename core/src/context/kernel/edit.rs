@@ -862,6 +862,15 @@ impl Kernel {
         })
     }
 
+    /// The caret (the moving end of the selection) of an input in window coordinates, as
+    /// last laid out.
+    pub(super) fn caret_rect(&self, id: u32) -> Option<[f32; 4]> {
+        let content = self.layout.get().and_then(Option::as_ref)?.content(id)?;
+        let draw = self.input_view(id, content.width)?;
+        let [x, y, w, h] = draw.view.focus?;
+        Some([content.x + x - draw.scroll_x, content.y + y, w, h])
+    }
+
     /// A color property; `None` while it is `system` (spec 07).
     fn color_of(&self, slot: Slot, id: u16) -> Option<[f32; 4]> {
         let words = match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {

@@ -299,6 +299,8 @@ impl Kernel {
         }
         // TEXT_CHANGED, SELECTION_CHANGED and SUBMIT of this frame (spec 12.7)
         self.input_events();
+        // spec 19.2: the caret for the host's IME window
+        self.report_ime_carets();
         // SCROLL_INTO_VIEW needs this frame's rectangles; what it moves is laid out at once
         if self.reveal_after_layout() && self.layout_dirty.any() {
             self.run_layout();
