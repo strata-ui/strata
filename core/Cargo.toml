@@ -16,6 +16,7 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
 fearless_simd.workspace = true
+fontique.workspace = true
 glifo.workspace = true
 parley.workspace = true
 stacker.workspace = true
