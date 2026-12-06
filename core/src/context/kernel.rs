@@ -570,9 +570,15 @@ impl Kernel {
             if self.shell_concerns(record.opcode, record.node) {
                 self.shell_touched();
             }
-            if let Err(d) = self.command(batch, record, &mut st, index) {
-                self.report(&mut st, index, record.opcode, &d);
-            } else if lint_pass::changes_node(record.opcode) {
+            // a warning reports a command that still took effect
+            let done = match self.command(batch, record, &mut st, index) {
+                Ok(()) => true,
+                Err(d) => {
+                    self.report(&mut st, index, record.opcode, &d);
+                    d.warning
+                }
+            };
+            if done && lint_pass::changes_node(record.opcode) {
                 // spec 18.6: a node the app changed may be linted again
                 self.lints_forget(record.node);
                 if matches!(record.opcode, opcode::APPEND | opcode::INSERT_BEFORE) {

@@ -2081,4 +2081,50 @@ fn window_icons_of_another_kind_warn_and_show_the_default() {
     let mut b = Buf::new(3);
     b.set(1, prop::ICON, 0, [12, 0, 0, 0]);
     assert!(warnings(&run(&mut k, &b)).is_empty());
+    // svg is an image kind (spec 05.6): no warning, on SET or when it is created
+    let mut b = Buf::new(4);
+    let svg = b.data(b"<svg xmlns='http://www.w3.org/2000/svg'/>");
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        13,
+        resource_kind::SVG,
+        0,
+        [svg[0], svg[1], 0, 0],
+    )
+    .set(1, prop::ICON, 0, [13, 0, 0, 0])
+    .set(1, prop::ICON, 0, [14, 0, 0, 0])
+    .rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        14,
+        resource_kind::SVG,
+        0,
+        [svg[0], svg[1], 0, 0],
+    );
+    assert!(warnings(&run(&mut k, &b)).is_empty());
+}
+
+#[test]
+fn a_set_with_a_warning_lets_the_node_be_linted_again() {
+    use enums::resource_kind;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    let font = b.data(b"not a font");
+    b.create(1, nt::WINDOW).rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        10,
+        resource_kind::FONT,
+        0,
+        [font[0], font[1], 0, 0],
+    );
+    run(&mut k, &b);
+    k.lints.mark_reported(1, 1);
+    // the icon is stored despite its INVALID_VALUE warning: the window changed (spec 18.6)
+    let mut b = Buf::new(2);
+    b.set(1, prop::ICON, 0, [10, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(!k.lints.is_reported(1));
 }

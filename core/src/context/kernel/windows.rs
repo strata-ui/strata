@@ -217,8 +217,8 @@ impl Kernel {
         }
     }
 
-    /// The warning for windows whose `icon` names resource `id`, just created with another
-    /// kind than `image`.
+    /// The warning for windows whose `icon` names resource `id`, just created with a kind
+    /// that is neither `image` nor `svg`.
     pub(super) fn windows_with_icon_check(&self, id: u32) -> Result<(), Diagnostic> {
         let window = self
             .windows
@@ -232,15 +232,17 @@ impl Kernel {
         window.map_or(Ok(()), |w| self.icon_kind_check(*w, id))
     }
 
-    /// The warning for an `icon` of `window` that names resource `id` of another kind than
-    /// `image`: the window keeps the system's default icon.
+    /// The warning for an `icon` of `window` that names resource `id` of a kind that is
+    /// neither `image` nor `svg` (both image kinds, spec 05.6): the window keeps the system's
+    /// default icon.
     pub(super) fn icon_kind_check(&self, window: u32, id: u32) -> Result<(), Diagnostic> {
+        use crate::schema::enums::resource_kind;
         match self.resource_kind(id) {
-            Some(kind) if kind != crate::schema::enums::resource_kind::IMAGE => {
+            Some(kind) if kind != resource_kind::IMAGE && kind != resource_kind::SVG => {
                 let mut d = diag(
                     D::InvalidValue,
                     window,
-                    format!("window {window}: icon {id} is not an image resource"),
+                    format!("window {window}: icon {id} is not an image or svg resource"),
                 );
                 d.warning = true;
                 Err(d)

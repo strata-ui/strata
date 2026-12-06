@@ -383,9 +383,10 @@ fn icon_rgba(icon: &super::shell::Icon) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn attributes(spec: &WindowSpec) -> WindowAttributes {
+    let icon = window_icon(spec.icon.as_ref());
     let mut attrs = Window::default_attributes()
         .with_title(spec.title.clone())
-        .with_window_icon(window_icon(spec.icon.as_ref()))
+        .with_window_icon(icon.clone())
         .with_resizable(spec.resizable)
         .with_min_inner_size(limit(spec.min_size, 0.0).unwrap_or(LogicalSize::new(1.0, 1.0)))
         .with_window_level(level(spec.always_on_top))
@@ -423,6 +424,8 @@ fn attributes(spec: &WindowSpec) -> WindowAttributes {
             spec.kind,
             window_kind::UTILITY | window_kind::SPLASH
         ));
+        // winit's window icon is ICON_SMALL (title bar); taskbar and Alt+Tab show ICON_BIG
+        attrs = attrs.with_taskbar_icon(icon);
     }
     attrs
 }
@@ -837,7 +840,14 @@ impl State {
             w.set_title(&spec.title);
         }
         if has(field::ICON) {
-            w.set_window_icon(window_icon(spec.icon.as_ref()));
+            let icon = window_icon(spec.icon.as_ref());
+            // winit's window icon is ICON_SMALL (title bar); taskbar and Alt+Tab show ICON_BIG
+            #[cfg(target_os = "windows")]
+            {
+                use winit::platform::windows::WindowExtWindows;
+                w.set_taskbar_icon(icon.clone());
+            }
+            w.set_window_icon(icon);
         }
         if has(field::SIZE)
             && let Some(s) = size(spec.size)

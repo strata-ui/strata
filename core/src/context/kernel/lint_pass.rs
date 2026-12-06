@@ -25,6 +25,19 @@ pub(super) struct Lints {
     reported: HashMap<u32, u8>,
 }
 
+#[cfg(test)]
+impl Lints {
+    /// Marks `node` as reported with the findings `bits`.
+    pub(super) fn mark_reported(&mut self, node: u32, bits: u8) {
+        self.reported.insert(node, bits);
+    }
+
+    /// Whether the last check reported findings for `node` that are not forgotten yet.
+    pub(super) fn is_reported(&self, node: u32) -> bool {
+        self.reported.contains_key(&node)
+    }
+}
+
 fn code(lint: Lint) -> D {
     match lint {
         Lint::MissingRole => D::LintMissingRole,
