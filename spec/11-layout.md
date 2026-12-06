@@ -68,3 +68,7 @@ If `virtual_count` on a `scroll` is greater than 0:
 ## 11.10 Layout events
 
 `LAYOUT` (bit `layout` in `events`) reports the rectangle of the border box in window coordinates after pixel snapping, at most once per frame and only when it changed.
+
+## 11.11 Scroll range
+
+The maximum scroll position of a `scroll` node on each axis (`scroll_offset`, `SCROLL`, `scroll_state` in [9.3](09-queries.md#93-query-kinds)) is how far its scrollable overflow area reaches past its padding box, as in CSS for `overflow: auto`; it is never negative. The area holds the margin boxes of the children plus the end padding of the `scroll`, and the overflow of descendants with `overflow visible`, absolutely positioned ones included, without further padding. A node with `overflow clip`, a nested `scroll`, an `image` and an `input` add only their border box; text that does not fit its box adds the full text. With `rtl` the horizontal area extends to the left ([11.6](#116-writing-direction)); a virtualized list uses its total size on the list axis ([11.9](#119-virtualized-lists)).

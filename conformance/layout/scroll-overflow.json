@@ -1,6 +1,7 @@
 {
   "id": "layout/scroll-overflow",
-  "spec": "11-layout.md#11-layout",
+  "spec": "11-layout.md#1111-scroll-range",
+  "note": "Window row of scroll nodes. 74 = grandchild 120 - padding box 46 (end padding is not added to descendant overflow, as in browsers); 50 = absolute grandchild at 40 + 60 - 50; 31.72 = three lines of 27.24 - 50 (text 'H H H' at 20 px wrapped at 20 px).",
   "batches": [
     {
       "batch_id": 1,
@@ -8,6 +9,12 @@
         "QUIET"
       ],
       "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 40,
+          "kind": "image",
+          "data_hex": "89504e470d0a1a0a0000000d494844520000006400000064080600000070e29554000000a44944415478daedd1310d000008c0b0f9370d3608e931036b53a33b6502100101222040040488800031028880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080088880001110200202444080080810138008081001012220df41164a6fd6640c942f3d0000000049454e44ae426082"
+        },
         {
           "op": "CREATE",
           "node": 1,
@@ -18,7 +25,7 @@
           "node": 1,
           "prop": "window_size",
           "value": [
-            300,
+            800,
             100
           ]
         },
@@ -353,6 +360,375 @@
           "value": 0
         },
         {
+          "op": "CREATE",
+          "node": 14,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "width",
+          "value": 150
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 14,
+          "child": 15
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 16,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 16
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 17,
+          "type": "image"
+        },
+        {
+          "op": "APPEND",
+          "node": 16,
+          "child": 17
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "image",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 18,
+          "type": "image"
+        },
+        {
+          "op": "APPEND",
+          "node": 16,
+          "child": 18
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "image",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "max_width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "max_height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 18,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 19,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 19
+        },
+        {
+          "op": "SET",
+          "node": 19,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 19,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 19,
+          "prop": "padding_bottom",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 19,
+          "prop": "border_width",
+          "value": [
+            2,
+            2,
+            2,
+            2
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 20,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 19,
+          "child": 20
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "width",
+          "value": 46
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "CREATE",
+          "node": 21,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 21
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "width",
+          "value": 46
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "height",
+          "value": 120
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 22,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 22
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 22,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 23,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 22,
+          "child": 23
+        },
+        {
+          "op": "SET",
+          "node": 23,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 23,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 24,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 23,
+          "child": 24
+        },
+        {
+          "op": "SET",
+          "node": 24,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 24,
+          "prop": "inset_top",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 24,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 24,
+          "prop": "height",
+          "value": 60
+        },
+        {
+          "op": "CREATE",
+          "node": 25,
+          "type": "scroll"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 25
+        },
+        {
+          "op": "SET",
+          "node": 25,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 25,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 25,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 26,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 25,
+          "child": 26
+        },
+        {
+          "op": "SET_DATA",
+          "node": 26,
+          "prop": "text",
+          "value": "H H H"
+        },
+        {
+          "op": "SET",
+          "node": 26,
+          "prop": "font_size",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 26,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 26,
+          "prop": "height",
+          "value": 10
+        },
+        {
           "op": "QUERY",
           "node": 2,
           "kind": "scroll_state",
@@ -381,11 +757,45 @@
           "node": 11,
           "kind": "scroll_state",
           "request": 5
+        },
+        {
+          "op": "QUERY",
+          "node": 14,
+          "kind": "scroll_state",
+          "request": 6
+        },
+        {
+          "op": "QUERY",
+          "node": 16,
+          "kind": "scroll_state",
+          "request": 7
+        },
+        {
+          "op": "QUERY",
+          "node": 19,
+          "kind": "scroll_state",
+          "request": 8
+        },
+        {
+          "op": "QUERY",
+          "node": 22,
+          "kind": "scroll_state",
+          "request": 9
+        },
+        {
+          "op": "QUERY",
+          "node": 25,
+          "kind": "scroll_state",
+          "request": 10
         }
       ]
     }
   ],
   "expect": [
+    {
+      "type": "RESOURCE_READY",
+      "node": 40
+    },
     {
       "type": "QUERY_RESULT",
       "b": 1,
@@ -439,6 +849,61 @@
         0,
         70,
         0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        74
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        50
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 10,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        31.72
       ]
     }
   ]

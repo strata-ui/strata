@@ -128,7 +128,7 @@ fn measure_leaf(
     style: &tf::Style,
 ) -> tf::LayoutOutput {
     let id = id.map(|id| *id);
-    tf::compute_leaf_layout(
+    let mut out = tf::compute_leaf_layout(
         inputs,
         style,
         |_, _| 0.0,
@@ -144,7 +144,17 @@ fn measure_leaf(
                 height: known.height.unwrap_or(size[1]),
             }
         },
-    )
+    );
+    // Taffy builds a leaf's overflow from its natural size. An image is fitted into its box
+    // (spec 07 `object_fit`) and an input clips its text, so neither reaches past its border
+    // box (spec 11.11); text that does not fit its box overflows as in CSS.
+    if matches!(
+        id.and_then(|id| src.node_type(id)),
+        Some(NodeType::Image | NodeType::Input)
+    ) {
+        out.scrollable_overflow_rect = tf::ScrollableOverflow::ZERO;
+    }
+    out
 }
 
 /// The depth limit of spec 05.7, assumed for a window not laid out before.
@@ -990,7 +1000,7 @@ impl Layout {
         state.range = Some((first, last));
     }
 
-    /// How far a scroll node's content reaches past its box (spec 11: as in CSS). The
+    /// How far a scroll node's content reaches past its box (spec 11.11). The
     /// content is Taffy's scrollable overflow area: the margin boxes of the children plus the
     /// end padding, and the overflow of descendants with `overflow visible`; a clip box or a
     /// nested scroll node adds only its own box. The rectangle lies in the padding box. With
