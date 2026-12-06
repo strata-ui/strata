@@ -6,6 +6,7 @@
 //! nodes whose children changed are touched, and Taffy's caches skip unchanged subtrees.
 
 mod style;
+pub mod virtual_list;
 
 use taffy as tf;
 
@@ -30,6 +31,60 @@ pub trait Source {
         let _ = id;
         None
     }
+    /// The settings of a virtualized `scroll` node (spec 11.9); `None` for others.
+    fn virtual_list(&self, id: u32) -> Option<VirtualSpec> {
+        let _ = id;
+        None
+    }
+}
+
+/// The settings of a virtualized list (spec 11.9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VirtualSpec {
+    /// `virtual_count`.
+    pub count: u32,
+    /// `virtual_first_index`: the row the first child shows.
+    pub first: u32,
+    /// `virtual_estimated_size` in px.
+    pub estimate: f32,
+    /// `virtual_overscan` rows before and after the visible ones.
+    pub overscan: u32,
+    /// `scroll_anchoring`.
+    pub anchoring: bool,
+}
+
+/// One node of the layout walk: node, depth, parent origin, whether the parent moved, and
+/// the place a virtual list sets.
+type Visit = (tf::NodeId, usize, [f32; 2], bool, Option<[f32; 2]>);
+
+/// A virtual list's rows for one pass: content size and scroll anchoring.
+#[derive(Clone, Debug, Default)]
+struct Placement {
+    spec: VirtualSpec,
+    content: f32,
+    anchor: f32,
+}
+
+impl Default for VirtualSpec {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            first: 0,
+            estimate: 0.0,
+            overscan: 0,
+            anchoring: true,
+        }
+    }
+}
+
+/// The rows of one virtual list and the range it needs.
+#[derive(Clone, Debug, Default)]
+struct Virtual {
+    rows: virtual_list::Rows,
+    /// First and last needed row, overscan included.
+    range: Option<(u32, u32)>,
+    /// How far the last pass shifted the position for rows above the view.
+    anchor: f32,
 }
 
 /// A border box in logical px.
@@ -131,6 +186,8 @@ pub struct Layout {
     orphans: Vec<tf::NodeId>,
     /// Nodes with a scroll position, for the reports after a pass.
     scrolls: IdSet<u32>,
+    /// Virtualized lists (spec 11.9).
+    virtuals: IdMap<u32, Virtual>,
     /// Nodes visited by the last pass, to check that work follows the changes.
     visits: usize,
     /// Deepest level seen below each window, for the stack Taffy needs.
@@ -157,6 +214,7 @@ impl Default for Layout {
             windows: IdMap::default(),
             touched: IdSet::default(),
             scrolls: IdSet::default(),
+            virtuals: IdMap::default(),
             orphans: Vec::new(),
             visits: 0,
             depths: IdMap::default(),
@@ -179,6 +237,22 @@ impl Layout {
         self.placed.remove(&id);
         self.windows.remove(&id);
         self.scrolls.remove(&id);
+        self.virtuals.remove(&id);
+    }
+
+    /// Forgets the measured row sizes of a virtual list (`RESET` on `virtual_count`).
+    pub fn virtual_reset(&mut self, id: u32) {
+        self.virtuals.remove(&id);
+    }
+
+    /// The rows a virtual list needs, overscan included, from the last pass.
+    pub fn visible_range(&self, id: u32) -> Option<(u32, u32)> {
+        self.virtuals.get(&id).and_then(|v| v.range)
+    }
+
+    /// The virtual lists.
+    pub fn virtual_nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.virtuals.keys().copied()
     }
 
     /// Re-reads the layout properties of a node.
@@ -441,8 +515,8 @@ impl Layout {
         let mut deepest = 0;
         // (node, depth, parent origin, parent moved): a child whose parent did not move, whose
         // own geometry is unchanged and that holds nothing touched keeps its whole subtree
-        let mut stack = vec![(top, 0usize, [0.0f32, 0.0f32], true)];
-        while let Some((node, level, parent, parent_moved)) = stack.pop() {
+        let mut stack: Vec<Visit> = vec![(top, 0usize, [0.0f32, 0.0f32], true, None)];
+        while let Some((node, level, parent, parent_moved, place)) = stack.pop() {
             let (Ok(lay), Some(&id)) = (self.tree.layout(node), self.tree.get_node_context(node))
             else {
                 continue;
@@ -453,6 +527,9 @@ impl Layout {
             let (x, y) = if node == top {
                 // the root sits at the window origin
                 (0.0, 0.0)
+            } else if let Some([px, py]) = place {
+                // a row of a virtual list sits where its row starts (spec 11.9)
+                (px, py)
             } else {
                 (lay.location.x, lay.location.y)
             };
@@ -499,12 +576,43 @@ impl Layout {
                 height: (lay.size.height - bor.top - bor.bottom - pad.top - pad.bottom).max(0.0),
             };
             // a scroll node moves its children by its position, clamped to the content
+            let size = [lay.size.width, lay.size.height];
+            let reference = src
+                .scroll_offset(id)
+                .map(|w| w[1])
+                .filter(|y| y.is_finite())
+                .or_else(|| old.and_then(|p| p.scroll).map(|(pos, _)| pos[1]))
+                .unwrap_or(0.0);
+            let virtual_list = src
+                .virtual_list(id)
+                .map(|spec| self.measure_rows(node, id, spec, reference));
+            if virtual_list.is_none() {
+                // a list that stopped being virtual forgets its rows
+                self.virtuals.remove(&id);
+            }
             let scroll = src.scroll_offset(id).map(|want| {
-                let max = self.scroll_max(node, [lay.size.width, lay.size.height], pad, bor);
+                let (max, anchor) = match &virtual_list {
+                    Some(v) => (
+                        [
+                            self.scroll_max(node, size, pad, bor)[0],
+                            (v.content + pad.top + pad.bottom + bor.top + bor.bottom - size[1])
+                                .max(0.0),
+                        ],
+                        v.anchor,
+                    ),
+                    None => (self.scroll_max(node, size, pad, bor), 0.0),
+                };
                 // an infinite position is the end (`stick_to_end`); NaN is the start
                 let clamp = |v: f32, m: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, m) };
-                ([clamp(want[0], max[0]), clamp(want[1], max[1])], max)
+                (
+                    [clamp(want[0], max[0]), clamp(want[1] + anchor, max[1])],
+                    max,
+                )
             });
+            if let (Some(v), Some((pos, _))) = (&virtual_list, scroll) {
+                let view = size[1] - pad.top - pad.bottom - bor.top - bor.bottom;
+                self.visible_rows(id, v.spec, pos[1], view.max(0.0));
+            }
             let offset = scroll.map_or([0.0; 2], |(o, _)| o);
             if scroll.is_some() {
                 self.scrolls.insert(id);
@@ -512,6 +620,7 @@ impl Layout {
                 self.scrolls.remove(&id);
             }
             let kids_moved = moved
+                || virtual_list.is_some()
                 || old.is_none_or(|p| {
                     p.scroll.map(|(o, _)| bits(&o)) != scroll.map(|(o, _)| bits(&o))
                 });
@@ -530,10 +639,22 @@ impl Layout {
                 changed.push((id, rect));
             }
             if let Ok(kids) = self.tree.children(node) {
-                stack.extend(kids.into_iter().rev().map(|k| {
-                    let at = [origin[0] - offset[0], origin[1] - offset[1]];
-                    (k, level + 1, at, kids_moved)
-                }));
+                // rows of a virtual list are placed relative to the scroll position in f64, so
+                // they stay exact far down a long list
+                let places = virtual_list
+                    .map(|v| self.row_places(node, id, v.spec, &kids, offset[1]))
+                    .unwrap_or_default();
+                let at = if places.is_empty() {
+                    [origin[0] - offset[0], origin[1] - offset[1]]
+                } else {
+                    [origin[0] - offset[0], origin[1]]
+                };
+                stack.extend(
+                    kids.into_iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(i, k)| (k, level + 1, at, kids_moved, places.get(i).copied())),
+                );
             }
         }
         // a full walk measures the depth; a partial one can only add to it
@@ -564,6 +685,109 @@ impl Layout {
     /// A `scroll` node's position and maximum from the last pass.
     pub fn scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
         self.placed.get(&id).and_then(|p| p.scroll)
+    }
+
+    /// Measures the children of a virtual list as rows `first..` (spec 11.9). Rows that lie
+    /// above the view at `reference` (the position wanted in this pass) and measure
+    /// differently shift the position by the difference (`scroll_anchoring`).
+    fn measure_rows(
+        &mut self,
+        node: tf::NodeId,
+        id: u32,
+        spec: VirtualSpec,
+        reference: f32,
+    ) -> Placement {
+        let kids = self.tree.children(node).unwrap_or_default();
+        let heights: Vec<f32> = kids
+            .iter()
+            .map(|k| self.tree.layout(*k).map_or(0.0, |l| l.size.height))
+            .collect();
+        let state = self.virtuals.entry(id).or_default();
+        state.rows.fit(spec.count, spec.estimate);
+        let mut anchor = 0.0f32;
+        let first = spec.first as usize;
+        for (i, height) in heights.into_iter().enumerate() {
+            let row = first + i;
+            let old_size = state.rows.size(row);
+            // the row's end before this measurement, in the coordinates of `reference`
+            // shifted by what earlier rows of this pass already moved
+            let end = state.rows.offset(row) + f64::from(old_size);
+            let delta = state.rows.measure(row, height);
+            if spec.anchoring && end <= f64::from(reference + anchor) {
+                anchor += delta;
+            }
+        }
+        state.anchor = anchor;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the content size only bounds the scroll position, which is f32"
+        )]
+        let content = state.rows.total() as f32;
+        Placement {
+            spec,
+            content,
+            anchor,
+        }
+    }
+
+    /// Where each child of a virtual list sits, relative to its parent's origin less the
+    /// scroll position `pos`.
+    fn row_places(
+        &self,
+        node: tf::NodeId,
+        id: u32,
+        spec: VirtualSpec,
+        kids: &[tf::NodeId],
+        pos: f32,
+    ) -> Vec<[f32; 2]> {
+        let Some(state) = self.virtuals.get(&id) else {
+            return Vec::new();
+        };
+        let top = self
+            .tree
+            .layout(node)
+            .map_or(0.0, |l| l.padding.top + l.border.top);
+        kids.iter()
+            .enumerate()
+            .map(|(i, kid)| {
+                let x = self.tree.layout(*kid).map_or(0.0, |l| l.location.x);
+                let row = spec.first as usize + i;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "near the view the difference is small"
+                )]
+                let y = (state.rows.offset(row) - f64::from(pos)) as f32;
+                [x, top + y]
+            })
+            .collect()
+    }
+
+    /// The scroll anchoring shift of the last pass of a virtual list.
+    pub fn anchor_shift(&self, id: u32) -> f32 {
+        self.virtuals.get(&id).map_or(0.0, |v| v.anchor)
+    }
+
+    /// The rows a virtual list needs at scroll position `pos` in a view of `view` px.
+    fn visible_rows(&mut self, id: u32, spec: VirtualSpec, pos: f32, view: f32) {
+        let Some(state) = self.virtuals.get_mut(&id) else {
+            return;
+        };
+        if state.rows.is_empty() {
+            state.range = None;
+            return;
+        }
+        let (pos, view) = (f64::from(pos), f64::from(view));
+        let first = state.rows.row_at(pos);
+        let last = state.rows.row_at((pos + view - 0.001).max(pos));
+        let rows = u32::try_from(state.rows.len()).unwrap_or(u32::MAX);
+        let first = u32::try_from(first)
+            .unwrap_or(0)
+            .saturating_sub(spec.overscan);
+        let last = u32::try_from(last)
+            .unwrap_or(0)
+            .saturating_add(spec.overscan)
+            .min(rows - 1);
+        state.range = Some((first, last));
     }
 
     /// How far a node's children reach past its box: the far edges of all children plus the
