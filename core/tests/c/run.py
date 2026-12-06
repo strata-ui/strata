@@ -1,6 +1,6 @@
 """Builds and runs the C test program of the C interface (spec 29.5 step 6).
 
-    python core/tests/c/run.py [--library PATH] [--cc COMPILER] [--sanitize]
+    python core/tests/c/run.py [--library PATH] [--cc COMPILER] [--sanitize [address|thread]]
 
 Compiles `strata_c_test.c` next to this file against `core/include/strata.h` and the built
 core, then runs it. The schema IDs the program needs come from `schema/strata.schema.toml`
@@ -11,8 +11,9 @@ as `-D` defines, so the C file holds no ID (rule N3).
 The compiler is `--cc`, `CC`, or the first of `cc`, `gcc`, `clang` and `cl` found; on Windows
 without a compiler on `PATH` the newest Visual Studio with C++ tools is located with
 vswhere. The executable is written next to the library, never into the repository.
-`--sanitize` builds with AddressSanitizer and UndefinedBehaviorSanitizer (gcc and clang,
-spec 26.3).
+`--sanitize` or `--sanitize address` builds with AddressSanitizer and UndefinedBehaviorSanitizer,
+`--sanitize thread` with ThreadSanitizer (gcc and clang, spec 26.3). A core built with the same
+`-Zsanitizer` resolves the sanitizer runtime from the program.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "core" / "tests" / "c" / "strata_c_test.c"
 INCLUDE = ROOT / "core" / "include"
 SCHEMA = ROOT / "schema" / "strata.schema.toml"
+SANITIZE_FLAGS = {"address": "-fsanitize=address,undefined", "thread": "-fsanitize=thread"}
 
 
 def by_name(entries: list[dict[str, object]], name: str) -> int:
@@ -115,7 +117,7 @@ def compiler(requested: str | None) -> tuple[str, dict[str, str]]:
     raise SystemExit(msg)
 
 
-def command(cc: str, library: pathlib.Path, exe: pathlib.Path, sanitize: bool) -> list[str]:
+def command(cc: str, library: pathlib.Path, exe: pathlib.Path, sanitize: str | None) -> list[str]:
     """The compile and link command for `cc`."""
     flags = [f"-D{name}={value}" for name, value in defines().items()]
     if pathlib.Path(cc).stem.lower() == "cl":
@@ -134,7 +136,7 @@ def command(cc: str, library: pathlib.Path, exe: pathlib.Path, sanitize: bool) -
             "/link",
             str(lib),
         ]
-    extra = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if sanitize else []
+    extra = [SANITIZE_FLAGS[sanitize], "-fno-omit-frame-pointer"] if sanitize else []
     return [
         cc,
         "-std=c11",
@@ -159,7 +161,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--library", default=os.environ.get("STRATA_LIBRARY"))
     parser.add_argument("--cc", default=os.environ.get("CC"))
-    parser.add_argument("--sanitize", action="store_true")
+    parser.add_argument("--sanitize", nargs="?", const="address", choices=sorted(SANITIZE_FLAGS))
     args = parser.parse_args()
     if not args.library:
         msg = "pass --library or set STRATA_LIBRARY to the built core"

@@ -1,7 +1,11 @@
-# Rust: rustfmt, clippy, tests, docs, MSRV, cargo-deny, coverage and soft-limit reports, Miri and
-# fuzzing (docs/rules/codestyle-rust.md, security.md, testing.md). Included by .gitlab-ci.yml
-# here; satellites include it from strata/strata at their pinned commit. Every job skips itself
-# without a Cargo.toml. Requires GitLab 17.0 or newer (spec:inputs).
+# Rust: rustfmt, clippy, tests, docs, MSRV, cargo-deny, coverage and soft-limit reports, Miri,
+# fuzzing and sanitizers (docs/rules/codestyle-rust.md, security.md, testing.md). Included by
+# .gitlab-ci.yml here; satellites include it from strata/strata at their pinned commit. Every job
+# skips itself without a Cargo.toml. Requires GitLab 17.0 or newer (spec:inputs).
+#
+# The nightly jobs of spec 26.3 (`rust:fuzz-nightly`, `rust:sanitizers`) run in scheduled
+# pipelines and are offered as manual jobs in pipelines started with "Run pipeline". They need a
+# pipeline schedule on the default branch and a `workflow` rule that lets schedule pipelines run.
 # NOTE: images are referenced by tag until their digests are pinned, and cargo tools are installed
 # at their latest release until versions are pinned (dependencies.md).
 spec:
@@ -24,11 +28,20 @@ spec:
       description: Package selection for Miri.
       default: --workspace
     fuzz:
-      description: Run every cargo-fuzz target briefly.
+      description: >-
+        Run every cargo-fuzz target briefly in every pipeline and for 10 minutes in scheduled
+        pipelines.
+      type: boolean
+      default: false
+    sanitizers:
+      description: >-
+        Run the core of strata/strata and its C test program under AddressSanitizer and
+        ThreadSanitizer in scheduled pipelines (spec 26.3).
       type: boolean
       default: false
     nightly:
-      description: Pinned nightly for Miri and cargo-fuzz (the only place this pin is set).
+      description: >-
+        Pinned nightly for Miri, cargo-fuzz and the sanitizers (the only place this pin is set).
       default: nightly-2026-11-26
 ---
 .strata-rust:
@@ -107,16 +120,20 @@ rust:fuzz:
   extends: .strata-rust
   variables:
     NIGHTLY: $[[ inputs.nightly ]]
+    FUZZ_SECONDS: 60
   rules:
     - if: $STRATA_RULES_BUMP == "true"
       when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never # rust:fuzz-nightly runs the same targets longer
     - if: '"$[[ inputs.fuzz ]]" == "true"'
       exists:
         - Cargo.toml
   script:
-    # Run every fuzz target for 60 seconds, seeded from the conformance cases where a test named
+    # Run every fuzz target for FUZZ_SECONDS, seeded from the conformance cases where a test named
     # fuzz_seeds writes them (core/tests/conformance.rs). An input that runs longer than 10 s or
-    # allocates more than 1 GiB (2 GiB in total) is a finding (rule N6).
+    # allocates more than 1 GiB (2 GiB in total) is a finding (rule N6). Parallel jobs split the
+    # targets by CI_NODE_INDEX; every target runs even after another one found a crash.
     - rustup toolchain install "$NIGHTLY" --profile minimal
     - cargo install --locked cargo-fuzz
     - |
@@ -124,9 +141,85 @@ rust:fuzz:
         cargo test --locked -p strata-core --test conformance -- --ignored --exact fuzz_seeds
       fi
     - |
+      status=0
+      n=0
       for dir in $(git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname); do
         for target in $(cargo +"$NIGHTLY" fuzz list --fuzz-dir "$dir"); do
+          n=$((n + 1))
+          [ $(((n - 1) % ${CI_NODE_TOTAL:-1})) -eq $((${CI_NODE_INDEX:-1} - 1)) ] || continue
           mkdir -p "$dir/corpus/$target" "$dir/seeds/$target"
-          cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target"             "$dir/corpus/$target" "$dir/seeds/$target" --             -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024
+          cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target" \
+            "$dir/corpus/$target" "$dir/seeds/$target" -- \
+            -max_total_time="$FUZZ_SECONDS" -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024 \
+            || status=1
         done
       done
+      exit "$status"
+
+rust:fuzz-nightly:
+  # Spec 26.3 and the acceptance of spec 29.5 steps 3 and 6: every fuzz target for 10 minutes,
+  # the targets split over three jobs. Crash inputs (`<fuzz dir>/artifacts/<target>/`) are kept
+  # as job artifacts; the grown corpus is cached per job for the next run.
+  extends: rust:fuzz
+  interruptible: false # a push to the default branch must not cancel a scheduled run
+  timeout: 2h
+  parallel: 3
+  variables:
+    FUZZ_SECONDS: 600
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - if: '"$[[ inputs.fuzz ]]" == "true" && $CI_PIPELINE_SOURCE == "schedule"'
+      exists:
+        - Cargo.toml
+    - if: '"$[[ inputs.fuzz ]]" == "true" && $CI_PIPELINE_SOURCE == "web"'
+      exists:
+        - Cargo.toml
+      when: manual
+      allow_failure: true
+  cache:
+    key: fuzz-corpus-$CI_NODE_INDEX
+    paths:
+      - "**/fuzz/corpus/"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - "**/fuzz/artifacts/"
+
+rust:sanitizers:
+  # Spec 26.3: the core built with AddressSanitizer and ThreadSanitizer on the pinned nightly
+  # (the standard library too, -Zbuild-std), running the kernel unit tests and the C test program
+  # (core/tests/c/run.py, the C side instrumented with the same sanitizer).
+  extends: .strata-rust
+  interruptible: false
+  timeout: 2h
+  variables:
+    NIGHTLY: $[[ inputs.nightly ]]
+    TARGET: x86_64-unknown-linux-gnu
+  parallel:
+    matrix:
+      - SANITIZER: [address, thread]
+  rules:
+    - if: $STRATA_RULES_BUMP == "true"
+      when: never
+    - if: '"$[[ inputs.sanitizers ]]" == "true" && $CI_PIPELINE_SOURCE == "schedule"'
+      exists:
+        - core/tests/c/run.py
+    - if: '"$[[ inputs.sanitizers ]]" == "true" && $CI_PIPELINE_SOURCE == "web"'
+      exists:
+        - core/tests/c/run.py
+      when: manual
+      allow_failure: true
+  script:
+    - rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+    # --target keeps build scripts and proc macros uninstrumented
+    - export RUSTFLAGS="-Zsanitizer=$SANITIZER"
+    - >-
+      cargo +"$NIGHTLY" test -Zbuild-std --target "$TARGET" --locked -p strata-core --lib
+      context::kernel
+    - cargo +"$NIGHTLY" build -Zbuild-std --target "$TARGET" --locked -p strata-core
+    # the shared library leaves the sanitizer runtime to the program, which gcc links
+    - >-
+      python3 core/tests/c/run.py --library "target/$TARGET/debug/libstrata.so"
+      --sanitize "$SANITIZER"

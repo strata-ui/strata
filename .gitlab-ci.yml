@@ -13,6 +13,7 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule" # the nightly jobs of .gitlab/ci/rust.yml
 
 default:
   interruptible: true # newer pipelines of the same ref cancel older ones (project setting on)
@@ -27,6 +28,7 @@ include:
       runners: [linux, windows, macos] # spec 29.5 step 1
       miri: true
       fuzz: true
+      sanitizers: true
 
 schema:
   # Schema tables up to date (N4).
