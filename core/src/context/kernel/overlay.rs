@@ -25,8 +25,9 @@ pub(super) struct Overlays {
     open: Vec<u32>,
     /// The window each open overlay was opened in.
     owners: IdMap<u32, u32>,
-    /// Where focus goes back when an overlay closes: the node focused before it opened.
-    returns: IdMap<u32, Option<u32>>,
+    /// Where focus goes back when an overlay closes: the node focused before it opened and
+    /// the link focused inside it (spec 12.4).
+    returns: IdMap<u32, Option<(u32, Option<u32>)>>,
     /// The pointer position at opening, for `placement cursor`.
     cursor: IdMap<u32, [f32; 2]>,
     /// Overlays that hold the focus of their window, for `dismiss focus_loss`.
@@ -263,7 +264,9 @@ impl Kernel {
         if matches!(kind, overlay_kind::TOOLTIP | overlay_kind::TOAST) {
             return;
         }
-        let before = self.focused_node(owner);
+        let before = self
+            .focused_node(owner)
+            .map(|n| (n, self.focused_link(owner)));
         match self.first_focusable(id) {
             Some(first) => {
                 self.overlays.returns.insert(id, before);
@@ -348,15 +351,15 @@ impl Kernel {
         self.cursor_dirty = true;
         // spec 13.3: focus goes back to the node focused before, if it is still in the window
         if focus_inside {
-            let back = back.filter(|&b| {
-                self.can_focus(b)
+            let back = back.filter(|&(b, span)| {
+                span.map_or_else(|| self.can_focus(b), |l| self.can_focus_link(b, l))
                     && self
                         .nodes
                         .slot(NodeId(b))
                         .is_some_and(|s| self.window_of_slot(s) == Some(owner))
             });
             match back {
-                Some(b) => self.focus_programmatic(owner, b, focus_reason::PROGRAMMATIC),
+                Some(stop) => self.focus_stop(owner, stop, focus_reason::PROGRAMMATIC, true),
                 None => self.blur_window(owner, true),
             }
         }

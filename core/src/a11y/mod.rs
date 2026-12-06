@@ -66,6 +66,9 @@ pub struct Link {
     pub name: String,
     /// The box around its glyphs in window coordinates (empty when none is shown).
     pub bounds: Rect,
+    /// Whether the link can take focus and be triggered: its text is visible, enabled and
+    /// not below a modal overlay.
+    pub reachable: bool,
 }
 
 /// The key of a semantics node: the node ID, and for a link of a `text` node (spec 12.4)
@@ -295,7 +298,11 @@ fn add_links(
             value: String::new(),
             range: [f32::NAN; 3],
             bounds: link.bounds,
-            actions: bit("click") | bit("focus") | bit("scroll_into_view"),
+            actions: if link.reachable {
+                bit("click") | bit("focus") | bit("scroll_into_view")
+            } else {
+                bit("scroll_into_view")
+            },
             level: 0,
             live: live_region::OFF,
             children: Vec::new(),
@@ -501,8 +508,9 @@ fn flag_names(e: &str, bits: u32) -> Vec<&'static str> {
 
 impl SemTree {
     /// The tree as JSON (the `a11y_snapshot` query, spec 09.3): one object per node with
-    /// `id` (and `span` for a link of a text node), `role`, `name`, `description`, `states`, `checked`, `expanded`, `value`,
-    /// `range`, `bounds`, `actions`, `level` and `children` (nested objects).
+    /// `id` (and `span` for a link of a text node), `role`, `name`, `description`, `states`,
+    /// `checked`, `expanded`, `value`, `range`, `bounds`, `actions`, `level` and `children`
+    /// (nested objects).
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         let index: std::collections::HashMap<u64, usize> = self

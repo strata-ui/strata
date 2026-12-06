@@ -1,7 +1,7 @@
 {
   "id": "interaction/rich-text-link-keyboard",
   "spec": "12-text.md#124-rich-text-and-links",
-  "note": "Between two focusable boxes, an activatable box holds the text HH HH HH whose span 0 (code points 6 to 8) and span 1 (3 to 5) are links; span 2 only colors. The links are Tab stops of their own in text order (span 1, then span 0) after the text node's place in the tree. The text node takes the focus for its links: FOCUS when Tab enters the first link, nothing when Tab moves to the next link inside it, BLUR when Tab leaves. Enter on a focused link triggers ACTIVATE on the text with a = keyboard and b = span index, not the activatable box; Space does not trigger a link. Shift+Tab walks back through the links. When the focused link goes away (rich_text without links), the text loses the focus.",
+  "note": "Between two focusable boxes, an activatable box holds the text HH HH HH whose span 0 (code points 6 to 8) and span 1 (3 to 5) are links; span 2 only colors. The links are Tab stops of their own in text order (span 1, then span 0) after the text node's place in the tree. The text node takes the focus for its links: FOCUS when Tab enters the first link, nothing when Tab moves to the next link inside it, BLUR when Tab leaves. Enter on a focused link triggers ACTIVATE on the text with a = keyboard and b = span index; Space does not trigger a link. Shift+Tab walks back through the links. When the focused link goes away (rich_text without links), the text loses the focus.",
   "batches": [
     {
       "batch_id": 1,

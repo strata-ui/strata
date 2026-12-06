@@ -1,0 +1,225 @@
+{
+  "id": "interaction/rich-text-link-overlay-focus",
+  "spec": "13-input-focus.md#133-focus",
+  "note": "The text HH HH has a link at span 0 (code points 3 to 5). Tab focuses the link; a dialog overlay with a focusable box opens and takes the focus (BLUR on the text, FOCUS on the box). When it closes, focus goes back to the link: FOCUS on the text with reason programmatic, and Enter triggers the link (ACTIVATE, a = keyboard, b = 0).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "font_size",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "rich_text",
+          "value": {
+            "text": "HH HH",
+            "spans": [
+              {
+                "start": 3,
+                "end": 5,
+                "props": {
+                  "span_link": "https://example.org/a"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "overlay_kind",
+          "value": "dialog"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "events",
+          "value": "focus"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "open",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Enter",
+          "pressed": true
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 4,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 4
+    },
+    {
+      "type": "FOCUS",
+      "node": 11,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 11
+    },
+    {
+      "type": "FOCUS",
+      "node": 4,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 4,
+      "a": 1,
+      "b": 0
+    }
+  ]
+}

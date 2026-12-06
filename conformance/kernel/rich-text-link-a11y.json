@@ -1,7 +1,7 @@
 {
   "id": "kernel/rich-text-link-a11y",
   "spec": "12-text.md#124-rich-text-and-links",
-  "note": "The text HH ab cd (Noto Sans, 20 px) with span 0 (code points 6 to 8) and span 1 (3 to 5) as links and span 2 coloring only. In the semantics tree each link is a node with the role link below its text, in text order, with the text it covers as name, the box around its glyphs as bounds and the actions click, focus and scroll_into_view; it carries the id of its text node and its span index. After Tab the first link (span 1) has the focus, not the text node.",
+  "note": "The text HH ab cd (Noto Sans, 20 px) with span 0 (code points 6 to 8) and span 1 (3 to 5) as links and span 2 coloring only. In the semantics tree each link is a node with the role link below its text, in text order, with the text it covers as name, the box around its glyphs as bounds and the actions click, focus and scroll_into_view; it carries the id of its text node and its span index. After Tab the first link (span 1) has the focus, not the text node. Once the text is disabled, its links offer only scroll_into_view.",
   "batches": [
     {
       "batch_id": 1,
@@ -106,6 +106,26 @@
           "request": 1
         }
       ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "disabled",
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "a11y_snapshot",
+          "request": 2
+        }
+      ]
     }
   ],
   "expect": [
@@ -114,6 +134,12 @@
       "b": 1,
       "a": 0,
       "text": "{\"id\":2,\"role\":\"label\",\"name\":\"HH ab cd\",\"description\":\"\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[0,0,85,27],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[{\"id\":2,\"span\":1,\"role\":\"link\",\"name\":\"ab\",\"description\":\"\",\"states\":[\"focus\"],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[34.84,0,23.52,27.239998],\"actions\":[\"click\",\"focus\",\"scroll_into_view\"],\"level\":0,\"children\":[]},{\"id\":2,\"span\":0,\"role\":\"link\",\"name\":\"cd\",\"description\":\"\",\"states\":[],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[63.559998,0,21.900002,27.239998],\"actions\":[\"click\",\"focus\",\"scroll_into_view\"],\"level\":0,\"children\":[]}]}"
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "text": "{\"id\":2,\"role\":\"label\",\"name\":\"HH ab cd\",\"description\":\"\",\"states\":[\"disabled\"],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[0,0,85,27],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[{\"id\":2,\"span\":1,\"role\":\"link\",\"name\":\"ab\",\"description\":\"\",\"states\":[\"disabled\"],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[34.84,0,23.52,27.239998],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[]},{\"id\":2,\"span\":0,\"role\":\"link\",\"name\":\"cd\",\"description\":\"\",\"states\":[\"disabled\"],\"checked\":\"false\",\"expanded\":\"none\",\"value\":\"\",\"range\":[null,null,null],\"bounds\":[63.559998,0,21.900002,27.239998],\"actions\":[\"scroll_into_view\"],\"level\":0,\"children\":[]}]}"
     }
   ]
 }

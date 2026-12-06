@@ -1,0 +1,182 @@
+{
+  "id": "interaction/rich-text-link-stages",
+  "spec": "08-events.md#85-keyboard-processing-order",
+  "note": "A box holds the text HH HH whose span 0 (code points 3 to 5) is a link; the window's default_button is an activatable box. Enter on the focused link triggers it in stage 6 (ACTIVATE on the text, a = keyboard, b = 0) before the default button of stage 7. Once the box around the text has the shortcut Enter, the shortcut (stage 4) wins over the focused link: ACTIVATE on the box with a = shortcut.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "font_size",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "rich_text",
+          "value": {
+            "text": "HH HH",
+            "spans": [
+              {
+                "start": 3,
+                "end": 5,
+                "props": {
+                  "span_link": "https://example.org/a"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 6
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "activatable",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "default_button",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Enter",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "shortcut",
+          "value": [
+            [
+              "Enter"
+            ]
+          ]
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Enter",
+          "pressed": true
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 4,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 4,
+      "a": 1,
+      "b": 0
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 3,
+      "a": 2,
+      "b": 0
+    }
+  ]
+}

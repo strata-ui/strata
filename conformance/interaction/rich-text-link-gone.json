@@ -1,0 +1,192 @@
+{
+  "id": "interaction/rich-text-link-gone",
+  "spec": "12-text.md#124-rich-text-and-links",
+  "note": "A focusable box comes before the text HH HH, which is a Tab stop itself (focusable tab) and has a link at span 0. Tab reaches the box, the text, then its link (no event). When the link goes away (rich_text without spans), the text keeps the focus as a stop of its own: no BLUR; Shift+Tab then moves from the text to the box.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "font_size",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "text"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "rich_text",
+          "value": {
+            "text": "HH HH",
+            "spans": [
+              {
+                "start": 3,
+                "end": 5,
+                "props": {
+                  "span_link": "https://example.org/a"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "focusable",
+          "value": "tab"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "rich_text",
+          "value": {
+            "text": "HH HH",
+            "spans": []
+          }
+        },
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Tab",
+          "pressed": true,
+          "modifiers": "shift"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 4,
+      "a": 1,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 4
+    },
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 1,
+      "sub": 1
+    }
+  ]
+}

@@ -143,7 +143,7 @@ impl Kernel {
 
     /// Whether the links of `node` can take focus (spec 12.4): the node is visible, enabled,
     /// attached and not below a modal overlay, as for a focusable node.
-    fn links_reachable(&self, node: u32) -> bool {
+    pub(super) fn links_reachable(&self, node: u32) -> bool {
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return false;
         };
@@ -292,11 +292,17 @@ impl Kernel {
                 continue;
             };
             let alive = self.nodes.slot(NodeId(node));
-            let valid = alive.is_some_and(|s| self.window_of_slot(s) == Some(w))
-                && self.focus_valid(w, node);
-            if !valid {
-                self.blur_window(w, alive.is_some());
+            let here = alive.is_some_and(|s| self.window_of_slot(s) == Some(w));
+            if here && self.focus_valid(w, node) {
+                continue;
             }
+            // spec 12.4: a focused link that is gone leaves the focus on its text when the
+            // text is a stop of its own
+            if here && self.focus.link.contains_key(&w) && self.can_focus(node) {
+                self.focus.link.remove(&w);
+                continue;
+            }
+            self.blur_window(w, alive.is_some());
         }
     }
 
@@ -504,15 +510,6 @@ impl Kernel {
         {
             return;
         }
-        // spec 12.4: Enter triggers a focused link
-        if logical == key::ENTER
-            && mods & CHORD_MODIFIERS == 0
-            && let Some(node) = focused
-            && let Some(span) = self.focused_link(window)
-        {
-            self.activate_link(node, span, activate_source::KEYBOARD);
-            return;
-        }
         // a focused template instance's behaviors take their keys like an input does
         if let Some(node) = focused.and_then(|f| self.owning_instance(f))
             && self.behavior_key(node, logical, mods)
@@ -545,8 +542,17 @@ impl Kernel {
         if self.navigate(window, focused, logical, mods) {
             return;
         }
-        // stage 6: Enter and Space trigger activatable nodes
+        // stage 6: Enter and Space trigger activatable nodes; Enter triggers a focused link
+        // (spec 12.4)
         let plain = mods & CHORD_MODIFIERS == 0;
+        if plain
+            && logical == key::ENTER
+            && let Some(node) = focused
+            && let Some(span) = self.focused_link(window)
+        {
+            self.activate_link(node, span, activate_source::KEYBOARD);
+            return;
+        }
         if plain
             && matches!(logical, key::ENTER | key::SPACE | key::SPACE_NAMED)
             && let Some(node) = focused

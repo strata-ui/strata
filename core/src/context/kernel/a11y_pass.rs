@@ -95,6 +95,7 @@ impl a11y::Source for Source<'_> {
 
     fn links(&self, id: u32) -> Vec<a11y::Link> {
         let k = self.kernel;
+        let reachable = k.links_reachable(id);
         k.links_of(id)
             .into_iter()
             .map(|span| a11y::Link {
@@ -104,6 +105,7 @@ impl a11y::Source for Source<'_> {
                     .layout
                     .and_then(|l| k.link_bounds(l, id, span))
                     .unwrap_or_default(),
+                reachable,
             })
             .collect()
     }
