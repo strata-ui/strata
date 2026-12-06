@@ -5,7 +5,9 @@
 mod headless;
 mod thread_bound;
 
-#[cfg(not(target_family = "wasm"))]
+// Not under Miri: softbuffer's X11 loader (tiny-xlib) runs a load-time constructor that calls
+// dlopen, which Miri cannot execute; Miri only checks the parser and the FFI module anyway.
+#[cfg(not(any(target_family = "wasm", miri)))]
 mod desktop;
 
 use std::sync::Arc;
@@ -182,11 +184,11 @@ pub fn embedded() -> Box<dyn Backend> {
 ///
 /// [`PlatformUnavailable`] when no display connection or event loop can be created.
 pub fn native() -> Result<Box<dyn Backend>, PlatformUnavailable> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", miri)))]
     {
         desktop::Desktop::new().map(|d| Box::new(d) as Box<dyn Backend>)
     }
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", miri))]
     {
         Err(PlatformUnavailable)
     }
