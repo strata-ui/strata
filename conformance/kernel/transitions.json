@@ -1,0 +1,433 @@
+{
+  "id": "kernel/transitions",
+  "spec": "15-animation.md#153-transitions",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "opacity",
+          "duration": 100,
+          "easing": "linear"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "display",
+          "duration": 100
+        },
+        {
+          "op": "RAW",
+          "opcode": 20,
+          "node": 2,
+          "prop": 267,
+          "data_hex": "00000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "translate",
+          "duration": 100,
+          "delay": 50,
+          "easing": "linear"
+        },
+        {
+          "op": "SET_TRANSITION",
+          "node": 2,
+          "prop": "opacity",
+          "duration": 100,
+          "easing": 99
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "translate",
+          "value": [
+            10,
+            0
+          ]
+        },
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "translate",
+          "request": 7
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 0.2
+        },
+        {
+          "op": "RESET",
+          "node": 2,
+          "prop": "opacity"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 8
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "opacity",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 50
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "STOP_ANIMATION",
+          "node": 2,
+          "prop": "opacity",
+          "keep": true
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "opacity",
+          "request": 9
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "a": 3,
+      "node": 2
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "MALFORMED_DATA",
+      "a": 4,
+      "node": 2
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "a": 6,
+      "node": 2
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 1,
+      "b": 3
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        0.5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        0.5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        0.75,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        1,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

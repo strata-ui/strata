@@ -1,0 +1,91 @@
+{
+  "id": "kernel/property-value",
+  "spec": "09-queries.md#93-query-kinds",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "width",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "font_family",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "property_value",
+          "prop": "selection_color",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 99,
+          "kind": "property_value",
+          "prop": "width",
+          "request": 4
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        0,
+        {
+          "u32": 2
+        },
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 1
+    }
+  ]
+}
