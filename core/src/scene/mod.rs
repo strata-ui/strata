@@ -29,6 +29,150 @@ pub trait Source {
 /// A straight-alpha sRGB color (spec 04.3).
 pub type Color = [f32; 4];
 
+/// A 2D affine transform `[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`.
+pub type Affine = [f64; 6];
+
+/// The transform that changes nothing.
+pub const IDENTITY: Affine = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// `m` after `n`: applying the result equals applying `n`, then `m`.
+pub fn mul(m: Affine, n: Affine) -> Affine {
+    [
+        m[0] * n[0] + m[2] * n[1],
+        m[1] * n[0] + m[3] * n[1],
+        m[0] * n[2] + m[2] * n[3],
+        m[1] * n[2] + m[3] * n[3],
+        m[0] * n[4] + m[2] * n[5] + m[4],
+        m[1] * n[4] + m[3] * n[5] + m[5],
+    ]
+}
+
+/// The inverse, `None` for a transform that collapses the plane (scale 0, skew 90 degrees).
+pub fn invert(m: Affine) -> Option<Affine> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det == 0.0 || !det.is_finite() {
+        return None;
+    }
+    let inv = [
+        m[3] / det,
+        -m[1] / det,
+        -m[2] / det,
+        m[0] / det,
+        (m[2] * m[5] - m[3] * m[4]) / det,
+        (m[1] * m[4] - m[0] * m[5]) / det,
+    ];
+    inv.iter().all(|v| v.is_finite()).then_some(inv)
+}
+
+/// Applies `m` to a point.
+pub fn apply(m: Affine, p: [f32; 2]) -> [f32; 2] {
+    let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "positions are logical px, well inside f32"
+    )]
+    [
+        (m[0] * x + m[2] * y + m[4]) as f32,
+        (m[1] * x + m[3] * y + m[5]) as f32,
+    ]
+}
+
+/// Sine and cosine of an angle in degrees, the same bits on every platform: the angle is
+/// reduced to a quadrant exactly, the rest goes through fixed polynomials (no `libm`), so the
+/// bit-exact renderer stays bit-exact with rotations (spec 14.8).
+fn sin_cos_deg(deg: f64) -> (f64, f64) {
+    let d = deg % 360.0;
+    let d = if d < 0.0 { d + 360.0 } else { d };
+    let quadrant = (d / 90.0).round();
+    let x = (d - quadrant * 90.0) * (std::f64::consts::PI / 180.0);
+    let x2 = x * x;
+    let s = x
+        * (1.0
+            - x2 / 6.0
+                * (1.0
+                    - x2 / 20.0
+                        * (1.0
+                            - x2 / 42.0
+                                * (1.0
+                                    - x2 / 72.0
+                                        * (1.0
+                                            - x2 / 110.0
+                                                * (1.0 - x2 / 156.0 * (1.0 - x2 / 210.0)))))));
+    let c = 1.0
+        - x2 / 2.0
+            * (1.0
+                - x2 / 12.0
+                    * (1.0
+                        - x2 / 30.0
+                            * (1.0
+                                - x2 / 56.0
+                                    * (1.0
+                                        - x2 / 90.0 * (1.0 - x2 / 132.0 * (1.0 - x2 / 182.0))))));
+    // sin(a + 90) = cos(a), cos(a + 90) = -sin(a)
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the angle is reduced to 0..360, so the quadrant is 0 to 4"
+    )]
+    let quadrant = quadrant as u8;
+    match quadrant % 4 {
+        1 => (c, -s),
+        2 => (-s, -c),
+        3 => (-c, s),
+        _ => (s, c),
+    }
+}
+
+/// The transform of a node from `translate`, `rotate`, `scale` and `skew` around
+/// `transform_origin` (spec 07, group Transform), in window coordinates; `None` when it
+/// changes nothing. Applied in the order of CSS's individual transform properties
+/// (translate, rotate, scale), then skew (docs/implementation-status.md).
+pub fn transform(rect: Rect, fixed: impl Fn(u16) -> [u32; 4]) -> Option<Affine> {
+    let pair = |p: u16, default: f32| {
+        let w = fixed(p);
+        [w[0], w[1]].map(|v| {
+            let v = f32::from_bits(v);
+            f64::from(if v.is_finite() { v } else { default })
+        })
+    };
+    let [tx, ty] = pair(prop::TRANSLATE, 0.0);
+    let [sx, sy] = pair(prop::SCALE, 1.0);
+    let [kx, ky] = pair(prop::SKEW, 0.0);
+    let rotate = {
+        let v = f32::from_bits(fixed(prop::ROTATE)[0]);
+        f64::from(if v.is_finite() { v } else { 0.0 })
+    };
+    // exact: only the defaults leave a node untransformed
+    let zero = |v: f64| v.abs().to_bits() == 0;
+    let one = |v: f64| v.to_bits() == 1.0f64.to_bits();
+    if [tx, ty, kx, ky, rotate].into_iter().all(zero) && one(sx) && one(sy) {
+        return None;
+    }
+    let [fx, fy] = pair(prop::TRANSFORM_ORIGIN, 0.5);
+    let ox = f64::from(rect.x) + fx * f64::from(rect.width);
+    let oy = f64::from(rect.y) + fy * f64::from(rect.height);
+    let (sin, cos) = sin_cos_deg(rotate);
+    let tan = |deg: f64| {
+        let (s, c) = sin_cos_deg(deg);
+        s / c
+    };
+    let m = mul(
+        [1.0, 0.0, 0.0, 1.0, ox + tx, oy + ty],
+        mul(
+            // clockwise on screen, where y points down
+            [cos, sin, -sin, cos, 0.0, 0.0],
+            mul(
+                [sx, 0.0, 0.0, sy, 0.0, 0.0],
+                mul(
+                    [1.0, tan(ky), tan(kx), 1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0, 1.0, -ox, -oy],
+                ),
+            ),
+        ),
+    );
+    Some(m)
+}
+
 /// A rounded rectangle: border box and corner radii top-left, top-right, bottom-right,
 /// bottom-left, each horizontal and vertical (corners inside a border are elliptical).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +201,11 @@ pub enum Item {
     },
     /// End the innermost layer.
     Pop,
+    /// Apply a transform to everything until the matching [`Item::PopTransform`], on top of
+    /// the transforms already in effect (spec 07, group Transform).
+    PushTransform(Affine),
+    /// End the innermost transform.
+    PopTransform,
     /// Draw an image scaled into `dest`, cut to `clip` (spec 14.4).
     Image {
         /// The image pixels.
@@ -178,6 +327,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
     enum Step {
         Node(u32),
         Pop,
+        PopTransform,
     }
     let mut items = Vec::new();
     let mut stack = vec![Step::Node(root)];
@@ -187,9 +337,13 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 items.push(Item::Pop);
                 continue;
             }
+            Step::PopTransform => {
+                items.push(Item::PopTransform);
+                continue;
+            }
             Step::Node(id) => id,
         };
-        // display none and nodes outside the window have no rectangle (spec 11.2)
+        // display none and nodes not in a laid-out window have no rectangle (spec 11.2)
         let Some(rect) = src.rect(id) else {
             continue;
         };
@@ -211,6 +365,17 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             radii: fit_radii(rect, non_negative(src.fixed(id, prop::CORNER_RADIUS)))
                 .map(|r| [r, r]),
         };
+        // transforms act after layout and do not create a layer (spec 11.1, 14.2)
+        let transformed = transform(rect, |p| src.fixed(id, p));
+        if let Some(m) = transformed {
+            // a transform that collapses the plane (scale 0, skew 90 degrees) shows nothing of
+            // the subtree, as the hit test finds nothing there (spec 13.1)
+            if invert(m).is_none() {
+                continue;
+            }
+            items.push(Item::PushTransform(m));
+            stack.push(Step::PopTransform);
+        }
         let layered = opacity < 1.0;
         if layered {
             items.push(Item::Push {

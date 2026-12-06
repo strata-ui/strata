@@ -10,7 +10,7 @@ use crate::context::events::Event;
 use crate::layout::Layout;
 use crate::nodes::Slot;
 use crate::parser::Record;
-use crate::scene::{Shape, fit_radii, inner};
+use crate::scene::{Shape, apply, fit_radii, inner, invert, transform};
 use crate::schema::enums::{
     activate_source, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
     pointer_type, state_mask,
@@ -165,9 +165,10 @@ impl Kernel {
         }
         let mut hit = None;
         let mut kids: Vec<(i32, u32)> = Vec::new();
-        // walked in paint order, the last hit is topmost
-        let mut stack = vec![window];
-        while let Some(id) = stack.pop() {
+        // walked in paint order, the last hit is topmost; each node gets the point in the
+        // coordinates of its parent, before its own transform
+        let mut stack = vec![(window, p)];
+        while let Some((id, p)) = stack.pop() {
             let Some(slot) = self.nodes.slot(NodeId(id)) else {
                 continue;
             };
@@ -177,6 +178,14 @@ impl Kernel {
             if self.words(slot, prop::VISIBLE)[0] == 0 {
                 continue;
             }
+            // spec 13.1: the transformed border box; a collapsed transform hits nothing
+            let p = match transform(rect, |q| self.words(slot, q)) {
+                None => p,
+                Some(m) => match invert(m) {
+                    Some(inverse) => apply(inverse, p),
+                    None => continue,
+                },
+            };
             let mode = self.words(slot, prop::POINTER_EVENTS)[0];
             if mode == pointer_events::NONE {
                 continue;
@@ -207,9 +216,24 @@ impl Kernel {
                 (i32::from_ne_bytes(z.to_ne_bytes()), self.nodes.id(c).0)
             }));
             kids.sort_by_key(|(z, _)| *z);
-            stack.extend(kids.iter().rev().map(|(_, c)| *c));
+            stack.extend(kids.iter().rev().map(|(_, c)| (*c, p)));
         }
         hit
+    }
+
+    /// A window point as the point before all transforms from the window down to `node`
+    /// (spec 08: local coordinates are converted before the target's transform).
+    fn untransform(&self, layout: &Layout, node: u32, p: [f32; 2]) -> [f32; 2] {
+        let mut path = self.path(Some(node));
+        path.reverse();
+        path.iter().fold(p, |p, &id| {
+            let (Some(slot), Some(rect)) = (self.nodes.slot(NodeId(id)), layout.rect(id)) else {
+                return p;
+            };
+            transform(rect, |q| self.words(slot, q))
+                .and_then(invert)
+                .map_or(p, |inverse| apply(inverse, p))
+        })
     }
 
     /// The path from `node` to the root.
@@ -265,12 +289,7 @@ impl Kernel {
     }
 
     fn pointer_event(&mut self, ty: u16, target: (u32, Slot), input: &PointerInput, id: u32) {
-        let rect = self
-            .layout
-            .get()
-            .and_then(Option::as_ref)
-            .and_then(|l: &Layout| l.rect(target.0))
-            .unwrap_or_default();
+        let [lx, ly] = self.local(target.0, input.position);
         let mut e = Event::new(ty);
         e.sub = u16::try_from((input.pointer_type << 8) | input.button).unwrap_or(0);
         e.node = target.0;
@@ -278,8 +297,18 @@ impl Kernel {
         e.a = id;
         e.b = input.modifiers;
         let [x, y] = input.position;
-        e.v = [x - rect.x, y - rect.y, x, y].map(f32::to_bits);
+        e.v = [lx, ly, x, y].map(f32::to_bits);
         self.events.push(e);
+    }
+
+    /// `p` relative to the border box of `node`, before its transform (spec 08).
+    fn local(&self, node: u32, p: [f32; 2]) -> [f32; 2] {
+        let Some(layout) = self.layout.get().and_then(Option::as_ref) else {
+            return p;
+        };
+        let rect = layout.rect(node).unwrap_or_default();
+        let [x, y] = self.untransform(layout, node, p);
+        [x - rect.x, y - rect.y]
     }
 
     /// Updates `hover` and the enter and leave events for a new hovered path.
@@ -423,19 +452,12 @@ impl Kernel {
             }
             host_pointer_kind::WHEEL => {
                 if let Some(t) = target(self, event_mask::WHEEL) {
-                    let rect = self
-                        .layout
-                        .get()
-                        .and_then(Option::as_ref)
-                        .and_then(|l| l.rect(t.0))
-                        .unwrap_or_default();
+                    let [lx, ly] = self.local(t.0, input.position);
                     let mut e = Event::new(event_type::WHEEL);
                     e.node = t.0;
                     e.node_bound = true;
                     e.b = input.modifiers;
-                    let [x, y] = input.position;
-                    e.v =
-                        [input.wheel[0], input.wheel[1], x - rect.x, y - rect.y].map(f32::to_bits);
+                    e.v = [input.wheel[0], input.wheel[1], lx, ly].map(f32::to_bits);
                     self.events.push(e);
                 }
             }
