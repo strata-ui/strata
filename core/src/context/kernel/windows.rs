@@ -296,6 +296,12 @@ impl Kernel {
 
     /// Turns platform reports into events (spec 08, window group).
     pub fn platform_event(&mut self, ev: PlatformEvent) {
+        if let PlatformEvent::Key(window, k) = ev {
+            if self.windows.get(&window).is_some_and(|m| m.open) {
+                self.key_input(window, k);
+            }
+            return;
+        }
         if let PlatformEvent::Pointer(window, p) = ev {
             if self.windows.get(&window).is_some_and(|m| m.open) {
                 self.pointer(super::input::PointerInput {
@@ -330,6 +336,7 @@ impl Kernel {
                 (id, e)
             }
             PlatformEvent::FocusChanged(id, active) => {
+                self.window_activated(id, active);
                 let mut e = Event::new(event_type::WINDOW_FOCUS_CHANGED);
                 e.a = u32::from(active);
                 (id, e)
@@ -340,7 +347,7 @@ impl Kernel {
                 (id, e)
             }
             // handled above
-            PlatformEvent::Pointer(..) => return,
+            PlatformEvent::Pointer(..) | PlatformEvent::Key(..) => return,
         };
         // reports for windows that were closed meanwhile are stale
         if !self.windows.get(&id).is_some_and(|m| m.open) {

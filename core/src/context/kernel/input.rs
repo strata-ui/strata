@@ -62,7 +62,7 @@ pub(super) struct PointerState {
     /// Path from the hovered node to the root.
     hovered: Vec<u32>,
     /// Nodes with `pressed` set by this pointer.
-    pressed: Vec<u32>,
+    pub(super) pressed: Vec<u32>,
     down: Option<Down>,
     last_click: Option<LastClick>,
     capture: Option<u32>,
@@ -433,6 +433,10 @@ impl Kernel {
                 self.update_pressed(id, &path);
                 if let Some(t) = target(self, event_mask::POINTER_BUTTONS) {
                     self.pointer_event(event_type::POINTER_DOWN, t, &input, id);
+                }
+                // spec 13.3: a press focuses the deepest focusable node on its path
+                if !blocked && input.button == mouse_button::PRIMARY {
+                    self.focus_on_press(input.window, &path);
                 }
             }
             host_pointer_kind::UP => {

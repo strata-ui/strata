@@ -11,15 +11,16 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
     Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId, WindowLevel,
 };
 
 use super::{
-    Backend, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport, ThreadBound, Waker,
-    WindowOp, WindowRequest, WindowSpec, field,
+    Backend, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
+    ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
 };
 use crate::render::Frame;
 use crate::schema::enums::{
@@ -331,6 +332,245 @@ fn current_state(window: &Window) -> u32 {
     }
 }
 
+/// Spec 04.5: the character without modifiers (letters lowercase), or a named key.
+fn logical_key(key: &Key) -> u32 {
+    const UNKNOWN: u32 = 0x0011_FFFF;
+    const NAMED: [NamedKey; 36] = [
+        NamedKey::Enter,
+        NamedKey::Tab,
+        NamedKey::Backspace,
+        NamedKey::Escape,
+        NamedKey::Delete,
+        NamedKey::Insert,
+        NamedKey::Home,
+        NamedKey::End,
+        NamedKey::PageUp,
+        NamedKey::PageDown,
+        NamedKey::Space,
+        NamedKey::Clear,
+        NamedKey::ArrowLeft,
+        NamedKey::ArrowRight,
+        NamedKey::ArrowUp,
+        NamedKey::ArrowDown,
+        NamedKey::CapsLock,
+        NamedKey::NumLock,
+        NamedKey::ScrollLock,
+        NamedKey::PrintScreen,
+        NamedKey::Pause,
+        NamedKey::BrowserBack,
+        NamedKey::BrowserForward,
+        NamedKey::Help,
+        NamedKey::ContextMenu,
+        NamedKey::Shift,
+        NamedKey::Control,
+        NamedKey::Alt,
+        NamedKey::Super,
+        NamedKey::MediaPlayPause,
+        NamedKey::MediaStop,
+        NamedKey::MediaTrackNext,
+        NamedKey::MediaTrackPrevious,
+        NamedKey::AudioVolumeUp,
+        NamedKey::AudioVolumeDown,
+        NamedKey::AudioVolumeMute,
+    ];
+    const F_KEYS: [NamedKey; 24] = [
+        NamedKey::F1,
+        NamedKey::F2,
+        NamedKey::F3,
+        NamedKey::F4,
+        NamedKey::F5,
+        NamedKey::F6,
+        NamedKey::F7,
+        NamedKey::F8,
+        NamedKey::F9,
+        NamedKey::F10,
+        NamedKey::F11,
+        NamedKey::F12,
+        NamedKey::F13,
+        NamedKey::F14,
+        NamedKey::F15,
+        NamedKey::F16,
+        NamedKey::F17,
+        NamedKey::F18,
+        NamedKey::F19,
+        NamedKey::F20,
+        NamedKey::F21,
+        NamedKey::F22,
+        NamedKey::F23,
+        NamedKey::F24,
+    ];
+    let index = |list: &[NamedKey], n: &NamedKey| {
+        list.iter()
+            .position(|k| k == n)
+            .and_then(|i| u32::try_from(i).ok())
+    };
+    match key {
+        // the space bar produces the character as well (spec 04.5)
+        Key::Named(NamedKey::Space) => 0x20,
+        // the logo key is Meta (index 28) whatever the platform calls it
+        Key::Named(NamedKey::Meta) => 0x0011_001C,
+        Key::Named(n) => index(&NAMED, n)
+            .map(|i| 0x0011_0000 + i)
+            .or_else(|| index(&F_KEYS, n).map(|i| 0x0011_0100 + i))
+            .unwrap_or(UNKNOWN),
+        // the key without modifiers; letters are lowercase in spec 04.5
+        Key::Character(s) => s
+            .chars()
+            .next()
+            .map_or(UNKNOWN, |c| u32::from(c.to_lowercase().next().unwrap_or(c))),
+        _ => UNKNOWN,
+    }
+}
+
+/// Spec 04.5: the USB HID usage of a key on page 7 (keyboard), 0 when not mapped.
+fn physical_key(key: PhysicalKey) -> u32 {
+    const LETTERS: [KeyCode; 26] = [
+        KeyCode::KeyA,
+        KeyCode::KeyB,
+        KeyCode::KeyC,
+        KeyCode::KeyD,
+        KeyCode::KeyE,
+        KeyCode::KeyF,
+        KeyCode::KeyG,
+        KeyCode::KeyH,
+        KeyCode::KeyI,
+        KeyCode::KeyJ,
+        KeyCode::KeyK,
+        KeyCode::KeyL,
+        KeyCode::KeyM,
+        KeyCode::KeyN,
+        KeyCode::KeyO,
+        KeyCode::KeyP,
+        KeyCode::KeyQ,
+        KeyCode::KeyR,
+        KeyCode::KeyS,
+        KeyCode::KeyT,
+        KeyCode::KeyU,
+        KeyCode::KeyV,
+        KeyCode::KeyW,
+        KeyCode::KeyX,
+        KeyCode::KeyY,
+        KeyCode::KeyZ,
+    ];
+    // HID usages 0x1E to 0x31 and 0x33 to 0x53 in order (0x32, "non-US #", has no winit
+    // code), then the modifiers 0xE0 to 0xE7
+    const FROM_1E: [KeyCode; 20] = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::Digit0,
+        KeyCode::Enter,
+        KeyCode::Escape,
+        KeyCode::Backspace,
+        KeyCode::Tab,
+        KeyCode::Space,
+        KeyCode::Minus,
+        KeyCode::Equal,
+        KeyCode::BracketLeft,
+        KeyCode::BracketRight,
+        KeyCode::Backslash,
+    ];
+    const FROM_33: [KeyCode; 51] = [
+        KeyCode::Semicolon,
+        KeyCode::Quote,
+        KeyCode::Backquote,
+        KeyCode::Comma,
+        KeyCode::Period,
+        KeyCode::Slash,
+        KeyCode::CapsLock,
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+        KeyCode::F10,
+        KeyCode::F11,
+        KeyCode::F12,
+        KeyCode::PrintScreen,
+        KeyCode::ScrollLock,
+        KeyCode::Pause,
+        KeyCode::Insert,
+        KeyCode::Home,
+        KeyCode::PageUp,
+        KeyCode::Delete,
+        KeyCode::End,
+        KeyCode::PageDown,
+        KeyCode::ArrowRight,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowUp,
+        KeyCode::NumLock,
+        KeyCode::NumpadDivide,
+        KeyCode::NumpadMultiply,
+        KeyCode::NumpadSubtract,
+        KeyCode::NumpadAdd,
+        KeyCode::NumpadEnter,
+        KeyCode::Numpad1,
+        KeyCode::Numpad2,
+        KeyCode::Numpad3,
+        KeyCode::Numpad4,
+        KeyCode::Numpad5,
+        KeyCode::Numpad6,
+        KeyCode::Numpad7,
+        KeyCode::Numpad8,
+        KeyCode::Numpad9,
+        KeyCode::Numpad0,
+        KeyCode::NumpadDecimal,
+        KeyCode::IntlBackslash,
+        KeyCode::ContextMenu,
+    ];
+    // HID 0x68 to 0x73
+    const F13_TO_F24: [KeyCode; 12] = [
+        KeyCode::F13,
+        KeyCode::F14,
+        KeyCode::F15,
+        KeyCode::F16,
+        KeyCode::F17,
+        KeyCode::F18,
+        KeyCode::F19,
+        KeyCode::F20,
+        KeyCode::F21,
+        KeyCode::F22,
+        KeyCode::F23,
+        KeyCode::F24,
+    ];
+    const MODIFIERS: [KeyCode; 8] = [
+        KeyCode::ControlLeft,
+        KeyCode::ShiftLeft,
+        KeyCode::AltLeft,
+        KeyCode::SuperLeft,
+        KeyCode::ControlRight,
+        KeyCode::ShiftRight,
+        KeyCode::AltRight,
+        KeyCode::SuperRight,
+    ];
+    let PhysicalKey::Code(code) = key else {
+        return 0;
+    };
+    let usage = |list: &[KeyCode], first: u32| {
+        list.iter()
+            .position(|k| *k == code)
+            .and_then(|i| u32::try_from(i).ok())
+            .map(|i| first + i)
+    };
+    usage(&LETTERS, 0x04)
+        .or_else(|| usage(&FROM_1E, 0x1E))
+        .or_else(|| usage(&FROM_33, 0x33))
+        .or_else(|| usage(&F13_TO_F24, 0x68))
+        .or_else(|| usage(&MODIFIERS, 0xE0))
+        .map_or(0, |u| 0x0007_0000 | u)
+}
+
 fn modifiers(m: ModifiersState) -> u32 {
     let mut out = 0;
     for (on, bit) in [
@@ -541,6 +781,31 @@ impl ApplicationHandler for State {
                 .events
                 .push(PlatformEvent::OcclusionChanged(id, !occluded)),
             WindowEvent::ModifiersChanged(m) => self.modifiers = modifiers(m.state()),
+            // synthetic presses (keys held while the window gains focus) are no input
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                // spec 04.5: the key without modifiers (no Shift, AltGr or Option)
+                let unmodified = event.key_without_modifiers();
+                self.events.push(PlatformEvent::Key(
+                    id,
+                    KeyReport {
+                        logical: logical_key(&unmodified),
+                        physical: physical_key(event.physical_key),
+                        location: match event.location {
+                            KeyLocation::Left => 1,
+                            KeyLocation::Right => 2,
+                            KeyLocation::Numpad => 3,
+                            KeyLocation::Standard => 0,
+                        },
+                        modifiers: self.modifiers,
+                        pressed: event.state.is_pressed(),
+                        repeat: event.repeat,
+                    },
+                ));
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let l = position.to_logical::<f64>(native.window.scale_factor());
                 #[expect(
