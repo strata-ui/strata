@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core"]
+members = ["core", "bindings/rust/strata"]
 
 # [workspace.package] and [workspace.lints]: verbatim copy of docs/rules/snippets/workspace-lints.toml,
 # which stays the sync source for satellites; change both together. Rules: docs/rules/codestyle-rust.md.

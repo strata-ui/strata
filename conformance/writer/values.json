@@ -1,0 +1,36 @@
+{
+  "id": "writer/values",
+  "spec": "04-value-encoding.md#41-fixed-size-values-command-set",
+  "batch_id": 2,
+  "flags": 0,
+  "ops": [
+    { "op": "CREATE", "node": 10, "type": "box" },
+    { "op": "CREATE", "node": 11, "type": "text" },
+    { "op": "SET", "node": 10, "prop": "width", "value": { "value": 50.0, "unit": "percent" } },
+    { "op": "SET", "node": 10, "prop": "grid_column", "value": [-1, -3, 2] },
+    { "op": "SET", "node": 10, "prop": "z_index", "value": -7 },
+    { "op": "SET", "node": 10, "prop": "background_color", "value": [1.0, 0.5, 0.25, 0.75], "state": "hover" },
+    { "op": "SET", "node": 10, "prop": "translate", "value": [3.5, -2.0] },
+    { "op": "SET", "node": 10, "prop": "visible", "value": false },
+    { "op": "SET", "node": 11, "prop": "selectable", "value": true },
+    { "op": "SET", "node": 10, "prop": "flex_direction", "value": "column" },
+    { "op": "SET_DATA", "node": 11, "prop": "font_family", "value": ["Inter", "sans-serif"] },
+    {
+      "op": "SET_BULK",
+      "prop": "opacity",
+      "entries": [
+        [10, 0.5],
+        [11, 0.25]
+      ]
+    },
+    {
+      "op": "SET_BULK",
+      "prop": "background_color",
+      "state": "hover",
+      "entries": [
+        [10, [0.0, 0.25, 0.5, 1.0]],
+        [11, [1.0, 1.0, 0.0, 0.5]]
+      ]
+    }
+  ]
+}

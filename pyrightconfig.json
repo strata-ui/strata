@@ -20,7 +20,8 @@
       "pythonVersion": "3.11"
     },
     {
-      "root": "."
+      "root": ".",
+      "extraPaths": ["bindings/python"]
     }
   ]
 }

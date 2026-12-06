@@ -1,0 +1,18 @@
+{
+  "id": "reader/edges",
+  "spec": "03-buffer-format.md#35-data-area",
+  "buffer": "edges.bin",
+  "flags": 0,
+  "events": [
+    { "type": "DIAGNOSTIC", "sub": 1, "node": 3, "a": 0, "b": 2, "v": [5, 16, 999, 0], "data": "" },
+    {
+      "type": "QUERY_RESULT",
+      "sub": 18,
+      "node": 3,
+      "a": 0,
+      "b": 11,
+      "v": [1065353216, 1056964608, 1048576000, 1065353216],
+      "data": null
+    }
+  ]
+}
