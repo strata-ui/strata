@@ -11,6 +11,8 @@ extend-exclude = ["spec"]
 per-file-target-version = { "**/scripts/**" = "py311", "**/tools/**" = "py311" }
 
 [format]
+# Generated code is linted but not formatted: its layout is the generator's (rule N4).
+exclude = ["**/_generated/**"]
 line-ending = "lf"
 docstring-code-format = true
 
