@@ -157,7 +157,7 @@ jobs:
           persist-credentials: false
       - name: Install the MSRV toolchain
         run: |
-          msrv=$(sed -n 's/^rust-version = "\(.*\)".*/\1/p' Cargo.toml | head -n 1)
+          msrv=$(sed -n 's/^rust-version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
           rustup toolchain install "$msrv" --profile minimal
           echo "MSRV=$msrv" >>"$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
