@@ -12,7 +12,7 @@ use crate::nodes::Slot;
 use crate::parser::Record;
 use crate::scene::{Shape, apply, fit_radii, inner, invert, transform};
 use crate::schema::enums::{
-    activate_source, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
+    activate_source, cursor, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
     pointer_type, state_mask,
 };
 use crate::schema::{NodeId, StateMask, event_type, prop};
@@ -236,6 +236,54 @@ impl Kernel {
         })
     }
 
+    /// Spec 13.6: the cursor of the deepest node on `path` that sets one (`text` over an
+    /// `input`); the platform hears only of changes.
+    fn update_cursor(&mut self, window: u32, path: &[u32]) {
+        let wanted = path
+            .iter()
+            .find_map(|&n| {
+                let slot = self.nodes.slot(NodeId(n))?;
+                let c = self.words(slot, prop::CURSOR)[0];
+                if c != cursor::DEFAULT {
+                    Some(c)
+                } else if self.nodes.node_type(slot) == Some(crate::schema::NodeType::Input)
+                    && !self.disabled(slot)
+                {
+                    Some(cursor::TEXT)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(cursor::DEFAULT);
+        if self
+            .cursors
+            .get(&window)
+            .copied()
+            .unwrap_or(cursor::DEFAULT)
+            != wanted
+        {
+            self.cursors.insert(window, wanted);
+            self.ops.push(crate::platform::WindowOp::Request(
+                window,
+                crate::platform::WindowRequest::SetCursor(wanted),
+            ));
+        }
+    }
+
+    /// Finds the cursor again under a pointer that did not move when layout, the tree or a
+    /// `cursor` property changed (spec 13.6).
+    pub(super) fn refresh_cursors(&mut self) {
+        if !std::mem::take(&mut self.cursor_dirty) || self.cursor_at.is_empty() {
+            return;
+        }
+        let mut at: Vec<(u32, [f32; 2])> = self.cursor_at.iter().map(|(w, p)| (*w, *p)).collect();
+        at.sort_unstable_by_key(|(w, _)| *w);
+        for (window, p) in at {
+            let path = self.path(self.hit_test(window, p));
+            self.update_cursor(window, &path);
+        }
+    }
+
     /// The path from `node` to the root.
     fn path(&self, node: Option<u32>) -> Vec<u32> {
         let mut out = Vec::new();
@@ -403,6 +451,16 @@ impl Kernel {
             .is_some_and(|s| self.disabled(s));
         if input.pointer_type != pointer_type::TOUCH || input.kind == host_pointer_kind::LEAVE {
             self.hover(id, &path);
+        }
+        // a mouse or a hovering pen shows a cursor; its place is kept to find the cursor again
+        // when the content under it changes (spec 13.6)
+        if input.pointer_type != pointer_type::TOUCH {
+            if input.kind == host_pointer_kind::LEAVE {
+                self.cursor_at.remove(&input.window);
+            } else {
+                self.cursor_at.insert(input.window, input.position);
+            }
+            self.update_cursor(input.window, &path);
         }
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {

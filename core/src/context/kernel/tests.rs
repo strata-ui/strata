@@ -331,3 +331,84 @@ fn close_requested_respects_prevent_close() {
     ];
     assert_eq!(got, want);
 }
+
+#[test]
+fn the_hovered_nodes_cursor_goes_to_the_platform_once() {
+    use crate::platform::{WindowOp, WindowRequest};
+    use crate::schema::enums::{cursor, host_pointer_kind, pointer_type};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::BOX)
+        .create(3, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::APPEND, 0, 2, 3, 0, [0; 4]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [100f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    for (n, size) in [(2, 50.0f32), (3, 20.0)] {
+        b.set(n, prop::WIDTH, 0, [size.to_bits(), 0, 0, 0]);
+        b.set(n, prop::HEIGHT, 0, [size.to_bits(), 0, 0, 0]);
+    }
+    b.set(2, prop::CURSOR, 0, [cursor::POINTER, 0, 0, 0]);
+    b.set(3, prop::CURSOR, 0, [cursor::TEXT, 0, 0, 0]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = k.take_platform_ops();
+    let mouse = pointer_type::MOUSE << 8;
+    let mut moves = Buf::new(2);
+    moves.flags = flags::QUIET;
+    // the deepest node wins; the same cursor again sends nothing; outside: default
+    for (x, y) in [(10.0f32, 10.0f32), (12.0, 12.0), (40.0, 40.0), (90.0, 90.0)] {
+        moves.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            host_pointer_kind::MOVE,
+            mouse,
+            [x.to_bits(), y.to_bits(), 0, 0],
+        );
+    }
+    k.apply(&Batch::new(&moves.bytes()).unwrap());
+    let cursors: Vec<u32> = k
+        .take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Request(1, WindowRequest::SetCursor(c)) => Some(c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cursors, [cursor::TEXT, cursor::POINTER, cursor::DEFAULT]);
+    // the pointer stands still over node 3; its cursor changes: found again after layout
+    let mut back = Buf::new(3);
+    back.flags = flags::QUIET;
+    back.rec(
+        opcode::HOST_POINTER,
+        0,
+        1,
+        host_pointer_kind::MOVE,
+        mouse,
+        [10f32.to_bits(), 10f32.to_bits(), 0, 0],
+    );
+    k.apply(&Batch::new(&back.bytes()).unwrap());
+    let _ = k.take_platform_ops();
+    let mut change = Buf::new(4);
+    change.flags = flags::QUIET;
+    change.set(3, prop::CURSOR, 0, [cursor::MOVE, 0, 0, 0]);
+    k.apply(&Batch::new(&change.bytes()).unwrap());
+    k.layout();
+    assert_eq!(
+        k.take_platform_ops(),
+        [WindowOp::Request(1, WindowRequest::SetCursor(cursor::MOVE))]
+    );
+}

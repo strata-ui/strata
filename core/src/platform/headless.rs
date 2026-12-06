@@ -83,7 +83,8 @@ impl Headless {
                     }
                     WindowRequest::Center
                     | WindowRequest::RequestAttention
-                    | WindowRequest::BeginMove => return,
+                    | WindowRequest::BeginMove
+                    | WindowRequest::SetCursor(_) => return,
                 };
                 if *state != new_state {
                     *state = new_state;
