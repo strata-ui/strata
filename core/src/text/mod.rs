@@ -9,6 +9,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod editor;
+
+pub use editor::{Edit, EditView, Editors, Motion};
+
 use parley::fontique::{
     Blob, Collection, CollectionOptions, FamilyId, FontWidth, GenericFamily, SourceCache,
 };
@@ -128,6 +132,8 @@ pub struct TextEngine {
     shaped: HashMap<u32, Shaped>,
     /// Faces registered per font resource, to remove them on `RESOURCE_DESTROY`.
     registered: HashMap<u32, Vec<RegisteredFace>>,
+    /// The editors of `input` nodes (spec 12.7).
+    editors: HashMap<u32, editor::Editor>,
 }
 
 /// A face of a registered font: family and the attributes that identify it.
@@ -175,6 +181,7 @@ impl TextEngine {
             layouts: LayoutContext::new(),
             shaped: HashMap::new(),
             registered: HashMap::new(),
+            editors: HashMap::new(),
         }
     }
 
@@ -214,6 +221,7 @@ impl TextEngine {
     /// Forgets the shaped text of a node (destroyed, or its text or style changed).
     pub fn forget(&mut self, node: u32) {
         self.shaped.remove(&node);
+        self.editors.remove(&node);
     }
 
     fn shape(&mut self, text: &str, style: &Style) -> Layout<Color> {

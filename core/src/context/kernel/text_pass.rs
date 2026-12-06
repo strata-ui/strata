@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use super::Kernel;
 use crate::nodes::Slot;
 use crate::parser::formats::{Cursor, string_list};
-use crate::schema::enums::{font_style, layout_direction, text_wrap, unit};
+use crate::schema::enums::{font_style, input_kind, layout_direction, text_wrap, unit};
 use crate::schema::{DefaultValue, NodeId, NodeType, PropertyInfo, prop};
 use crate::style::{Resolved, Value};
 use crate::text::{GlyphRun, Metrics, Style};
@@ -16,6 +16,9 @@ const MAX_LINE_HEIGHT: f32 = 1.0e5;
 
 /// Largest `letter_spacing` in px, either way.
 const MAX_LETTER_SPACING: f32 = 1.0e4;
+
+/// Width of an `input` without a set width (spec 11.3).
+const INPUT_WIDTH: f32 = 200.0;
 
 /// Generic family names of spec 12.1; everything else is quoted as a family name.
 const GENERIC: [&str; 5] = ["system-ui", "sans-serif", "serif", "monospace", "emoji"];
@@ -131,6 +134,22 @@ impl Kernel {
                 .image_of(slot)
                 .map_or([0.0; 2], |img| [img.width as f32, img.height as f32]);
             return Some(size);
+        }
+        // spec 11.3: an input is 200 px wide and one line high, three with `multiline`
+        if self.nodes.node_type(slot) == Some(NodeType::Input) {
+            let style = self.text_style(slot);
+            let lines = if self.words(slot, prop::INPUT_KIND)[0] == input_kind::MULTILINE {
+                3.0
+            } else {
+                1.0
+            };
+            let line = self
+                .text
+                .get()?
+                .borrow_mut()
+                .measure_free(" ", &style, None)
+                .height;
+            return Some([INPUT_WIDTH, line * lines]);
         }
         let content = self.text_of(slot)?;
         let style = self.text_style(slot);

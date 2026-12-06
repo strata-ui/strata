@@ -122,7 +122,7 @@ pub enum WindowOp {
 }
 
 /// What the platform reports; node IDs identify the windows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PlatformEvent {
     /// The user wants to close the window.
     CloseRequested(u32),
@@ -140,6 +140,8 @@ pub enum PlatformEvent {
     Pointer(u32, PointerReport),
     /// A key press or release in a window.
     Key(u32, KeyReport),
+    /// Text a key press committed (spec 08.5 stage 2), after its `Key`.
+    Text(u32, String),
 }
 
 /// Keyboard input as the platform reports it (spec 04.5 key encoding).
