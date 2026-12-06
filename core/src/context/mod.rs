@@ -17,6 +17,9 @@ pub use kernel::{Diagnostic, Kernel};
 use crate::parser::{Batch, HeaderError};
 use crate::platform::{self, Backend, PlatformEvent, ThreadBound, Waker};
 
+/// Longest wait between two frames while animations run: one display interval at 60 Hz.
+const ANIMATION_FRAME: Duration = Duration::from_millis(16);
+
 /// Initialization flags (spec 02.1 `StrataInitFlags`).
 pub mod init_flags {
     /// Extra checks, lint diagnostics.
@@ -324,6 +327,8 @@ impl Context {
             drop(kernel);
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
+            // spec 15.5: animations advance to the time of this frame, before layout reads them
+            kernel.tick_animations();
             // stage 6: layout; stages 8 and 9: scene and rendering (spec 10.2)
             kernel.layout();
             let drawings = kernel.scenes();
@@ -345,6 +350,7 @@ impl Context {
                 kernel = self.kernel()?;
             }
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
+            let animating = kernel.animating();
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
                 return Ok(FrameOutput {
@@ -356,11 +362,15 @@ impl Context {
             if self.has_pending()? {
                 continue;
             }
-            // nothing to deliver: wait for the OS, a submit or the deadline
-            backend.pump(
-                deadline.map(|d| d.saturating_duration_since(Instant::now())),
-                &mut reports,
-            );
+            // nothing to deliver: wait for the OS, a submit or the deadline; running animations
+            // need the next frame within a display interval (spec 15)
+            let wait = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            let wait = if animating {
+                Some(wait.map_or(ANIMATION_FRAME, |w| w.min(ANIMATION_FRAME)))
+            } else {
+                wait
+            };
+            backend.pump(wait, &mut reports);
             self.report(&mut reports)?;
         }
     }

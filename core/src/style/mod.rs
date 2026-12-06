@@ -4,6 +4,7 @@
 //! The store is indexed by node slot but knows nothing about the tree; resolution takes the
 //! parent relation as a function, so `nodes` and `style` stay independent.
 
+pub mod anim;
 pub mod value;
 
 use std::sync::Arc;
@@ -115,7 +116,7 @@ impl Store {
     /// Like [`Store::own`], but computes the node's state only when it has state variants
     /// for `prop`: most properties are set without variants, and the state costs a walk up the
     /// tree (`disabled` of ancestors).
-    fn own_lazy(
+    pub fn own_lazy(
         &self,
         slot: Slot,
         prop: PropertyId,

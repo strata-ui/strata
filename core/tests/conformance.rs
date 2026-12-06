@@ -96,8 +96,27 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "Unit" => enums::unit::from_name(value),
         "EventMask" => enums::event_mask::from_name(value),
         "PointerEvents" => enums::pointer_events::from_name(value),
+        "Easing" => enums::easing::from_name(value),
+        "AnimationFlags" => enums::animation_flags::from_name(value),
         other => panic!("runner: add enum {other} to lookup_enum"),
     }
+}
+
+/// easing, flags and params of a `TransitionSpec` or `AnimationSpec` (spec 04.4).
+fn curve_words(op: &Json) -> Vec<u8> {
+    let easing = op.get("easing").map_or(0, |e| enum_value("Easing", e));
+    let flags = op
+        .get("flags")
+        .map_or(0, |e| enum_value("AnimationFlags", e));
+    let mut b = Vec::new();
+    b.extend(easing.to_le_bytes());
+    b.extend(flags.to_le_bytes());
+    let params = op.get("params").and_then(Json::as_array);
+    for i in 0..4 {
+        let w = params.and_then(|p| p.get(i)).map_or(0, f);
+        b.extend(w.to_le_bytes());
+    }
+    b
 }
 
 fn state(op: &Json) -> u32 {
@@ -268,6 +287,48 @@ impl Writer {
                     });
                 self.rec(opcode::SET_BULK, info.id, 0, count, state(op), [o, l, 0, 0]);
             }
+            // spec 04.4 TransitionSpec; "remove": true sends empty data
+            "SET_TRANSITION" => {
+                let info = prop(op);
+                let bytes = if op.get("remove").is_some() {
+                    Vec::new()
+                } else {
+                    let mut b = Vec::new();
+                    for w in [f(&op["duration"]), op.get("delay").map_or(0, f)] {
+                        b.extend(w.to_le_bytes());
+                    }
+                    b.extend(curve_words(op));
+                    b
+                };
+                let [o, l] = self.data(&bytes);
+                self.rec(opcode::SET_TRANSITION, info.id, node, 0, 0, [o, l, 0, 0]);
+            }
+            // spec 04.4 AnimationSpec
+            "ANIMATE" => {
+                let info = prop(op);
+                let mut b = Vec::new();
+                for w in fixed(info, &op["value"]) {
+                    b.extend(w.to_le_bytes());
+                }
+                for w in [f(&op["duration"]), op.get("delay").map_or(0, f)] {
+                    b.extend(w.to_le_bytes());
+                }
+                b.extend(curve_words(op));
+                let iterations = match op.get("iterations") {
+                    Some(Json::String(t)) if t == "inf" => f32::INFINITY.to_bits(),
+                    Some(n) => f(n),
+                    None => 1.0f32.to_bits(),
+                };
+                b.extend(iterations.to_le_bytes());
+                b.extend(0u32.to_le_bytes());
+                let [o, l] = self.data(&b);
+                self.rec(opcode::ANIMATE, info.id, node, 0, 0, [o, l, 0, 0]);
+            }
+            "STOP_ANIMATION" => {
+                let id = op.get("prop").map_or(0, |_| prop(op).id);
+                let keep = u32::from(op.get("keep").and_then(Json::as_bool).unwrap_or(false));
+                self.rec(opcode::STOP_ANIMATION, id, node, keep, 0, [0; 4]);
+            }
             "WINDOW_ACTION" => self.rec(
                 opcode::WINDOW_ACTION,
                 0,
@@ -293,6 +354,10 @@ impl Writer {
                     let [offset, len] = self.data(text.as_bytes());
                     v[2] = offset;
                     v[3] = len;
+                }
+                // property_value: u32[0] property ID
+                if op.get("prop").is_some() {
+                    v[0] = u32::from(prop(op).id);
                 }
                 self.rec(opcode::QUERY, 0, node, kind, u(op, "request"), v);
             }
@@ -391,6 +456,13 @@ impl Writer {
                         .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
                         .collect()
                 });
+                let mut v = v;
+                // data for the record: its DataRef goes to v[0..1]
+                if let Some(h) = op.get("data_hex") {
+                    let [o, l] = self.data(&hex(h.as_str().unwrap()));
+                    v[0] = o;
+                    v[1] = l;
+                }
                 let p = u16::try_from(u(op, "prop")).unwrap();
                 self.rec(
                     u16::try_from(u(op, "opcode")).unwrap(),
