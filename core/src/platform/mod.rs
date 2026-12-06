@@ -51,6 +51,10 @@ pub struct WindowSpec {
     pub transparent: bool,
     /// Shown (`WINDOW_ACTION show`) or hidden.
     pub visible: bool,
+    /// `titlebar` (enum `Titlebar`).
+    pub titlebar: u32,
+    /// `caption_buttons system`: the system's or the core's window buttons are shown.
+    pub caption_system: bool,
 }
 
 /// Bits naming the [`WindowSpec`] fields a [`WindowOp::Sync`] changes. Only these are applied,
@@ -80,12 +84,35 @@ pub mod field {
     pub const TRANSPARENT: u32 = 1 << 10;
     /// `visible`.
     pub const VISIBLE: u32 = 1 << 11;
+    /// `titlebar` and `caption_system`.
+    pub const TITLEBAR: u32 = 1 << 12;
     /// Every field.
-    pub const ALL: u32 = (1 << 12) - 1;
+    pub const ALL: u32 = (1 << 13) - 1;
+}
+
+/// The edge or corner a window is resized at (spec 16.3, resize borders).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeEdge {
+    /// Top.
+    North,
+    /// Bottom.
+    South,
+    /// Right.
+    East,
+    /// Left.
+    West,
+    /// Top right.
+    NorthEast,
+    /// Top left.
+    NorthWest,
+    /// Bottom right.
+    SouthEast,
+    /// Bottom left.
+    SouthWest,
 }
 
 /// One-shot window actions (spec 06.6); show, hide and close travel as [`WindowOp`]s.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowRequest {
     /// Bring to the front and focus.
     Focus,
@@ -105,6 +132,10 @@ pub enum WindowRequest {
     RequestAttention,
     /// Start moving with the pressed pointer.
     BeginMove,
+    /// Start resizing at an edge with the pressed pointer.
+    BeginResize(ResizeEdge),
+    /// Open the system's window menu at a point in window coordinates (spec 16.4).
+    ShowMenu([f32; 2]),
     /// Show this mouse cursor (enum `Cursor`, spec 13.6) over the window's content.
     SetCursor(u32),
 }

@@ -14,13 +14,18 @@ use crate::style::{Resolved, Value};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct WindowModel {
     /// The native window exists (after the first show, until close).
-    open: bool,
+    pub(super) open: bool,
     /// Shown or hidden while open.
     visible: bool,
     /// [`field`] bits of the properties changed since the last sync.
     changed: u32,
     /// Covered or minimized: not drawn (spec 10.3).
     occluded: bool,
+    /// The state the platform reported last (enum `WindowState`); `None` before a report.
+    pub(super) state: Option<u32>,
+    /// `titlebar` and `caption_buttons system` when the native window was created; macOS
+    /// keeps that style for the window's life.
+    pub(super) created_titlebar: Option<(u32, bool)>,
 }
 
 /// The [`field`] bits in which two specs differ; lengths compare bit for bit (NaN = NaN).
@@ -38,6 +43,10 @@ fn changed_fields(a: &WindowSpec, b: &WindowSpec) -> u32 {
         (a.theme != b.theme, field::THEME),
         (a.state != b.state, field::STATE),
         (a.transparent != b.transparent, field::TRANSPARENT),
+        (
+            a.titlebar != b.titlebar || a.caption_system != b.caption_system,
+            field::TITLEBAR,
+        ),
     ]
     .into_iter()
     .filter(|(differs, _)| *differs)
@@ -58,6 +67,7 @@ fn field_of(prop_id: u16) -> Option<u32> {
         prop::WINDOW_THEME => field::THEME,
         prop::WINDOW_STATE => field::STATE,
         prop::TRANSPARENT => field::TRANSPARENT,
+        prop::TITLEBAR | prop::CAPTION_BUTTONS => field::TITLEBAR,
         _ => return None,
     })
 }
@@ -145,6 +155,9 @@ impl Kernel {
             state: self.words(slot, prop::WINDOW_STATE)[0],
             transparent: self.words(slot, prop::TRANSPARENT)[0] != 0,
             visible,
+            titlebar: self.words(slot, prop::TITLEBAR)[0],
+            caption_system: self.words(slot, prop::CAPTION_BUTTONS)[0]
+                == crate::schema::enums::caption_buttons::SYSTEM,
         }
     }
 
@@ -176,6 +189,8 @@ impl Kernel {
         }
         *m = WindowModel::default();
         self.frames.remove(&id);
+        // a window opened again reports its insets again
+        self.chrome_removed(id);
         self.ops.push(WindowOp::Close(id));
         let mut e = Event::new(event_type::WINDOW_CLOSED);
         e.node = id;
@@ -193,6 +208,11 @@ impl Kernel {
                 format!("node {}: WINDOW_ACTION needs a window", r.node),
             ));
         }
+        let created_titlebar = (
+            self.words(slot, prop::TITLEBAR)[0],
+            self.words(slot, prop::CAPTION_BUTTONS)[0]
+                == crate::schema::enums::caption_buttons::SYSTEM,
+        );
         let Some(model) = self.windows.get_mut(&r.node) else {
             return Ok(());
         };
@@ -203,6 +223,7 @@ impl Kernel {
                 if show && !model.open {
                     // the native window is created with every property
                     model.changed = field::ALL;
+                    model.created_titlebar = Some(created_titlebar);
                 } else if model.open {
                     model.changed |= field::VISIBLE;
                 }
@@ -338,11 +359,18 @@ impl Kernel {
                 (id, e)
             }
             PlatformEvent::Moved(id, pos) => {
+                // a press after moving the window is no double press on its title bar
+                self.chrome_moved(id);
                 let mut e = Event::new(event_type::WINDOW_MOVED);
                 e.v = [pos[0].to_bits(), pos[1].to_bits(), 0, 0];
                 (id, e)
             }
             PlatformEvent::StateChanged(id, state) => {
+                if let Some(m) = self.windows.get_mut(&id) {
+                    m.state = Some(state);
+                }
+                // the title bar changes in full screen, its maximize button when maximized
+                self.repaint.insert(id);
                 let mut e = Event::new(event_type::WINDOW_STATE_CHANGED);
                 e.a = state;
                 (id, e)

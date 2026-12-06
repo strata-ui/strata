@@ -1,0 +1,95 @@
+{
+  "id": "render/titlebar",
+  "spec": "16-windows-overlays.md#163-title-bar",
+  "note": "The core draws minimize, maximize and close at the right of a 200 px window; the pointer hovers the close button, which turns red with a white cross.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            40
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "titlebar",
+          "value": "extended"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 190,
+          "y": 10
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "titlebar.png",
+    "pixels": [
+      [
+        156,
+        2,
+        [
+          196,
+          43,
+          28,
+          255
+        ]
+      ],
+      [
+        85,
+        16,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        60,
+        2,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

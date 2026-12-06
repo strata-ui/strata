@@ -266,6 +266,11 @@ impl Kernel {
                 }
             })
             .unwrap_or(cursor::DEFAULT);
+        self.send_cursor(window, wanted);
+    }
+
+    /// Shows `wanted` over `window` unless it shows already.
+    pub(super) fn send_cursor(&mut self, window: u32, wanted: u32) {
         if self
             .cursors
             .get(&window)
@@ -371,7 +376,7 @@ impl Kernel {
     }
 
     /// Updates `hover` and the enter and leave events for a new hovered path.
-    fn hover(&mut self, id: u32, path: &[u32]) {
+    pub(super) fn hover(&mut self, id: u32, path: &[u32]) {
         let state = self.pointers.entry(id).or_default();
         let old = std::mem::replace(&mut state.hovered, path.to_vec());
         // innermost first for leave, outermost first for enter
@@ -450,6 +455,19 @@ impl Kernel {
         }
         // one pointer per type: the mouse is 1 (spec 13.2)
         let id = input.pointer_type + 1;
+        // the window buttons and resize borders the core draws come first (spec 16.3), unless
+        // the content holds this pointer: a press or a capture keeps getting its moves
+        let busy = self
+            .pointers
+            .get(&id)
+            .is_some_and(|s| s.down.is_some() || s.capture.is_some());
+        if self.chrome_pointer(&input, busy) {
+            // the content under the title bar is no longer hovered
+            if input.kind == host_pointer_kind::MOVE {
+                self.hover(id, &[]);
+            }
+            return;
+        }
         let hit = if input.kind == host_pointer_kind::LEAVE {
             None
         } else {
@@ -514,6 +532,10 @@ impl Kernel {
                         self.input_pointer(h, at, host_pointer_kind::DOWN, shift);
                     }
                 }
+                // spec 16.4: window roles of a window with its own title bar
+                if !blocked {
+                    self.role_press(&input, &path);
+                }
             }
             host_pointer_kind::UP => {
                 self.input_drag(input.window, input.position, host_pointer_kind::UP);
@@ -525,6 +547,7 @@ impl Kernel {
                     && !blocked
                 {
                     self.click(id, &down, &path, &input);
+                    self.role_release(input.window, &down.path, &path, input.button);
                 }
                 self.update_pressed(id, &path);
                 if let Some(s) = self.pointers.get_mut(&id) {
