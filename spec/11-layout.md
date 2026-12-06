@@ -7,6 +7,7 @@ Strata adopts the CSS layout semantics for Flexbox, Grid and Block (D-013). Unle
 - Coordinates in logical px, origin top left, y pointing down.
 - **Border box:** `width` and `height` include padding and border (equivalent to `box-sizing: border-box`). There is no other box model.
 - **Content box** = border box minus border minus padding.
+- Sizes (`width`, `height`, `min_*`, `max_*`, `flex_basis`), padding and gaps are never negative: a negative value, set by the app or reached by an animation, lays out as 0. Margins and insets may be negative.
 - Transforms (`translate`, `scale`, `rotate`, `skew`) take effect after layout and do not influence it.
 
 ## 11.2 Layout modes

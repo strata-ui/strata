@@ -1,0 +1,32 @@
+{
+  "id": "layout/negative-lengths",
+  "spec": "11-layout.md#111-coordinates-and-box-model",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": -7 },
+        { "op": "SET", "node": 1, "prop": "flex_direction", "value": "column" },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "SET", "node": 1, "prop": "gap_row", "value": -5 },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "height", "value": -0.25 },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 3 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 10 },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 2 },
+        { "op": "QUERY", "node": 3, "kind": "node_rect", "request": 3 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "rect": [0, 0, 10, 0] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "rect": [0, 0, 10, 10] }
+  ]
+}
