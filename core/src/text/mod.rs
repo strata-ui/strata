@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FamilyId, FontWidth, GenericFamily, SourceCache,
+};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontStyle, FontWeight, Layout, LayoutContext,
     LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
@@ -124,7 +126,12 @@ pub struct TextEngine {
     fonts: FontContext,
     layouts: LayoutContext<Color>,
     shaped: HashMap<u32, Shaped>,
+    /// Faces registered per font resource, to remove them on `RESOURCE_DESTROY`.
+    registered: HashMap<u32, Vec<RegisteredFace>>,
 }
+
+/// A face of a registered font: family and the attributes that identify it.
+type RegisteredFace = (FamilyId, FontWidth, FontStyle, FontWeight);
 
 impl std::fmt::Debug for TextEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -167,7 +174,41 @@ impl TextEngine {
             },
             layouts: LayoutContext::new(),
             shaped: HashMap::new(),
+            registered: HashMap::new(),
         }
+    }
+
+    /// Adds a font registered by the app (`RESOURCE_CREATE` kind `font`) under `resource`;
+    /// false when no face could be read. All shaped text is dropped, because family
+    /// resolution may change.
+    pub fn register_font(&mut self, resource: u32, data: Arc<[u8]>) -> bool {
+        let families = self
+            .fonts
+            .collection
+            .register_fonts(Blob::new(Arc::new(data)), None);
+        let faces: Vec<_> = families
+            .into_iter()
+            .flat_map(|(family, infos)| {
+                infos
+                    .into_iter()
+                    .map(move |i| (family, i.width(), i.style(), i.weight()))
+            })
+            .collect();
+        let any = !faces.is_empty();
+        self.registered.insert(resource, faces);
+        self.shaped.clear();
+        any
+    }
+
+    /// Removes the faces of a destroyed font resource (spec 05.6 step 5).
+    pub fn unregister_font(&mut self, resource: u32) {
+        for (family, width, style, weight) in self.registered.remove(&resource).unwrap_or_default()
+        {
+            self.fonts
+                .collection
+                .unregister_font(family, width, style, weight);
+        }
+        self.shaped.clear();
     }
 
     /// Forgets the shaped text of a node (destroyed, or its text or style changed).

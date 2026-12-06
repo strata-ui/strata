@@ -1,0 +1,35 @@
+{
+  "id": "layout/image",
+  "spec": "11-layout.md#113-sizes-without-a-given-value",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [100, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "image" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "image", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "events", "value": "layout" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "RESOURCE_CREATE", "node": 10, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000e4944415478da63f8cfc00042ff010ff903fd9879d7000000000049454e44ae426082" }]
+    },
+    {
+      "batch_id": 3,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "RESOURCE_DESTROY", "node": 10 }]
+    }
+  ],
+  "expect": [
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 0, 0] },
+    { "type": "RESOURCE_READY", "node": 10 },
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 2, 1] },
+    { "type": "LAYOUT", "node": 2, "rect": [0, 0, 0, 0] }
+  ]
+}

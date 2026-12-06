@@ -3,8 +3,10 @@
 
 use super::Kernel;
 use crate::layout::{Layout, Rect};
-use crate::render::{self, Frame};
+use crate::render::{self, Frame, ImageCache, Target};
+use crate::resource::Image;
 use crate::scene;
+use crate::schema::NodeType;
 use crate::schema::enums::platform;
 use crate::schema::{NodeId, prop};
 use crate::text::GlyphRun;
@@ -29,14 +31,17 @@ pub struct Drawing {
 
 impl Drawing {
     /// Rasterizes the scene (stage 9).
-    pub fn draw(&self) -> Frame {
+    pub fn draw(&self, images: &mut ImageCache) -> Frame {
         render::render(
             &self.scene,
-            self.width,
-            self.height,
-            self.scale,
-            self.clear,
-            self.exact,
+            Target {
+                width: self.width,
+                height: self.height,
+                scale: self.scale,
+                clear: self.clear,
+                exact: self.exact,
+            },
+            images,
         )
     }
 }
@@ -70,6 +75,14 @@ impl scene::Source for Source<'_> {
 
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun> {
         self.kernel.glyphs_of(id, width)
+    }
+
+    fn image(&self, id: u32) -> Option<Image> {
+        let k = self.kernel;
+        let slot = k.nodes.slot(NodeId(id))?;
+        (k.nodes.node_type(slot) == Some(NodeType::Image))
+            .then(|| k.image_of(slot).cloned())
+            .flatten()
     }
 }
 

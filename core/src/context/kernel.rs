@@ -151,6 +151,8 @@ pub struct Kernel {
     window_metrics: HashMap<u32, ([f32; 2], f32)>,
     /// Shaped text per node; Parley's state is not `Send`, so it stays on the UI thread.
     text: ThreadBound<RefCell<TextEngine>>,
+    /// Registered resources (spec 05.6).
+    resources: resources::Resources,
     /// Windows to draw again in this frame (spec 10.3).
     repaint: BTreeSet<u32>,
     /// The last frame of each window, kept by the headless renderer for tests (spec 27.1).
@@ -182,6 +184,7 @@ impl Kernel {
             text: ThreadBound::new(RefCell::new(TextEngine::new(
                 info.platform != enums::platform::HEADLESS,
             ))),
+            resources: resources::Resources::default(),
             repaint: BTreeSet::new(),
             frames: HashMap::new(),
         }
@@ -254,7 +257,11 @@ impl Kernel {
                 tree,
                 self.windows.clone(),
                 self.ops.len(),
-                (self.layout_queries.clone(), self.window_metrics.clone()),
+                (
+                    self.layout_queries.clone(),
+                    self.window_metrics.clone(),
+                    self.resources.clone(),
+                ),
             )
         });
         let mark = self.events.len();
@@ -280,6 +287,7 @@ impl Kernel {
             self.windows = windows;
             self.ops.truncate(ops);
             self.layout_reset(queries.0, queries.1);
+            self.resources = queries.2;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -377,6 +385,9 @@ impl Kernel {
                 self.query(batch, r);
                 Ok(())
             }
+            opcode::RESOURCE_CREATE => self.resource_create(batch, r),
+            opcode::RESOURCE_DESTROY => self.resource_destroy(r),
+            opcode::RESOURCE_WRITE => self.resource_write(batch, r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -471,6 +482,7 @@ impl Kernel {
             self.forget_window(d);
             self.layout_removed(d.slot, d.id.0);
             self.text_removed(d.id.0);
+            self.resource_unused(d.id.0);
             self.store.clear(d.slot);
             if let Some(s) = self.states.get_mut(d.slot.index()) {
                 *s = StateMask::BASE;
@@ -592,6 +604,10 @@ impl Kernel {
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
         self.touch(slot, prop_id);
         self.layout_touch(slot, Some(prop_id));
+        if prop_id == prop::IMAGE {
+            let node = self.nodes.id(slot).0;
+            self.resource_used(node, value[0]);
+        }
         self.store
             .set(slot, PropertyId(prop_id), mask, Value::Fixed(value));
         Ok(dropped)
@@ -770,6 +786,7 @@ impl Kernel {
 
 mod layout_pass;
 mod render_pass;
+pub(super) mod resources;
 mod text_pass;
 mod windows;
 
