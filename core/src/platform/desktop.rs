@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use winit::event::{Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -21,14 +21,16 @@ use winit::window::{
 
 use super::a11y_bridge;
 use super::{
-    Backend, ImeReport, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport,
-    ResizeEdge, ThreadBound, Waker, WindowOp, WindowRequest, WindowSpec, field,
+    Backend, GestureReport, ImeReport, KeyReport, PlatformEvent, PlatformInfo, PlatformUnavailable,
+    PointerReport, ResizeEdge, ThreadBound, TouchReport, Waker, WindowOp, WindowRequest,
+    WindowSpec, field,
 };
 use crate::render::Frame;
 use crate::schema::enums::{
-    cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
-    wheel_delta_mode, window_kind, window_state, window_theme,
+    cursor, gesture_phase, host_pointer_kind, modifiers, mouse_button, platform, pointer_type,
+    titlebar, wheel_delta_mode, window_kind, window_state, window_theme,
 };
+use crate::schema::event_type;
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
 /// `strata_init` after `strata_shutdown` works (spec 02.2).
@@ -700,6 +702,16 @@ fn button_of(b: MouseButton) -> u32 {
     }
 }
 
+/// Enum `GesturePhase` of a winit touchpad gesture phase.
+fn gesture_phase_of(phase: TouchPhase) -> u32 {
+    match phase {
+        TouchPhase::Started => gesture_phase::BEGAN,
+        TouchPhase::Moved => gesture_phase::CHANGED,
+        TouchPhase::Ended => gesture_phase::ENDED,
+        TouchPhase::Cancelled => gesture_phase::CANCELLED,
+    }
+}
+
 /// The wheel of a pointer event that is no wheel event.
 const NO_WHEEL: ([f32; 2], u32) = ([0.0; 2], wheel_delta_mode::PIXEL);
 
@@ -716,6 +728,19 @@ impl State {
                 position,
                 wheel: wheel.0,
                 wheel_mode: wheel.1,
+            },
+        ));
+    }
+
+    fn gesture(&mut self, window: u32, ty: u16, phase: TouchPhase, value: f32) {
+        let position = self.cursor.get(&window).copied().unwrap_or_default();
+        self.events.push(PlatformEvent::Gesture(
+            window,
+            GestureReport {
+                ty,
+                phase: gesture_phase_of(phase),
+                value,
+                position,
             },
         ));
     }
@@ -1171,6 +1196,50 @@ impl ApplicationHandler for State {
                     host_pointer_kind::UP
                 };
                 self.pointer(id, kind, button_of(button), NO_WHEEL);
+            }
+            WindowEvent::Touch(Touch {
+                phase,
+                location,
+                id: finger,
+                ..
+            }) => {
+                let l = location.to_logical::<f64>(native.window.scale_factor());
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "window coordinates fit f32"
+                )]
+                let position = [l.x as f32, l.y as f32];
+                let kind = match phase {
+                    TouchPhase::Started => host_pointer_kind::DOWN,
+                    TouchPhase::Moved => host_pointer_kind::MOVE,
+                    TouchPhase::Ended => host_pointer_kind::UP,
+                    TouchPhase::Cancelled => host_pointer_kind::CANCEL,
+                };
+                self.events.push(PlatformEvent::Touch(
+                    id,
+                    TouchReport {
+                        finger,
+                        kind,
+                        modifiers: self.modifiers,
+                        position,
+                    },
+                ));
+            }
+            // touchpad gestures (macOS); winit gives no place, the mouse cursor is it
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                // winit: positive magnifies; spec 08.6: the scale factor since the last event
+                #[expect(clippy::cast_possible_truncation, reason = "a scale fits f32")]
+                let value = if delta.is_finite() {
+                    (1.0 + delta).max(0.0) as f32
+                } else {
+                    1.0
+                };
+                self.gesture(id, event_type::PINCH, phase, value);
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                // winit counts counterclockwise; Strata clockwise like the `rotate` property
+                let value = if delta.is_finite() { -delta } else { 0.0 };
+                self.gesture(id, event_type::ROTATE, phase, value);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let scale = native.window.scale_factor();

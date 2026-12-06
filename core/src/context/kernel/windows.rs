@@ -479,6 +479,21 @@ impl Kernel {
             }
             return;
         }
+        match ev {
+            PlatformEvent::Touch(window, t) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    self.touch_input(window, t);
+                }
+                return;
+            }
+            PlatformEvent::Gesture(window, g) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    self.touchpad_gesture(window, g);
+                }
+                return;
+            }
+            _ => {}
+        }
         let (id, mut e) = match ev {
             PlatformEvent::CloseRequested(id) => {
                 (id, Event::new(event_type::WINDOW_CLOSE_REQUESTED))
@@ -518,6 +533,8 @@ impl Kernel {
             }
             // handled above
             PlatformEvent::Pointer(..)
+            | PlatformEvent::Touch(..)
+            | PlatformEvent::Gesture(..)
             | PlatformEvent::Key(..)
             | PlatformEvent::Text(..)
             | PlatformEvent::Ime(..)

@@ -232,6 +232,8 @@ pub struct Kernel {
     text: ThreadBound<RefCell<TextEngine>>,
     /// Pointer state per pointer ID (spec 13.2).
     pointers: input::Pointers,
+    /// Touchscreen fingers and two-finger gestures (spec 13.2).
+    gestures: gestures::Gestures,
     /// Start of the real clock, for click counts outside the manual clock.
     started: std::time::Instant,
     /// Registered resources (spec 05.6).
@@ -321,6 +323,7 @@ impl Kernel {
                 info.platform != enums::platform::HEADLESS,
             ))),
             pointers: input::Pointers::default(),
+            gestures: gestures::Gestures::default(),
             started: std::time::Instant::now(),
             resources: resources::Resources::default(),
             repaint: BTreeSet::new(),
@@ -983,6 +986,7 @@ impl Kernel {
             self.input_removed(d.id.0);
             self.chrome_removed(d.id.0);
             self.scroll_input_removed(d.id.0);
+            self.gestures_removed(d.id.0);
             self.embed_removed(d.id.0);
             self.instance_removed(d.id.0);
             self.semantics_removed(d.id.0);
@@ -1528,6 +1532,7 @@ mod edit;
 mod embed;
 mod focus;
 mod frames;
+mod gestures;
 mod input;
 mod inspector;
 mod inspector_view;

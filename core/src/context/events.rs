@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use crate::schema::enums::gesture_phase;
 use crate::schema::{EVENT_MAGIC, FORMAT_VERSION, HEADER_SIZE, RECORD_SIZE, event_type};
 
 /// Event buffer flags (spec 03.2).
@@ -105,6 +106,26 @@ impl EventQueue {
                     let sum = f32::from_bits(prev.v[k]) + f32::from_bits(event.v[k]);
                     event.v[k] = sum.to_bits();
                 }
+                self.events.remove(recent + i);
+            }
+        } else if !self.no_coalescing
+            && matches!(event.ty, event_type::PINCH | event_type::ROTATE)
+            && u32::from(event.sub) == gesture_phase::CHANGED
+        {
+            // spec 08.3: PINCH deltas multiply, ROTATE deltas add; `began` and `ended` stay
+            let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
+            let same = |e: &Event| e.ty == event.ty && e.node == event.node;
+            if let Some(i) = self.events.range(recent..).rposition(same)
+                && let Some(prev) = self.events.get(recent + i)
+                && prev.sub == event.sub
+            {
+                let (a, b) = (f32::from_bits(prev.v[0]), f32::from_bits(event.v[0]));
+                let delta = if event.ty == event_type::PINCH {
+                    a * b
+                } else {
+                    a + b
+                };
+                event.v[0] = delta.to_bits();
                 self.events.remove(recent + i);
             }
         } else if !self.no_coalescing && is_coalescable(event.ty) {

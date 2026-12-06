@@ -364,7 +364,7 @@ impl Kernel {
     }
 
     /// The deepest node on `path` with `bit` in `events` (spec 08.4).
-    fn target(&self, path: &[u32], bit: u32) -> Option<(u32, Slot)> {
+    pub(super) fn target(&self, path: &[u32], bit: u32) -> Option<(u32, Slot)> {
         path.iter().find_map(|&id| {
             let slot = self.nodes.slot(NodeId(id))?;
             (self.words(slot, prop::EVENTS)[0] & bit != 0).then_some((id, slot))

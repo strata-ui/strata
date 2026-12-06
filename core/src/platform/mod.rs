@@ -205,6 +205,10 @@ pub enum PlatformEvent {
     OcclusionChanged(u32, bool),
     /// Mouse, pen or touch input in a window.
     Pointer(u32, PointerReport),
+    /// One finger on a touchscreen; several can be down at once (spec 13.2).
+    Touch(u32, TouchReport),
+    /// A two-finger gesture a touchpad recognized itself (spec 13.2 `PINCH`, `ROTATE`).
+    Gesture(u32, GestureReport),
     /// A key press or release in a window.
     Key(u32, KeyReport),
     /// Text a key press committed (spec 08.5 stage 2), after its `Key`.
@@ -294,6 +298,32 @@ pub struct PointerReport {
     pub wheel: [f32; 2],
     /// Enum `WheelDeltaMode`: what the wheel delta counts (px, lines or pages).
     pub wheel_mode: u32,
+}
+
+/// One finger on a touchscreen as the platform reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchReport {
+    /// The platform's ID of the finger, unique while it touches.
+    pub finger: u64,
+    /// Enum `HostPointerKind`: `down`, `move`, `up` or `cancel`.
+    pub kind: u32,
+    /// Flags `Modifiers`.
+    pub modifiers: u32,
+    /// Position in the window's content area, logical px.
+    pub position: [f32; 2],
+}
+
+/// A touchpad gesture as the platform reports it, in the units of spec 08.6.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureReport {
+    /// Event type `PINCH` or `ROTATE`.
+    pub ty: u16,
+    /// Enum `GesturePhase`.
+    pub phase: u32,
+    /// `PINCH`: scale since the last report; `ROTATE`: degrees clockwise since the last report.
+    pub value: f32,
+    /// Position of the mouse cursor in the window's content area, logical px.
+    pub position: [f32; 2],
 }
 
 /// Platform facts for `CAPABILITIES` (spec 04.4).

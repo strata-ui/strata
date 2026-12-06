@@ -4,14 +4,14 @@ use crate::schema::DiagnosticCode as D;
 use crate::schema::{DiagnosticCode, enums::node_type as nt};
 use crate::testing::{Buf, Ev, decode};
 
-fn kernel() -> Kernel {
+pub(super) fn kernel() -> Kernel {
     Kernel::new(
         crate::platform::headless().info(),
         enums::renderer::SOFTWARE,
     )
 }
 
-fn run(k: &mut Kernel, buf: &Buf) -> Vec<Ev> {
+pub(super) fn run(k: &mut Kernel, buf: &Buf) -> Vec<Ev> {
     k.apply(&Batch::new(&buf.bytes()).unwrap());
     let mut out = vec![0u8; 1 << 16];
     let written = k.write_events(&mut out).unwrap();
