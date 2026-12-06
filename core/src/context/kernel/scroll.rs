@@ -15,7 +15,7 @@ const SMOOTH_MS: f64 = 200.0;
 
 /// Wheel events this close together are one gesture: it stays with the scroll node that took
 /// it and is not handed outward at its edge (spec 13.2).
-const GESTURE_MS: f64 = 300.0;
+pub(super) const GESTURE_MS: f64 = 300.0;
 
 /// A smooth scroll in progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,12 +52,17 @@ impl ScrollState {
 }
 
 impl Kernel {
-    fn is_scroll(&self, slot: Slot) -> bool {
+    pub(super) fn is_scroll(&self, slot: Slot) -> bool {
         self.nodes.node_type(slot) == Some(NodeType::Scroll)
     }
 
+    /// Whether a scroll node starts at the right (spec 11, `layout_direction rtl`).
+    pub(super) fn scroll_rtl(&self, slot: Slot) -> bool {
+        self.words(slot, prop::LAYOUT_DIRECTION)[0] == crate::schema::enums::layout_direction::RTL
+    }
+
     /// Which axes a scroll node scrolls: `[x, y]`.
-    fn scroll_axes(&self, slot: Slot) -> [bool; 2] {
+    pub(super) fn scroll_axes(&self, slot: Slot) -> [bool; 2] {
         match self.words(slot, prop::SCROLL_AXIS)[0] {
             scroll_axis::HORIZONTAL => [true, false],
             scroll_axis::BOTH => [true, true],
@@ -92,7 +97,7 @@ impl Kernel {
     }
 
     /// Moves a scroll node to `pos` (layout clamps it) and lays it out again.
-    fn scroll_to_now(&mut self, slot: Slot, id: u32, pos: [f32; 2]) {
+    pub(super) fn scroll_to_now(&mut self, slot: Slot, id: u32, pos: [f32; 2]) {
         self.scroll.pos.insert(id, pos);
         // leaving the end by hand ends `stick_to_end` until the end is reached again
         if let Some((_, max)) = self.layout_scroll(id) {
@@ -102,8 +107,33 @@ impl Kernel {
         self.layout_touch(slot, Some(prop::SCROLL_OFFSET));
     }
 
+    /// Ends a smooth scroll of a scroll node where it is.
+    pub(super) fn stop_smooth(&mut self, id: u32) {
+        self.scroll.smooth.remove(&id);
+    }
+
+    /// Where a smooth scroll of a scroll node goes, if one runs.
+    fn smooth_target(&self, id: u32) -> Option<[f32; 2]> {
+        self.scroll.smooth.get(&id).map(|s| s.to)
+    }
+
+    /// The position a scroll node moves to (also what this batch moved it to already), within
+    /// the maximum of the last layout pass, and that maximum.
+    pub(super) fn scroll_now(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
+        let (laid, max) = self.layout_scroll(id)?;
+        let wanted = self.scroll.pos.get(&id).copied().unwrap_or(laid);
+        let pos = [0, 1].map(|i| {
+            if wanted[i].is_finite() {
+                wanted[i].clamp(0.0, max[i])
+            } else {
+                laid[i]
+            }
+        });
+        Some((pos, max))
+    }
+
     /// The clamped position and maximum of a scroll node from the last layout pass.
-    fn layout_scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
+    pub(super) fn layout_scroll(&self, id: u32) -> Option<([f32; 2], [f32; 2])> {
         self.layout.get()?.as_ref()?.scroll(id)
     }
 
@@ -156,10 +186,15 @@ impl Kernel {
     /// Moves one scroll node by a wheel delta; false when it cannot move that way.
     fn wheel_on(&mut self, slot: Slot, id: u32, delta: [f32; 2]) -> bool {
         {
-            let Some((pos, max)) = self.layout_scroll(id) else {
+            let Some((pos, max)) = self.scroll_now(id) else {
                 return false;
             };
             let axes = self.scroll_axes(slot);
+            // with right to left the horizontal position counts leftwards (spec 11)
+            let mut delta = delta;
+            if self.scroll_rtl(slot) {
+                delta[0] = -delta[0];
+            }
             let mut next = pos;
             for i in 0..2 {
                 if axes[i] && delta[i].is_finite() {
@@ -169,10 +204,81 @@ impl Kernel {
             if next.map(f32::to_bits) != pos.map(f32::to_bits) {
                 self.scroll.smooth.remove(&id);
                 self.scroll_to_now(slot, id, next);
+                self.wheel_moved(slot, id);
                 return true;
             }
         }
         false
+    }
+
+    /// A scroll key nobody took (spec 11, 13.2): arrows move 40 px, Page Up and Down and Space
+    /// (Shift+Space back) most of a view, Home and End to the ends; the nearest scroll area
+    /// on the focus path, else under the pointer, that can move that way.
+    pub(super) fn scroll_key(
+        &mut self,
+        window: u32,
+        focused: Option<u32>,
+        logical: u32,
+        mods: u32,
+    ) {
+        use super::focus::key;
+        const LINE: f32 = 40.0;
+        let shift = mods & crate::schema::enums::modifiers::SHIFT != 0;
+        let start = focused.or_else(|| {
+            let at = self.cursor_at.get(&window).copied()?;
+            self.hit_test(window, at)
+        });
+        let mut cur = start.and_then(|n| self.nodes.slot(NodeId(n)));
+        while let Some(slot) = cur {
+            cur = self.nodes.parent(slot);
+            let id = self.nodes.id(slot).0;
+            if !self.is_scroll(slot) || self.disabled(slot) {
+                continue;
+            }
+            // a running key scroll goes on from where it goes, so held keys keep pace
+            let Some((pos, max)) = self.scroll_now(id) else {
+                continue;
+            };
+            let pos = self
+                .smooth_target(id)
+                .map_or(pos, |t| [t[0].clamp(0.0, max[0]), t[1].clamp(0.0, max[1])]);
+            let view = self
+                .layout
+                .get()
+                .and_then(Option::as_ref)
+                .and_then(|l| l.content(id))
+                .map_or([0.0; 2], |c| [c.width, c.height]);
+            let axes = self.scroll_axes(slot);
+            // the horizontal arrows follow the screen: with right to left, Left moves on
+            let flip = if self.scroll_rtl(slot) { -1.0 } else { 1.0 };
+            let page = view[1] * 0.875;
+            let (axis, target) = match logical {
+                key::UP => (1, pos[1] - LINE),
+                key::DOWN => (1, pos[1] + LINE),
+                key::LEFT => (0, pos[0] - LINE * flip),
+                key::RIGHT => (0, pos[0] + LINE * flip),
+                key::PAGE_UP => (1, pos[1] - page),
+                key::SPACE | key::SPACE_NAMED if shift => (1, pos[1] - page),
+                key::PAGE_DOWN | key::SPACE | key::SPACE_NAMED => (1, pos[1] + page),
+                // Home and End go along the axis the area scrolls (vertical first)
+                key::HOME => (usize::from(axes[1]), 0.0),
+                key::END => (usize::from(axes[1]), max[usize::from(axes[1])]),
+                _ => return,
+            };
+            let target = target.clamp(0.0, max[axis]);
+            if !axes[axis] || target.to_bits() == pos[axis].to_bits() {
+                continue;
+            }
+            let mut to = pos;
+            to[axis] = target;
+            let behavior = if self.reduce_motion {
+                scroll_behavior::INSTANT
+            } else {
+                scroll_behavior::SMOOTH
+            };
+            self.scroll_by_behavior(slot, id, to, behavior);
+            return;
+        }
     }
 
     /// `SCROLL_TO` (spec 06): clamped to the valid range; smooth scrolls over 200 ms.
@@ -190,7 +296,13 @@ impl Kernel {
         Ok(())
     }
 
-    fn scroll_by_behavior(&mut self, slot: Slot, id: u32, target: [f32; 2], behavior: u32) {
+    pub(super) fn scroll_by_behavior(
+        &mut self,
+        slot: Slot,
+        id: u32,
+        target: [f32; 2],
+        behavior: u32,
+    ) {
         // layout clamps against the content of this frame (it may have just grown); only
         // what no content can make valid is dropped here
         let clamped = target.map(|v| if v.is_nan() { 0.0 } else { v.max(0.0) });
@@ -284,6 +396,7 @@ impl Kernel {
 
     /// Advances smooth scrolls to the time of this frame.
     pub fn tick_scroll(&mut self) {
+        self.tick_scroll_input();
         if self.scroll.smooth.is_empty() {
             return;
         }
@@ -303,7 +416,8 @@ impl Kernel {
                 continue;
             };
             let t = ((now - s.start_ms) / SMOOTH_MS).clamp(0.0, 1.0);
-            let k = curve.ease(t);
+            // the start is exactly where it starts
+            let k = if t <= 0.0 { 0.0 } else { curve.ease(t) };
             // the target as far as the content of the last layout reaches
             let s = match self.layout_scroll(id) {
                 Some((_, max)) => Smooth {

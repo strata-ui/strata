@@ -460,7 +460,8 @@ impl Kernel {
         let busy = self
             .pointers
             .get(&id)
-            .is_some_and(|s| s.down.is_some() || s.capture.is_some());
+            .is_some_and(|s| s.down.is_some() || s.capture.is_some())
+            || self.scroll_held(id);
         if self.chrome_pointer(&input, busy) {
             // the content under the title bar is no longer hovered
             if input.kind == host_pointer_kind::MOVE {
@@ -490,6 +491,12 @@ impl Kernel {
                 self.cursor_at.insert(input.window, input.position);
             }
             self.update_cursor(input.window, &path);
+        }
+        // scrollbars and touch pans come before the content (spec 13.2)
+        // a disabled node under the pointer neither starts nor ends them: the scroll node
+        // itself decides
+        if self.scroll_pointer(&input, id, &path) {
+            return;
         }
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {
@@ -592,6 +599,31 @@ impl Kernel {
                 }
             }
             _ => self.update_pressed(id, &path),
+        }
+    }
+
+    /// Ends the press of pointer `id` as cancelled: a touch became a pan (spec 13.2).
+    pub(super) fn cancel_press(&mut self, id: u32, window: u32, at: [f32; 2]) {
+        // a selection drag in an input ends too
+        self.input_drag(window, at, host_pointer_kind::CANCEL);
+        let capture = self.pointers.get(&id).and_then(|s| s.capture);
+        let down = self.pointers.get_mut(&id).and_then(|s| s.down.take());
+        let to = match capture {
+            Some(c) => self.nodes.slot(NodeId(c)).map(|s| (c, s)),
+            None => down
+                .as_ref()
+                .and_then(|d| self.target(&d.path, event_mask::POINTER_BUTTONS)),
+        };
+        if let Some(t) = to {
+            let mut e = Event::new(event_type::POINTER_CANCEL);
+            e.node = t.0;
+            e.node_bound = true;
+            e.a = id;
+            self.events.push(e);
+        }
+        self.update_pressed(id, &[]);
+        if let Some(s) = self.pointers.get_mut(&id) {
+            s.capture = None;
         }
     }
 

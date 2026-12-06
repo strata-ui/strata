@@ -45,7 +45,7 @@ Percentages against an indefinite reference size behave like `auto`.
 
 ## 11.6 Writing direction
 
-With `layout_direction rtl`, `row` and `row_reverse` are mirrored, `start` and `end` swapped, grid columns counted from the right, horizontal scroll areas start at the right, and `text_align start` means right aligned. Insets, padding, margin and corner radii stay physical (left stays left); templates use their own bindings for mirrored spacing ([21](21-templates-widgets.md)).
+With `layout_direction rtl`, `row` and `row_reverse` are mirrored, `start` and `end` swapped, grid columns counted from the right, horizontal scroll areas start at the right (their horizontal position, in `scroll_offset`, `SCROLL` and `scroll_state`, counts leftwards from the right edge), and `text_align start` means right aligned. Insets, padding, margin and corner radii stay physical (left stays left); templates use their own bindings for mirrored spacing ([21](21-templates-widgets.md)).
 
 ## 11.7 Pixel grid
 
