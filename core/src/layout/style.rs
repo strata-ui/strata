@@ -377,5 +377,10 @@ fn overflow_of<S: Source>(r: &Reader<'_, S>, node_type: Option<NodeType>, style:
             y: pick(axis != scroll_axis::HORIZONTAL, base.y),
         };
         style.scrollbar_width = 0.0;
+        // spec 11.9: a vertical virtual list stacks its rows at full width, whatever its
+        // own display and flex properties say
+        if axis == scroll_axis::VERTICAL && r.u(prop::VIRTUAL_COUNT) > 0 {
+            style.display = tf::Display::Block;
+        }
     }
 }

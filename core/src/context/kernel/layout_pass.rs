@@ -127,6 +127,11 @@ fn affects_layout(id: u16) -> Option<bool> {
         | prop::SCROLL_AXIS
         | prop::SCROLL_OFFSET
         | prop::STICK_TO_END
+        | prop::VIRTUAL_COUNT
+        | prop::VIRTUAL_FIRST_INDEX
+        | prop::VIRTUAL_ESTIMATED_SIZE
+        | prop::VIRTUAL_OVERSCAN
+        | prop::SCROLL_ANCHORING
         | prop::WINDOW_SIZE
         | prop::IMAGE => Some(false),
         _ => PropertyInfo::get(id)
@@ -162,6 +167,10 @@ impl layout::Source for Source<'_> {
 
     fn scroll_offset(&self, id: u32) -> Option<[f32; 2]> {
         self.0.scroll_wanted(id)
+    }
+
+    fn virtual_list(&self, id: u32) -> Option<layout::VirtualSpec> {
+        self.0.virtual_spec(id)
     }
 }
 
