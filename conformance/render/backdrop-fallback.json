@@ -1,0 +1,44 @@
+{
+  "id": "render/backdrop-fallback",
+  "spec": "17-platform.md#172-system-materials-backdrop",
+  "note": "Headless offers no system material (CAPABILITIES backdrop_mask = 1): a window with `backdrop` starts every frame opaque in the style's bg/canvas (Strata Standard light: #F7F7F8) instead of white, and UNSUPPORTED_ON_PLATFORM is reported once per context, not once per window.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [16, 12] },
+        { "op": "SET", "node": 1, "prop": "backdrop", "value": "mica" },
+        { "op": "SET", "node": 1, "prop": "padding_left", "value": 4 },
+        { "op": "SET", "node": 1, "prop": "padding_top", "value": 4 },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 4 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 4 },
+        { "op": "SET", "node": 2, "prop": "background_color", "value": [1, 0, 0, 1] },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" },
+        { "op": "CREATE", "node": 3, "type": "window" },
+        { "op": "SET", "node": 3, "prop": "window_size", "value": [8, 8] },
+        { "op": "SET", "node": 3, "prop": "backdrop", "value": "acrylic" },
+        { "op": "WINDOW_ACTION", "node": 3, "action": "show" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "UNSUPPORTED_ON_PLATFORM", "node": 1, "a": 0 },
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_RESIZED", "node": 3 }
+  ],
+  "image": {
+    "window": 1,
+    "png": "backdrop-fallback.png",
+    "pixels": [
+      [0, 0, [247, 247, 248, 255]],
+      [15, 11, [247, 247, 248, 255]],
+      [4, 4, [255, 0, 0, 255]],
+      [7, 7, [255, 0, 0, 255]],
+      [8, 8, [247, 247, 248, 255]]
+    ]
+  }
+}

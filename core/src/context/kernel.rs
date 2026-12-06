@@ -266,6 +266,8 @@ pub struct Kernel {
     instances: instance::Instances,
     /// The semantics trees last sent to the platform (spec 18.4).
     sent_semantics: a11y_pass::Sent,
+    /// A missing system material was reported (spec 17.2: once per context).
+    backdrop_reported: bool,
 }
 
 impl Kernel {
@@ -327,6 +329,7 @@ impl Kernel {
             embedding: embed::Embedding::default(),
             instances: instance::Instances::default(),
             sent_semantics: a11y_pass::Sent::default(),
+            backdrop_reported: false,
         }
     }
 
@@ -1449,6 +1452,7 @@ mod inspector_view;
 mod instance;
 mod layout_pass;
 mod lint_pass;
+mod materials;
 mod menu;
 mod overlay;
 mod render_pass;

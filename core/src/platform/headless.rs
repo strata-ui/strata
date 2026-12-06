@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::{
     Backend, PlatformEvent, PlatformInfo, Waker, WindowOp, WindowRequest, WindowSpec, field,
 };
-use crate::schema::enums::{platform, window_state};
+use crate::schema::enums::{backdrop, platform, window_state};
 
 #[derive(Debug, Default)]
 struct Signal {
@@ -200,6 +200,7 @@ impl Backend for Headless {
                 platform: host_platform(),
                 features: 0,
                 monitors: false,
+                backdrops: 1 << backdrop::NONE,
             };
         }
         // feature bits 0 multiple windows, 26 full screen
@@ -207,6 +208,7 @@ impl Backend for Headless {
             platform: platform::HEADLESS,
             features: 1 | (1 << 26),
             monitors: true,
+            backdrops: 1 << backdrop::NONE,
         }
     }
 

@@ -26,7 +26,7 @@ use super::{
 };
 use crate::render::Frame;
 use crate::schema::enums::{
-    cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
+    backdrop, cursor, host_pointer_kind, modifiers, mouse_button, platform, pointer_type, titlebar,
     window_kind, window_state, window_theme,
 };
 
@@ -83,6 +83,8 @@ struct Native {
     /// The AccessKit adapter (spec 18.4) and the window's latest tree.
     a11y: Option<a11y_bridge::Adapter>,
     a11y_latest: a11y_bridge::Latest,
+    /// A system material is behind the window: frames keep their alpha (spec 17.2).
+    material: bool,
 }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -100,10 +102,13 @@ impl Native {
             frame: None,
             a11y: None,
             a11y_latest: a11y_bridge::Latest::default(),
+            material: false,
         }
     }
 
     /// Copies the frame into the window: premultiplied sRGB is already the color over black.
+    /// In front of a system material the alpha goes along in the top byte, which the
+    /// Windows presenter (a GDI blit) copies and DWM blends over the material.
     fn show(&mut self) {
         let (Some(surface), Some(frame)) = (self.surface.as_mut(), self.frame.as_ref()) else {
             return;
@@ -120,8 +125,12 @@ impl Native {
         let Ok(mut buffer) = surface.buffer_mut() else {
             return;
         };
+        let alpha = if self.material { 0xFF } else { 0 };
         for (dst, px) in buffer.iter_mut().zip(frame.premultiplied().chunks_exact(4)) {
-            *dst = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
+            *dst = (u32::from(px[3] & alpha) << 24)
+                | (u32::from(px[0]) << 16)
+                | (u32::from(px[1]) << 8)
+                | u32::from(px[2]);
         }
         let _ = buffer.present();
     }
@@ -221,6 +230,7 @@ impl Backend for Desktop {
             platform,
             features: 1 | position | shell | (1 << 26) | (1 << 27) | (1 << 28),
             monitors: true,
+            backdrops: super::materials::offered(),
         }
     }
 
@@ -309,6 +319,34 @@ fn theme(value: u32) -> Option<Theme> {
         window_theme::LIGHT => Some(Theme::Light),
         window_theme::DARK => Some(Theme::Dark),
         _ => None,
+    }
+}
+
+/// Puts the window's system material behind it, or takes it away (spec 17.2); returns
+/// whether one is there. Without a material the title bar follows the window's theme again.
+fn set_material(window: &Window, spec: &WindowSpec) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = window.window_handle() else {
+            return false;
+        };
+        let RawWindowHandle::Win32(h) = handle.as_raw() else {
+            return false;
+        };
+        let dark = if spec.backdrop == backdrop::NONE {
+            window.theme() == Some(Theme::Dark)
+        } else {
+            spec.dark
+        };
+        super::materials::apply(h.hwnd.get(), spec.backdrop, dark);
+        spec.backdrop != backdrop::NONE
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // the kernel draws the fallback: `CAPABILITIES` offers no material here
+        let _ = (window, spec);
+        false
     }
 }
 
@@ -754,6 +792,8 @@ impl State {
                     a11y_bridge::Deactivation,
                 )
             });
+            // spec 17.2: the material is there before the window shows
+            let material = spec.backdrop != backdrop::NONE && set_material(&window, spec);
             window.set_visible(spec.visible);
             // the state first: a maximized size is not the window's normal size
             let state = current_state(&window);
@@ -766,6 +806,7 @@ impl State {
             let mut native = Native::new(window, state);
             native.a11y = adapter;
             native.a11y_latest = latest;
+            native.material = material;
             self.windows.insert(id, native);
             // the badge goes on once the taskbar button exists (spec 17.5)
             if let Some(hwnd) = self.hwnd_of(id) {
@@ -810,6 +851,9 @@ impl State {
         }
         if has(field::STATE) {
             apply_state(w, spec.state);
+        }
+        if has(field::BACKDROP) {
+            native.material = set_material(w, spec);
         }
         if has(field::VISIBLE) {
             w.set_visible(spec.visible);

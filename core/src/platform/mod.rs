@@ -18,6 +18,8 @@ mod a11y_bridge;
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
 mod host_surface;
+#[cfg(not(target_family = "wasm"))]
+mod materials;
 
 use std::sync::Arc;
 
@@ -64,6 +66,11 @@ pub struct WindowSpec {
     pub titlebar: u32,
     /// `caption_buttons system`: the system's or the core's window buttons are shown.
     pub caption_system: bool,
+    /// The system material shown (enum `Backdrop`, spec 17.2): `backdrop` where the platform
+    /// offers it and "reduce transparency" does not apply, else `none`.
+    pub backdrop: u32,
+    /// The material follows a dark window mode (only meaningful with a backdrop).
+    pub dark: bool,
 }
 
 /// Bits naming the [`WindowSpec`] fields a [`WindowOp::Sync`] changes. Only these are applied,
@@ -95,8 +102,10 @@ pub mod field {
     pub const VISIBLE: u32 = 1 << 11;
     /// `titlebar` and `caption_system`.
     pub const TITLEBAR: u32 = 1 << 12;
+    /// `backdrop` and `dark`.
+    pub const BACKDROP: u32 = 1 << 13;
     /// Every field.
-    pub const ALL: u32 = (1 << 13) - 1;
+    pub const ALL: u32 = (1 << 14) - 1;
 }
 
 /// The edge or corner a window is resized at (spec 16.3, resize borders).
@@ -306,6 +315,8 @@ pub struct PlatformInfo {
     pub features: u64,
     /// The backend reports its displays ([`PlatformEvent::Monitors`]).
     pub monitors: bool,
+    /// Bit n = value n of enum `Backdrop` is shown as a system material (spec 17.2).
+    pub backdrops: u32,
 }
 
 /// Why no platform backend could be created (`STRATA_E_PLATFORM`).

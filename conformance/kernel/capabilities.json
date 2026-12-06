@@ -1,0 +1,21 @@
+{
+  "id": "kernel/capabilities",
+  "spec": "04-value-encoding.md#capabilities",
+  "note": "Headless contexts report fixed capabilities: platform headless, feature bits 0 (multiple windows) and 26 (full screen), and no system material, so backdrop_mask holds only bit 0 (`none`, spec 17.2). Renderer, DataRef offsets and the kernel version are not pinned.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "QUERY", "node": 0, "kind": "capabilities", "request": 1 }]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "node": 0,
+      "a": 0,
+      "b": 1,
+      "data_u32": [0, 0, 0, 0, null, 67108865, 0, 1, 16384, null, 0, null, null, 0, 0, 0, 0]
+    }
+  ]
+}

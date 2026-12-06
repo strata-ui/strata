@@ -6,9 +6,9 @@
 use super::events::{Payload, PayloadWriter};
 use crate::platform::PlatformInfo;
 use crate::platform::settings::SystemSettings;
-use crate::schema::enums;
 
-/// Capabilities structure (spec 04.4). Feature bits come from the platform backend.
+/// Capabilities structure (spec 04.4). Feature bits and the backdrop mask come from the
+/// platform backend.
 pub(super) fn capabilities(info: PlatformInfo, renderer: u32) -> Payload {
     let mut w = PayloadWriter::default();
     w.u32(info.platform).u32(0).u32(0).u32(0);
@@ -16,7 +16,7 @@ pub(super) fn capabilities(info: PlatformInfo, renderer: u32) -> Payload {
     let [lo, hi] =
         [info.features & 0xFFFF_FFFF, info.features >> 32].map(|x| u32::try_from(x).unwrap_or(0));
     w.u32(lo).u32(hi);
-    w.u32(1 << enums::backdrop::NONE);
+    w.u32(info.backdrops);
     w.u32(16_384);
     w.data_ref(b"");
     w.data_ref(env!("CARGO_PKG_VERSION").as_bytes());

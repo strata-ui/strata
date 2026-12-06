@@ -1298,6 +1298,7 @@ fn agent_access_mixed_asks_the_user_per_connection() {
             platform: platform::WINDOWS,
             features: 0,
             monitors: false,
+            backdrops: 1 << enums::backdrop::NONE,
         },
         enums::renderer::SOFTWARE,
     );
@@ -1415,6 +1416,7 @@ fn monitors_are_unsupported_without_a_report() {
             platform: enums::platform::WINDOWS,
             features: 0,
             monitors: false,
+            backdrops: 1 << enums::backdrop::NONE,
         },
         enums::renderer::SOFTWARE,
     );
@@ -1673,6 +1675,7 @@ fn the_dock_menu_is_reported_as_not_offered() {
             platform: enums::platform::WINDOWS,
             features: 0,
             monitors: false,
+            backdrops: 1 << enums::backdrop::NONE,
         },
         enums::renderer::SOFTWARE,
     );

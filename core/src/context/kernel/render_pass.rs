@@ -233,13 +233,8 @@ impl Kernel {
             scene.items.extend(self.debug_items(id, &layout));
             // spec 18.4: the semantics tree goes with the frame that shows the change
             self.semantics_for(id, &layout);
-            // an opaque window starts white until styles give it a background
-            // (docs/implementation-status.md); a transparent one shows the desktop
-            let clear = if self.words(slot, prop::TRANSPARENT)[0] == 0 {
-                [1.0; 4]
-            } else {
-                [0.0; 4]
-            };
+            // spec 17.2: a material shows through, its fallback is opaque
+            let clear = self.window_clear(slot);
             out.push(Drawing {
                 window: id,
                 scene,

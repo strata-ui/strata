@@ -33,6 +33,8 @@ pub(super) struct WindowModel {
     /// A geometry `WINDOW_RESTORE_GEOMETRY` set, for the next sync, with the [`field`] bits
     /// of it that no later property change replaced.
     pub(super) restore: Option<(super::displays::Geometry, u32)>,
+    /// The system material as the platform and the last frame know it (spec 17.2).
+    pub(super) material: super::materials::Material,
 }
 
 /// `spec` with a restored geometry in place of the properties (spec 06).
@@ -69,6 +71,10 @@ fn changed_fields(a: &WindowSpec, b: &WindowSpec) -> u32 {
         (
             a.titlebar != b.titlebar || a.caption_system != b.caption_system,
             field::TITLEBAR,
+        ),
+        (
+            a.backdrop != b.backdrop || a.dark != b.dark,
+            field::BACKDROP,
         ),
     ]
     .into_iter()
@@ -172,6 +178,7 @@ impl Kernel {
     }
 
     pub(super) fn spec(&self, slot: Slot, visible: bool) -> WindowSpec {
+        let material = self.material(slot);
         WindowSpec {
             title: self.text(slot, prop::TITLE),
             size: self.vec2(slot, prop::WINDOW_SIZE),
@@ -188,11 +195,16 @@ impl Kernel {
             titlebar: self.words(slot, prop::TITLEBAR)[0],
             caption_system: self.words(slot, prop::CAPTION_BUTTONS)[0]
                 == crate::schema::enums::caption_buttons::SYSTEM,
+            backdrop: material.backdrop,
+            dark: material.dark,
         }
     }
 
-    /// Turns changed windows into `Sync` operations; called after every batch.
+    /// Turns changed windows into `Sync` operations; called after every batch and before
+    /// the platform takes its operations.
     pub(super) fn sync_windows(&mut self) {
+        // spec 17.2: settings, styles and modes change the material too, not only `backdrop`
+        self.sync_materials();
         let changed: Vec<(u32, bool, u32)> = self
             .windows
             .iter()
@@ -386,6 +398,7 @@ impl Kernel {
 
     /// Operations for the platform since the last call, in order.
     pub fn take_platform_ops(&mut self) -> Vec<WindowOp> {
+        self.sync_windows();
         std::mem::take(&mut self.ops)
     }
 
