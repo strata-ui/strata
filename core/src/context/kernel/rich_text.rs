@@ -17,7 +17,7 @@ use crate::schema::enums::{font_style, unit};
 use crate::schema::{NodeId, NodeType, PropertyInfo, prop};
 use crate::style::{Resolved, Value};
 use crate::text::{
-    Color, Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, Style, resolve_spans,
+    Color, Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, Style, link_spans, resolve_spans,
 };
 
 /// Largest `em` factor of a span's `line_height` (rule N6: bounded numbers).
@@ -224,6 +224,67 @@ impl Kernel {
         engine
             .borrow_mut()
             .link_at(node, &content, &style, inner.width, point)
+    }
+
+    /// The link spans of a `text` node in text order (spec 12.4: its focus stops inside the
+    /// node).
+    pub(super) fn links_of(&self, node: u32) -> Vec<u32> {
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return Vec::new();
+        };
+        if self.rich_value(slot).is_none() {
+            return Vec::new();
+        }
+        self.text_content(slot)
+            .map_or_else(Vec::new, |(_, style)| link_spans(&style.spans))
+    }
+
+    /// The text link span `span` of `node` covers (its accessible name, spec 18.2).
+    pub(super) fn link_text(&self, node: u32, span: u32) -> String {
+        let Some((content, style)) = self
+            .nodes
+            .slot(NodeId(node))
+            .and_then(|slot| self.text_content(slot))
+        else {
+            return String::new();
+        };
+        style
+            .spans
+            .iter()
+            .filter(|r| r.link == Some(span))
+            .filter_map(|r| content.get(r.range.clone()))
+            .collect()
+    }
+
+    /// The box around the glyphs of link span `span` of `node` in window coordinates, in
+    /// `layout`; `None` when none of it is shown.
+    pub(super) fn link_bounds(
+        &self,
+        layout: &crate::layout::Layout,
+        node: u32,
+        span: u32,
+    ) -> Option<crate::layout::Rect> {
+        let slot = self.nodes.slot(NodeId(node))?;
+        let (content, style) = self.text_content(slot)?;
+        let inner = layout.content(node)?;
+        let engine = self.text.get()?;
+        let boxes = engine
+            .borrow_mut()
+            .link_boxes(node, &content, &style, inner.width, span);
+        let (mut x0, mut y0) = (f32::INFINITY, f32::INFINITY);
+        let (mut x1, mut y1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+        for [x, y, w, h] in boxes {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + w);
+            y1 = y1.max(y + h);
+        }
+        (x0 <= x1 && y0 <= y1).then_some(crate::layout::Rect {
+            x: inner.x + x0,
+            y: inner.y + y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
     }
 }
 
@@ -443,5 +504,101 @@ mod tests {
         // over the first HH nothing changes; the link shows the pointer once; off the text
         // the default comes back
         assert_eq!(cursors, [cursor::POINTER, cursor::DEFAULT]);
+    }
+
+    /// Spec 12.4, 18.3: a link is a semantics node of its own that assistive technology
+    /// triggers and focuses; a disabled text's links and spans that are no link take no
+    /// action.
+    #[test]
+    fn assistive_technology_triggers_and_focuses_links() {
+        use crate::a11y;
+        use crate::parser::Batch;
+        use crate::platform::{A11yRequest, PlatformEvent, WindowOp};
+        use crate::schema::enums::{
+            activate_source, event_mask, focus_reason, node_type as nt, role, window_action,
+        };
+        use crate::schema::{event_type, opcode};
+        use crate::testing::{Buf, decode};
+        let mut k = Kernel::new(
+            crate::platform::headless().info(),
+            crate::schema::enums::renderer::SOFTWARE,
+        );
+        let mut b = Buf::new(1);
+        b.flags = crate::parser::flags::QUIET;
+        b.create(1, nt::WINDOW)
+            .create(2, nt::TEXT)
+            .create(3, nt::TEXT)
+            .append(1, 2)
+            .append(1, 3);
+        b.set(2, prop::EVENTS, 0, [event_mask::FOCUS, 0, 0, 0]);
+        b.set(3, prop::DISABLED, 0, [1, 0, 0, 0]);
+        // "HH HH" with span 0 over the second HH a link, on both texts
+        let [to, tl] = b.data(b"HH HH");
+        let [lo, ll] = b.data(b"x");
+        let mut value = words(&[to, tl, 1, 3, 5, 1, 0]);
+        value.extend(words(&[
+            u32::from(prop::SPAN_LINK) | (1 << 16),
+            lo,
+            ll,
+            0,
+            0,
+        ]));
+        let [vo, vl] = b.data(&value);
+        for node in [2, 3] {
+            b.rec(
+                opcode::SET_DATA,
+                prop::RICH_TEXT,
+                node,
+                0,
+                0,
+                [vo, vl, 0, 0],
+            );
+        }
+        b.rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+        k.apply(&Batch::new(&b.bytes()).unwrap());
+        k.platform_event(PlatformEvent::FocusChanged(1, true));
+        k.layout();
+        let _ = k.scenes();
+        let link = a11y::key(2, Some(0));
+        let sent: Vec<WindowOp> = k
+            .take_platform_ops()
+            .into_iter()
+            .filter(|op| matches!(op, WindowOp::Semantics(..)))
+            .collect();
+        let [WindowOp::Semantics(1, tree)] = sent.as_slice() else {
+            panic!("{sent:?}");
+        };
+        let node = tree.nodes.iter().find(|n| n.key() == link).unwrap();
+        assert_eq!((node.id, node.span, node.role), (2, Some(0), role::LINK));
+        assert_eq!(node.name, "HH");
+        let text = tree.nodes.iter().find(|n| n.key() == 2).unwrap();
+        assert_eq!(text.children, [link]);
+        let mut out = vec![0u8; 1 << 16];
+        let _ = k.write_events(&mut out);
+        for (key, request) in [
+            (link, A11yRequest::Click),
+            (link, A11yRequest::Focus),
+            // span 1 does not exist, span 0 of the disabled text is out of reach
+            (a11y::key(2, Some(1)), A11yRequest::Click),
+            (a11y::key(3, Some(0)), A11yRequest::Click),
+            (a11y::key(3, Some(0)), A11yRequest::Focus),
+        ] {
+            k.platform_event(PlatformEvent::A11yAction(1, key, request));
+        }
+        let w = k.write_events(&mut out).unwrap();
+        let got: Vec<(u16, u32, u32, u32)> = decode(&out[..w.bytes])
+            .1
+            .iter()
+            .map(|e| (e.ty, e.node, e.a, e.b))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (event_type::ACTIVATE, 2, activate_source::A11Y, 0),
+                (event_type::FOCUS, 2, focus_reason::PROGRAMMATIC, 0),
+            ]
+        );
+        assert_eq!((k.focused_node(1), k.focused_link(1)), (Some(2), Some(0)));
+        assert_eq!(k.semantics_of(1).focus, Some(link));
     }
 }

@@ -190,9 +190,9 @@ impl Kernel {
         }
         out.push("semantics:".to_owned());
         let tree = self.semantics_of(id);
-        let mut depth: crate::nodes::IdMap<u32, usize> = crate::nodes::IdMap::default();
+        let mut depth: crate::nodes::IdMap<u64, usize> = crate::nodes::IdMap::default();
         for n in &tree.nodes {
-            let d = depth.get(&n.id).copied().unwrap_or(0);
+            let d = depth.get(&n.key()).copied().unwrap_or(0);
             for c in &n.children {
                 depth.insert(*c, d + 1);
             }

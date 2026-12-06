@@ -42,8 +42,9 @@ impl Adapter {
     }
 }
 
-/// Actions assistive technology requested, per window, until the next pump.
-pub(super) type Requests = Arc<Mutex<Vec<(u32, u32, A11yRequest)>>>;
+/// Actions assistive technology requested, per window and semantics node key
+/// ([`crate::a11y::key`]), until the next pump.
+pub(super) type Requests = Arc<Mutex<Vec<(u32, u64, A11yRequest)>>>;
 
 /// The latest full tree of a window, for assistive technology that starts later.
 pub(super) type Latest = Arc<Mutex<Option<TreeUpdate>>>;
@@ -70,13 +71,10 @@ impl ActionHandler for Actions {
         let Some(req) = translate(&request) else {
             return;
         };
-        let Ok(node) = u32::try_from(request.target_node.0) else {
-            return;
-        };
         self.queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((self.window, node, req));
+            .push((self.window, request.target_node.0, req));
         (self.waker)();
     }
 }
@@ -270,19 +268,14 @@ pub(super) fn update(tree: &SemTree, scale: f64) -> TreeUpdate {
                     node.add_action(action);
                 }
             }
-            node.set_children(
-                n.children
-                    .iter()
-                    .map(|c| NodeId(u64::from(*c)))
-                    .collect::<Vec<_>>(),
-            );
-            (NodeId(u64::from(n.id)), node)
+            node.set_children(n.children.iter().map(|c| NodeId(*c)).collect::<Vec<_>>());
+            (NodeId(n.key()), node)
         })
         .collect();
     TreeUpdate {
         nodes,
         tree: Some(TreeInfo::new(NodeId(u64::from(tree.root)))),
         tree_id: TreeId::ROOT,
-        focus: NodeId(u64::from(tree.focus.unwrap_or(tree.root))),
+        focus: NodeId(tree.focus.unwrap_or(u64::from(tree.root))),
     }
 }

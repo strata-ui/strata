@@ -803,12 +803,7 @@ impl Kernel {
         if self.link_at(node, down.position) != Some(span) {
             return false;
         }
-        let mut e = Event::new(event_type::ACTIVATE);
-        e.node = node;
-        e.node_bound = true;
-        e.a = activate_source::POINTER;
-        e.b = span;
-        self.events.push(e);
+        self.activate_link(node, span, activate_source::POINTER);
         true
     }
 

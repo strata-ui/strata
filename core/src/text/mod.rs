@@ -15,7 +15,10 @@ mod lines;
 mod rich;
 
 pub use editor::{Edit, EditView, Editors, Motion};
-pub use rich::{Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, resolve as resolve_spans};
+pub use rich::{
+    Run, Span, SpanFeatures, SpanLineHeight, SpanStyle, links as link_spans,
+    resolve as resolve_spans,
+};
 
 use parley::editing::Cursor;
 use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
@@ -538,6 +541,24 @@ impl TextEngine {
         let (layout, shown) = self.layout(node, text, style, Some(width));
         let shown = &shown[..lines::spans_end(bounded(text), shown, style)];
         rich::link_at(layout, shown, &style.spans, point)
+    }
+
+    /// The glyph boxes of link span `link` (spec 12.4) of `node` laid out at `width`,
+    /// relative to the content box; none when the span is no link or not shown.
+    pub fn link_boxes(
+        &mut self,
+        node: u32,
+        text: &str,
+        style: &Style,
+        width: f32,
+        link: u32,
+    ) -> Vec<[f32; 4]> {
+        if style.spans.iter().all(|r| r.link != Some(link)) {
+            return Vec::new();
+        }
+        let (layout, shown) = self.layout(node, text, style, Some(width));
+        let shown = &shown[..lines::spans_end(bounded(text), shown, style)];
+        rich::link_boxes(layout, shown, &style.spans, link)
     }
 
     /// Measures a text that belongs to no node (query `text_measure`, spec 09.3).

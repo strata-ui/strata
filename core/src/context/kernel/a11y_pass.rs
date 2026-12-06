@@ -92,13 +92,34 @@ impl a11y::Source for Source<'_> {
     fn internal(&self, id: u32) -> bool {
         super::instance::is_internal(id)
     }
+
+    fn links(&self, id: u32) -> Vec<a11y::Link> {
+        let k = self.kernel;
+        k.links_of(id)
+            .into_iter()
+            .map(|span| a11y::Link {
+                span,
+                name: k.link_text(id, span),
+                bounds: self
+                    .layout
+                    .and_then(|l| k.link_bounds(l, id, span))
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
 }
 
 impl Kernel {
+    /// The semantics key of the focused node or link (spec 12.4) of the active window.
+    fn focused_key(&self) -> Option<u64> {
+        self.focused_now()
+            .map(|(w, n, _)| a11y::key(n, self.focused_link(w)))
+    }
+
     /// The semantics tree below `node`.
     pub(super) fn semantics_of(&self, node: u32) -> SemTree {
         let layout = self.layout.get().and_then(Option::as_ref);
-        let focused = self.focused_now().map(|(_, n, _)| n);
+        let focused = self.focused_key();
         a11y::build(
             &Source {
                 kernel: self,
@@ -142,7 +163,7 @@ impl Kernel {
         {
             return;
         }
-        let focused = self.focused_now().map(|(_, n, _)| n);
+        let focused = self.focused_key();
         let mut tree = a11y::build(
             &Source {
                 kernel: self,
@@ -163,13 +184,18 @@ impl Kernel {
         self.ops.push(WindowOp::Semantics(window, Box::new(tree)));
     }
 
-    /// An action of assistive technology (spec 18.3): click, focus and scrolling the core
-    /// does itself; the rest becomes `A11Y_ACTION`.
-    pub(super) fn a11y_action(&mut self, window: u32, node: u32, request: &A11yRequest) {
+    /// An action of assistive technology (spec 18.3) on the semantics node `key`: click,
+    /// focus and scrolling the core does itself; the rest becomes `A11Y_ACTION`.
+    pub(super) fn a11y_action(&mut self, window: u32, key: u64, request: &A11yRequest) {
+        let (node, span) = a11y::split(key);
         let Some(slot) = self.nodes.slot(NodeId(node)) else {
             return;
         };
         if self.window_of_slot(slot) != Some(window) || self.disabled(slot) {
+            return;
+        }
+        if let Some(span) = span {
+            self.a11y_link_action(window, node, span, request);
             return;
         }
         match request {
@@ -199,6 +225,24 @@ impl Kernel {
                 }
                 self.events.push(e);
             }
+        }
+    }
+
+    /// Spec 12.4: assistive technology triggers or focuses a link of a text node.
+    fn a11y_link_action(&mut self, window: u32, node: u32, span: u32, request: &A11yRequest) {
+        if !self.can_focus_link(node, span) {
+            return;
+        }
+        match request {
+            A11yRequest::Click => self.activate_link(node, span, activate_source::A11Y),
+            A11yRequest::Focus => {
+                self.focus_link(window, node, span, focus_reason::PROGRAMMATIC, true);
+            }
+            A11yRequest::ScrollIntoView => {
+                self.reveal_later(node, scroll_behavior::INSTANT, scroll_align::NEAREST);
+            }
+            // a link offers no other actions
+            A11yRequest::Other(..) => {}
         }
     }
 

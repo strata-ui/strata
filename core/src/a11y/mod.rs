@@ -51,6 +51,48 @@ pub trait Source {
     fn template_role(&self, id: u32) -> Option<u32>;
     /// Whether the node is internal to a template (not exposed, spec 18.1).
     fn internal(&self, id: u32) -> bool;
+    /// The links of a `text` node's `rich_text` in text order (spec 12.4).
+    fn links(&self, _id: u32) -> Vec<Link> {
+        Vec::new()
+    }
+}
+
+/// A link span of a `text` node (spec 12.4), as the semantics tree shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    /// Index of the span in the `RichText` value.
+    pub span: u32,
+    /// The text it covers.
+    pub name: String,
+    /// The box around its glyphs in window coordinates (empty when none is shown).
+    pub bounds: Rect,
+}
+
+/// The key of a semantics node: the node ID, and for a link of a `text` node (spec 12.4)
+/// the span index + 1 in the upper 32 bits. Platform interfaces identify nodes by it.
+pub fn key(node: u32, span: Option<u32>) -> u64 {
+    span.map_or(u64::from(node), |s| {
+        ((u64::from(s) + 1) << 32) | u64::from(node)
+    })
+}
+
+/// The node ID and the link span of a [`key`].
+pub fn split(key: u64) -> (u32, Option<u32>) {
+    let node = u32::try_from(key & u64::from(u32::MAX)).unwrap_or(0);
+    let span = (key >> 32)
+        .checked_sub(1)
+        .and_then(|s| u32::try_from(s).ok());
+    (node, span)
+}
+
+#[cfg(test)]
+#[test]
+fn keys_of_nodes_and_links_round_trip() {
+    assert_eq!(key(7, None), 7);
+    for (node, span) in [(7, None), (7, Some(0)), (u32::MAX, Some(u32::MAX - 1))] {
+        assert_eq!(split(key(node, span)), (node, span));
+    }
+    assert_ne!(key(7, Some(0)), key(7, None));
 }
 
 /// One node of the semantics tree.
@@ -58,6 +100,8 @@ pub trait Source {
 pub struct SemNode {
     /// The node it describes.
     pub id: u32,
+    /// For a link of a `text` node (spec 12.4): the index of its span.
+    pub span: Option<u32>,
     /// Enum `Role`.
     pub role: u32,
     /// Accessible name (18.2).
@@ -83,8 +127,15 @@ pub struct SemNode {
     pub level: u32,
     /// `live_region` (enum `LiveRegion`).
     pub live: u32,
-    /// Children in the semantics tree.
-    pub children: Vec<u32>,
+    /// Children in the semantics tree, by [`key`].
+    pub children: Vec<u64>,
+}
+
+impl SemNode {
+    /// Its [`key`].
+    pub fn key(&self) -> u64 {
+        key(self.id, self.span)
+    }
 }
 
 /// The semantics tree of a window or subtree.
@@ -94,8 +145,8 @@ pub struct SemTree {
     pub root: u32,
     /// Its nodes in pre-order.
     pub nodes: Vec<SemNode>,
-    /// The focused node, when it is in the tree.
-    pub focus: Option<u32>,
+    /// The [`key`] of the focused node, when it is in the tree.
+    pub focus: Option<u64>,
     /// The window's scale factor, for platforms that need physical px (host surfaces).
     pub scale: f32,
 }
@@ -159,8 +210,9 @@ fn text_of_node(src: &dyn Source, id: u32) -> String {
     s
 }
 
-/// Builds the semantics tree below `root` (spec 18.1).
-pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
+/// Builds the semantics tree below `root` (spec 18.1); `focused` is the [`key`] of the
+/// focused node or link.
+pub fn build(src: &dyn Source, root: u32, focused: Option<u64>) -> SemTree {
     let mut tree = SemTree {
         root,
         nodes: Vec::new(),
@@ -183,22 +235,75 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         let included = id == root || (!src.internal(id) && include(src, id));
         let me = if included {
             let node = describe(src, id);
-            if Some(id) == focused {
-                tree.focus = Some(id);
+            if Some(u64::from(id)) == focused {
+                tree.focus = Some(u64::from(id));
             }
             tree.nodes.push(node);
             let index = tree.nodes.len() - 1;
             if let Some(p) = parent {
-                tree.nodes[p].children.push(id);
+                tree.nodes[p].children.push(u64::from(id));
             }
             Some(index)
         } else {
             parent
         };
+        if src.node_type(id) == Some(NodeType::Text) {
+            add_links(src, &mut tree, id, me.filter(|_| included), me, focused);
+        }
         let kids = src.children(id);
         stack.extend(kids.into_iter().rev().map(|c| (c, me, depth + 1)));
     }
     tree
+}
+
+/// Spec 12.4: the links of the text `id` are nodes with the role `link`, below the text
+/// (`own` is its index when it is in the tree) or else below `parent`. A focused link takes
+/// the focus state from its text.
+fn add_links(
+    src: &dyn Source,
+    tree: &mut SemTree,
+    id: u32,
+    own: Option<usize>,
+    parent: Option<usize>,
+    focused: Option<u64>,
+) {
+    let bit = |name: &str| {
+        EnumInfo::by_name("A11yActions")
+            .and_then(|e| e.value(name))
+            .unwrap_or(0)
+    };
+    let disabled = src.states(id) & state_mask::DISABLED;
+    for link in src.links(id) {
+        let key = key(id, Some(link.span));
+        let mut states = disabled;
+        if Some(key) == focused {
+            states |= state_mask::FOCUS;
+            tree.focus = Some(key);
+            if let Some(i) = own {
+                tree.nodes[i].states &= !state_mask::FOCUS;
+            }
+        }
+        tree.nodes.push(SemNode {
+            id,
+            span: Some(link.span),
+            role: role::LINK,
+            name: link.name,
+            description: String::new(),
+            states,
+            checked: checked::FALSE,
+            expanded: expanded::NONE,
+            value: String::new(),
+            range: [f32::NAN; 3],
+            bounds: link.bounds,
+            actions: bit("click") | bit("focus") | bit("scroll_into_view"),
+            level: 0,
+            live: live_region::OFF,
+            children: Vec::new(),
+        });
+        if let Some(p) = parent {
+            tree.nodes[p].children.push(key);
+        }
+    }
 }
 
 fn effective_role(src: &dyn Source, id: u32) -> u32 {
@@ -320,6 +425,7 @@ fn describe(src: &dyn Source, id: u32) -> SemNode {
     actions |= bit("scroll_into_view");
     SemNode {
         id,
+        span: None,
         role: effective_role(src, id),
         name: name_of(src, id),
         description,
@@ -395,15 +501,15 @@ fn flag_names(e: &str, bits: u32) -> Vec<&'static str> {
 
 impl SemTree {
     /// The tree as JSON (the `a11y_snapshot` query, spec 09.3): one object per node with
-    /// `id`, `role`, `name`, `description`, `states`, `checked`, `expanded`, `value`,
+    /// `id` (and `span` for a link of a text node), `role`, `name`, `description`, `states`, `checked`, `expanded`, `value`,
     /// `range`, `bounds`, `actions`, `level` and `children` (nested objects).
     pub fn to_json(&self) -> String {
         let mut out = String::new();
-        let index: std::collections::HashMap<u32, usize> = self
+        let index: std::collections::HashMap<u64, usize> = self
             .nodes
             .iter()
             .enumerate()
-            .map(|(i, n)| (n.id, i))
+            .map(|(i, n)| (n.key(), i))
             .collect();
         if !self.nodes.is_empty() {
             self.node_json(0, &index, &mut out, 0);
@@ -414,14 +520,19 @@ impl SemTree {
     fn node_json(
         &self,
         at: usize,
-        index: &std::collections::HashMap<u32, usize>,
+        index: &std::collections::HashMap<u64, usize>,
         out: &mut String,
         depth: usize,
     ) {
         let Some(n) = self.nodes.get(at) else {
             return;
         };
-        let _ = write!(out, "{{\"id\":{},\"role\":", n.id);
+        let _ = write!(out, "{{\"id\":{}", n.id);
+        // spec 12.4: a link of a text node names its span
+        if let Some(span) = n.span {
+            let _ = write!(out, ",\"span\":{span}");
+        }
+        out.push_str(",\"role\":");
         json_str(out, enum_name("Role", n.role));
         out.push_str(",\"name\":");
         json_str(out, &n.name);

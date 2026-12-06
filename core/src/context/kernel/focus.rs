@@ -49,6 +49,8 @@ const CHORD_MODIFIERS: u32 = modifiers::SHIFT | modifiers::CTRL | modifiers::ALT
 pub(super) struct FocusState {
     /// The focused node of each window, and whether its ring shows.
     focused: IdMap<u32, (u32, bool)>,
+    /// The link span focused inside the focused `text` node of a window (spec 12.4).
+    link: IdMap<u32, u32>,
     /// The window that receives keyboard input (spec 13.3).
     active: Option<u32>,
     /// The most recently focused member of each `group` scope.
@@ -139,6 +141,38 @@ impl Kernel {
                 .is_some_and(|w| !self.blocked_by_modal(w, id))
     }
 
+    /// Whether the links of `node` can take focus (spec 12.4): the node is visible, enabled,
+    /// attached and not below a modal overlay, as for a focusable node.
+    fn links_reachable(&self, node: u32) -> bool {
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return false;
+        };
+        self.on_screen(slot)
+            && self.state(slot).0 & state_mask::DISABLED == 0
+            && self
+                .window_of_slot(slot)
+                .is_some_and(|w| !self.blocked_by_modal(w, node))
+    }
+
+    /// Whether link span `span` of the `text` node `node` can take focus (spec 12.4).
+    pub(super) fn can_focus_link(&self, node: u32, span: u32) -> bool {
+        self.links_reachable(node) && self.links_of(node).contains(&span)
+    }
+
+    /// Whether the focus `window` keeps on `node` is valid: the node can take focus, or the
+    /// link focused inside it can.
+    fn focus_valid(&self, window: u32, node: u32) -> bool {
+        match self.focus.link.get(&window) {
+            Some(&span) => self.can_focus_link(node, span),
+            None => self.can_focus(node),
+        }
+    }
+
+    /// The link span focused in `window` (spec 12.4), if any.
+    pub(super) fn focused_link(&self, window: u32) -> Option<u32> {
+        self.focus.link.get(&window).copied()
+    }
+
     /// Sets or clears a focus state bit on one node.
     fn focus_bit(&mut self, id: u32, bit: u32, on: bool) {
         let Some(slot) = self.nodes.slot(NodeId(id)) else {
@@ -194,6 +228,8 @@ impl Kernel {
             .and_then(|s| self.nodes.node_type(s))
             == Some(NodeType::Input);
         let visible = ring || is_input;
+        // the node itself takes focus, not a link inside it
+        self.focus.link.remove(&window);
         let old = self.focus.focused.get(&window).copied();
         if old.map(|(n, _)| n) == Some(node) {
             if old.map(|(_, v)| v) != Some(visible) {
@@ -232,6 +268,7 @@ impl Kernel {
         // a composition ends with the focus
         self.ime_cancel(node);
         self.focus.focused.remove(&window);
+        self.focus.link.remove(&window);
         self.focus_bit(node, state_mask::FOCUS, false);
         self.focus_bit(node, state_mask::FOCUS_VISIBLE, false);
         for a in self.focus.within.remove(&window).unwrap_or_default() {
@@ -255,8 +292,8 @@ impl Kernel {
                 continue;
             };
             let alive = self.nodes.slot(NodeId(node));
-            let valid =
-                alive.is_some_and(|s| self.window_of_slot(s) == Some(w)) && self.can_focus(node);
+            let valid = alive.is_some_and(|s| self.window_of_slot(s) == Some(w))
+                && self.focus_valid(w, node);
             if !valid {
                 self.blur_window(w, alive.is_some());
             }
@@ -281,7 +318,7 @@ impl Kernel {
             .nodes
             .slot(NodeId(node))
             .is_some_and(|s| self.window_of_slot(s) == Some(window));
-        (here && self.can_focus(node)).then_some((window, node, visible))
+        (here && self.focus_valid(window, node)).then_some((window, node, visible))
     }
 
     /// `FOCUS` (spec 06.7): an unfocusable node is a warning and changes nothing.
@@ -332,7 +369,7 @@ impl Kernel {
         }
         self.focus.active = Some(window);
         if let Some((node, visible)) = self.focus.focused.get(&window).copied()
-            && self.can_focus(node)
+            && self.focus_valid(window, node)
         {
             self.focus_event(
                 event_type::FOCUS,
@@ -359,6 +396,7 @@ impl Kernel {
         self.focus.group_member.retain(|g, m| *g != id && *m != id);
         self.focus.down.retain(|_, n| *n != id);
         self.focus.within.remove(&id);
+        self.focus.link.remove(&id);
         self.focus.key_pressed.retain(|(n, _)| *n != id);
         if self.focus.active == Some(id) {
             self.focus.active = None;
@@ -464,6 +502,15 @@ impl Kernel {
         if let Some(node) = focused
             && self.input_key(node, logical, mods)
         {
+            return;
+        }
+        // spec 12.4: Enter triggers a focused link
+        if logical == key::ENTER
+            && mods & CHORD_MODIFIERS == 0
+            && let Some(node) = focused
+            && let Some(span) = self.focused_link(window)
+        {
+            self.activate_link(node, span, activate_source::KEYBOARD);
             return;
         }
         // a focused template instance's behaviors take their keys like an input does
@@ -580,6 +627,53 @@ impl Kernel {
     /// `ACTIVATE` from `source` (assistive technology, agents).
     pub(super) fn activate_from(&mut self, node: u32, source: u32) {
         self.activate(node, source);
+    }
+
+    /// `ACTIVATE` for link span `span` of the text `node` (spec 12.4: `b` = span index).
+    pub(super) fn activate_link(&mut self, node: u32, span: u32, source: u32) {
+        let mut e = Event::new(event_type::ACTIVATE);
+        e.node = node;
+        e.node_bound = true;
+        e.a = source;
+        e.b = span;
+        self.events.push(e);
+    }
+
+    /// Moves the focus of `window` to link span `span` of the text `node` (spec 12.4): the
+    /// node holds the focus (`FOCUS` when it did not have it before, none when focus moves
+    /// between its links) and the link is remembered.
+    pub(super) fn focus_link(
+        &mut self,
+        window: u32,
+        node: u32,
+        span: u32,
+        reason: u32,
+        ring: bool,
+    ) {
+        match self.focus.focused.get(&window).copied() {
+            Some((n, visible)) if n == node => {
+                if ring && !visible {
+                    self.focus.focused.insert(window, (node, true));
+                    self.focus_bit(node, state_mask::FOCUS_VISIBLE, true);
+                }
+            }
+            _ => self.set_focus(window, node, reason, ring),
+        }
+        self.focus.link.insert(window, span);
+    }
+
+    /// Focuses a tab stop: a node, or a link inside a `text` node.
+    pub(super) fn focus_stop(
+        &mut self,
+        window: u32,
+        (node, span): (u32, Option<u32>),
+        reason: u32,
+        ring: bool,
+    ) {
+        match span {
+            Some(span) => self.focus_link(window, node, span, reason, ring),
+            None => self.set_focus(window, node, reason, ring),
+        }
     }
 
     /// Focus moved by the core on request (assistive technology), with the ring.
@@ -777,7 +871,7 @@ impl Kernel {
                 Some((_, true)) if self.surface(window).is_some() => {
                     self.focus_exit(window, back);
                 }
-                Some((next, _)) => self.set_focus(window, next, focus_reason::KEYBOARD, true),
+                Some((next, _)) => self.focus_stop(window, next, focus_reason::KEYBOARD, true),
                 // a surface without tab stops hands Tab straight back to its host
                 None if self.surface(window).is_some() => self.focus_exit(window, back),
                 None => {}
@@ -839,8 +933,15 @@ impl Kernel {
     }
 
     /// Spec 13.3 tab order: the stops of the scope Tab moves in (the nearest `contain`
-    /// scope, else the window), by `tab_index`, ties in tree order; a `group` is one stop.
-    pub(super) fn next_stop(&self, window: u32, focused: Option<u32>, back: bool) -> Option<u32> {
+    /// scope, else the window), by `tab_index`, ties in tree order; a `group` is one stop,
+    /// the links of a `text` node are stops after the node (spec 12.4). A stop is a node and
+    /// the link span inside it.
+    pub(super) fn next_stop(
+        &self,
+        window: u32,
+        focused: Option<u32>,
+        back: bool,
+    ) -> Option<(u32, Option<u32>)> {
         self.next_stop_wrap(window, focused, back).map(|(n, _)| n)
     }
 
@@ -862,7 +963,16 @@ impl Kernel {
     }
 
     /// The next tab stop, and whether the order wrapped around at the window's root.
-    fn next_stop_wrap(&self, window: u32, focused: Option<u32>, back: bool) -> Option<(u32, bool)> {
+    fn next_stop_wrap(
+        &self,
+        window: u32,
+        focused: Option<u32>,
+        back: bool,
+    ) -> Option<((u32, Option<u32>), bool)> {
+        // the link focused inside the focused node
+        let focused_link = focused
+            .filter(|&f| self.focused_node(window) == Some(f))
+            .and_then(|_| self.focused_link(window));
         // a dialog contains Tab; focus in another overlay stays in it; a modal overlay takes
         // Tab even when nothing is focused (spec 16.5)
         let in_overlay = focused
@@ -880,9 +990,9 @@ impl Kernel {
             .or(in_overlay)
             .or_else(|| self.modal_overlay(window))
             .unwrap_or(window);
-        // (tab_index, tree position, group or node)
-        let mut stops: Vec<(i32, usize, u32)> = Vec::new();
-        let mut here: Option<(i32, usize)> = None;
+        // (tab_index, tree position, place inside the node, group or node, link span)
+        let mut stops: Vec<(i32, usize, usize, u32, Option<u32>)> = Vec::new();
+        let mut here: Option<(i32, usize, usize)> = None;
         let mut position = 0usize;
         let mut stack = vec![scope];
         while let Some(id) = stack.pop() {
@@ -891,22 +1001,39 @@ impl Kernel {
             };
             position += 1;
             if Some(id) == focused {
-                here = Some((self.tab_index(slot), position));
+                // a focused link comes after the node and its links before it
+                let inside = focused_link
+                    .and_then(|s| self.links_of(id).iter().position(|&l| l == s))
+                    .map_or(0, |i| i + 1);
+                here = Some((self.tab_index(slot), position, inside));
             }
             if id != scope {
                 let scope_kind = self.words(slot, prop::FOCUS_SCOPE)[0];
                 if scope_kind == focus_scope::GROUP {
                     let members = self.group_members(id);
                     if !members.is_empty() {
-                        stops.push((self.tab_index(slot), position, id));
+                        stops.push((self.tab_index(slot), position, 0, id, None));
                     }
                     if focused.is_some_and(|f| members.contains(&f)) {
-                        here = Some((self.tab_index(slot), position));
+                        here = Some((self.tab_index(slot), position, 0));
                     }
                     continue;
                 }
                 if self.focus_mode(slot) == focusable::TAB && self.can_focus(id) {
-                    stops.push((self.tab_index(slot), position, id));
+                    stops.push((self.tab_index(slot), position, 0, id, None));
+                }
+                // spec 12.4: each link of a text is a stop of its own
+                if self.nodes.node_type(slot) == Some(NodeType::Text) {
+                    let links = self.links_of(id);
+                    if !links.is_empty() && self.links_reachable(id) {
+                        let t = self.tab_index(slot);
+                        stops.extend(
+                            links
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, s)| (t, position, i + 1, id, Some(s))),
+                        );
+                    }
                 }
             }
             let kids: Vec<u32> = self
@@ -926,17 +1053,21 @@ impl Kernel {
         let (next, wrapped) = match (here, back) {
             (Some(key), false) => stops
                 .iter()
-                .position(|(t, p, _)| (*t, *p) > key)
+                .position(|(t, p, i, _, _)| (*t, *p, *i) > key)
                 .map_or((0, true), |i| (i, false)),
             (Some(key), true) => stops
                 .iter()
-                .rposition(|(t, p, _)| (*t, *p) < key)
+                .rposition(|(t, p, i, _, _)| (*t, *p, *i) < key)
                 .map_or((len - 1, true), |i| (i, false)),
             (None, false) => (0, false),
             (None, true) => (len - 1, false),
         };
-        let stop = stops.get(next)?.2;
-        Some((self.enter_group(stop), wrapped && scope == window))
+        let &(_, _, _, stop, span) = stops.get(next)?;
+        let stop = match span {
+            Some(_) => (stop, span),
+            None => (self.enter_group(stop), None),
+        };
+        Some((stop, wrapped && scope == window))
     }
 
     /// The node a tab stop focuses: a group's remembered member, else its `selected` member,

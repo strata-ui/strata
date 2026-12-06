@@ -411,6 +411,30 @@ pub(super) fn link_at(
         .then_some(link)
 }
 
+/// The boxes of the glyphs of link span `link` (spec 12.4), relative to the content box.
+pub(super) fn link_boxes(
+    layout: &Layout<Color>,
+    text: &str,
+    runs: &[Run],
+    link: u32,
+) -> Vec<[f32; 4]> {
+    runs.iter()
+        .filter(|r| r.link == Some(link))
+        .filter_map(|r| clamp(text, &r.range))
+        .flat_map(|range| boxes(layout, range))
+        .collect()
+}
+
+/// The link spans (spec 12.4) of `runs` in text order, each once: the order of their focus
+/// stops.
+pub fn links(runs: &[Run]) -> Vec<u32> {
+    let mut seen = BTreeSet::new();
+    runs.iter()
+        .filter_map(|r| r.link)
+        .filter(|&l| seen.insert(l))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,6 +469,26 @@ mod tests {
                 (5..7, Some([0.0, 0.0, 1.0, 1.0]), None, Some(1)),
             ]
         );
+    }
+
+    #[test]
+    fn links_are_listed_once_in_text_order() {
+        let link = SpanStyle {
+            link: true,
+            ..SpanStyle::default()
+        };
+        let red = SpanStyle {
+            color: Some([1.0, 0.0, 0.0, 1.0]),
+            ..SpanStyle::default()
+        };
+        // span 0 links "ef", span 1 links "abcd" and is cut in two runs by the color of
+        // span 2 over "bc"
+        let runs = resolve(
+            "abcdef",
+            &[span(4, 6, link.clone()), span(0, 4, link), span(1, 3, red)],
+        );
+        assert_eq!(links(&runs), [1, 0]);
+        assert!(links(&resolve("abc", &[span(0, 3, SpanStyle::default())])).is_empty());
     }
 
     #[test]

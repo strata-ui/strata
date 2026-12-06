@@ -156,8 +156,8 @@ impl Kernel {
             host_focus::ENTER_FIRST | host_focus::ENTER_LAST => {
                 self.focus_window_only(window);
                 let back = r.a == host_focus::ENTER_LAST;
-                if let Some(node) = self.next_stop(window, None, back) {
-                    self.set_focus(window, node, focus_reason::KEYBOARD, true);
+                if let Some(stop) = self.next_stop(window, None, back) {
+                    self.focus_stop(window, stop, focus_reason::KEYBOARD, true);
                 }
             }
             host_focus::ENTER_RESTORE => self.window_activated(window, true),

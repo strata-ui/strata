@@ -211,8 +211,9 @@ pub enum PlatformEvent {
     Text(u32, String),
     /// The IME's composition (spec 08.5 stage 1).
     Ime(u32, ImeReport),
-    /// Assistive technology asks for an action on a node of the window.
-    A11yAction(u32, u32, A11yRequest),
+    /// Assistive technology asks for an action on a node of the window, by semantics node
+    /// key ([`crate::a11y::key`]: a node, or a link of a `text` node).
+    A11yAction(u32, u64, A11yRequest),
     /// A `FILE_DIALOG` or `MESSAGE_BOX` ended (spec 08 `DIALOG_RESULT`).
     DialogResult {
         /// The app's request ID.

@@ -470,7 +470,11 @@ impl Kernel {
             }
             self.activate_from(node, activate_source::AGENT);
         } else {
-            self.platform_event(PlatformEvent::A11yAction(window, node, request.clone()));
+            self.platform_event(PlatformEvent::A11yAction(
+                window,
+                u64::from(node),
+                request.clone(),
+            ));
         }
         Ok(Value::Bool(true))
     }
