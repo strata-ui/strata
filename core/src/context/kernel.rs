@@ -266,6 +266,8 @@ pub struct Kernel {
     instances: instance::Instances,
     /// The semantics trees last sent to the platform (spec 18.4).
     sent_semantics: a11y_pass::Sent,
+    /// Windows modal for other windows (spec 16.6).
+    modal: modal::Modal,
 }
 
 impl Kernel {
@@ -327,6 +329,7 @@ impl Kernel {
             embedding: embed::Embedding::default(),
             instances: instance::Instances::default(),
             sent_semantics: a11y_pass::Sent::default(),
+            modal: modal::Modal::default(),
         }
     }
 
@@ -1115,6 +1118,9 @@ impl Kernel {
         let mask = Self::mask(node, b)?;
         let (value, dropped) =
             validate_fixed(info, words).map_err(|e| value_diag(e, node, info))?;
+        if prop_id == prop::MODAL_FOR {
+            self.check_modal_for(node, value[0])?;
+        }
         if prop_id == prop::VIRTUAL_COUNT && value[0] > crate::layout::virtual_list::MAX_ROWS {
             return Err(diag(
                 D::LimitExceeded,
@@ -1448,6 +1454,7 @@ mod instance;
 mod layout_pass;
 mod lint_pass;
 mod menu;
+mod modal;
 mod overlay;
 mod render_pass;
 pub(super) mod resources;

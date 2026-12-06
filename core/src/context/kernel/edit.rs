@@ -368,6 +368,14 @@ impl Kernel {
             .data(DataRef { offset, length })
             .map_err(|e| super::data_diag(e, r.node, "HOST_IME preedit"))?;
         let text = utf8(bytes).map_err(|e| super::data_diag(e, r.node, "HOST_IME preedit"))?;
+        // spec 16.6: a blocked window composes nothing; a cancel still ends a composition
+        if matches!(
+            r.a,
+            composition_phase::START | composition_phase::UPDATE | composition_phase::COMMIT
+        ) && self.window_blocked(r.node)
+        {
+            return Ok(());
+        }
         // text and IME input come to the active window
         self.activated_by_input(r.node);
         let focused = self.focused_in(r.node);
@@ -870,6 +878,10 @@ impl Kernel {
             .data(r.data_ref())
             .map_err(|e| super::data_diag(e, r.node, "HOST_TEXT text"))?;
         let text = utf8(bytes).map_err(|e| super::data_diag(e, r.node, "HOST_TEXT text"))?;
+        // spec 16.6: a window modal for this one blocks its text input
+        if self.window_blocked(r.node) {
+            return Ok(());
+        }
         // text and IME input come to the active window
         self.activated_by_input(r.node);
         let focused = self.focused_in(r.node);

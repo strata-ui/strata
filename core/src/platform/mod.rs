@@ -68,6 +68,9 @@ pub struct WindowSpec {
     pub titlebar: u32,
     /// `caption_buttons system`: the system's or the core's window buttons are shown.
     pub caption_system: bool,
+    /// `modal_for`: the window this one belongs to (spec 16.6), 0 for none. Like `kind`, only
+    /// used when the native window is created.
+    pub owner: u32,
 }
 
 /// Bits naming the [`WindowSpec`] fields a [`WindowOp::Sync`] changes. Only these are applied,
@@ -157,6 +160,9 @@ pub enum WindowRequest {
     ImeArea([f32; 4]),
     /// The focused input is a password: the IME limits itself to Latin input (spec 12.7).
     ImePassword(bool),
+    /// Let the window take mouse and keyboard input (true) or not, while a window modal for
+    /// it is shown (spec 16.6).
+    SetEnabled(bool),
 }
 
 /// What the kernel asks the platform to do, in order.

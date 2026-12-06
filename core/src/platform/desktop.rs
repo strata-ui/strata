@@ -743,7 +743,19 @@ impl State {
 
     fn sync(&mut self, el: &ActiveEventLoop, id: u32, spec: &WindowSpec, fields: u32) {
         let Some(native) = self.windows.get_mut(&id) else {
-            let Ok(window) = el.create_window(attributes(spec)) else {
+            #[cfg_attr(
+                not(target_os = "windows"),
+                expect(unused_mut, reason = "only Windows owns windows so far")
+            )]
+            let mut attrs = attributes(spec);
+            // spec 16.6: a window modal for another one belongs to it (it stays above it and
+            // is minimized with it)
+            #[cfg(target_os = "windows")]
+            if let Some(owner) = self.hwnd_of(spec.owner) {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs = attrs.with_owner_window(owner);
+            }
+            let Ok(window) = el.create_window(attrs) else {
                 return;
             };
             apply_state(&window, spec.state);
@@ -867,6 +879,17 @@ impl State {
                 w.set_cursor(cursor_icon(c));
             }
             WindowRequest::ImeAllowed(on) => w.set_ime_allowed(on),
+            // spec 16.6: Windows blocks a disabled owner itself; elsewhere the kernel's
+            // blocking is all there is
+            WindowRequest::SetEnabled(on) => {
+                #[cfg(target_os = "windows")]
+                {
+                    use winit::platform::windows::WindowExtWindows;
+                    w.set_enable(on);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = on;
+            }
             WindowRequest::ImePassword(on) => w.set_ime_purpose(if on {
                 winit::window::ImePurpose::Password
             } else {

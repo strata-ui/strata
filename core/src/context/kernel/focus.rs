@@ -426,6 +426,11 @@ impl Kernel {
 
     /// A key event of a window, from `HOST_KEY` or the platform (spec 08.5).
     pub(super) fn key_input(&mut self, window: u32, k: KeyReport) {
+        // spec 16.6: a window modal for this one blocks its keys; a release still ends a press
+        // made before
+        if k.pressed && self.window_blocked(window) {
+            return;
+        }
         // spec 16.5: an overlay the app closed takes no more input
         self.overlays_sync();
         self.activated_by_input(window);

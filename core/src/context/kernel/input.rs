@@ -479,6 +479,15 @@ impl Kernel {
 
     /// Handles one pointer event (spec 13.2).
     pub fn pointer(&mut self, mut input: PointerInput) {
+        // spec 16.6: a window modal for this one blocks it; leaving and cancels still end
+        // what was going on
+        if !matches!(
+            input.kind,
+            host_pointer_kind::LEAVE | host_pointer_kind::CANCEL
+        ) && self.window_blocked(input.window)
+        {
+            return;
+        }
         if input.pointer_type != pointer_type::MOUSE
             && input.button == mouse_button::NONE
             && matches!(input.kind, host_pointer_kind::DOWN | host_pointer_kind::UP)

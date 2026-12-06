@@ -12,11 +12,17 @@ use crate::style::{Resolved, Value};
 
 /// Window state the kernel tracks beyond its properties.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one native window"
+)]
 pub(super) struct WindowModel {
     /// The native window exists (after the first show, until close).
     pub(super) open: bool,
     /// Shown or hidden while open.
-    visible: bool,
+    pub(super) visible: bool,
+    /// The platform was told that a window modal for this one blocks it (spec 16.6).
+    pub(super) blocked: bool,
     /// [`field`] bits of the properties changed since the last sync.
     pub(super) changed: u32,
     /// Covered or minimized: not drawn (spec 10.3).
@@ -147,6 +153,8 @@ impl Kernel {
         self.cursors.remove(&d.id.0);
         self.cursor_at.remove(&d.id.0);
         if self.windows.remove(&d.id.0).is_some_and(|m| m.open) {
+            // spec 16.6: the owner takes input again before its modal window goes
+            self.sync_modality(true);
             if self.surface(d.id.0).is_none() {
                 self.ops.push(WindowOp::Close(d.id.0));
             }
@@ -195,17 +203,27 @@ impl Kernel {
             titlebar: self.words(slot, prop::TITLEBAR)[0],
             caption_system: self.words(slot, prop::CAPTION_BUTTONS)[0]
                 == crate::schema::enums::caption_buttons::SYSTEM,
+            owner: self.words(slot, prop::MODAL_FOR)[0],
         }
     }
 
     /// Turns changed windows into `Sync` operations; called after every batch.
     pub(super) fn sync_windows(&mut self) {
-        let changed: Vec<(u32, bool, u32)> = self
+        // spec 16.6: owners are enabled before their modal windows go and disabled after
+        // these exist
+        self.sync_modality(true);
+        let mut changed: Vec<(u32, bool, u32)> = self
             .windows
             .iter()
             .filter(|(_, m)| m.changed != 0 && m.open)
             .map(|(id, m)| (*id, m.visible, m.changed))
             .collect();
+        // a window that belongs to another one is created after it (spec 16.6)
+        changed.sort_by_key(|(id, ..)| {
+            self.nodes
+                .slot(NodeId(*id))
+                .is_some_and(|s| self.words(s, prop::MODAL_FOR)[0] != 0)
+        });
         for (id, visible, fields) in changed {
             // an embedded window has no native window of its own (spec 19.1)
             if self.surface(id).is_some() {
@@ -220,6 +238,7 @@ impl Kernel {
         for m in self.windows.values_mut() {
             m.changed = 0;
         }
+        self.sync_modality(false);
     }
 
     pub(super) fn close_window(&mut self, id: u32) {
@@ -239,6 +258,8 @@ impl Kernel {
         self.frames.remove(&id);
         // a window opened again reports its insets again
         self.chrome_removed(id);
+        // spec 16.6: the owner takes input again before its modal window goes
+        self.sync_modality(true);
         if self.surface(id).is_none() {
             self.ops.push(WindowOp::Close(id));
         } else {
@@ -406,8 +427,11 @@ impl Kernel {
             return;
         }
         let ev = match ev {
+            // spec 16.6: a blocked owner composes nothing; the IME may still go away
             PlatformEvent::Ime(window, report) => {
-                if self.windows.get(&window).is_some_and(|m| m.open) {
+                let blocked = self.window_blocked(window)
+                    && !matches!(report, crate::platform::ImeReport::Disabled);
+                if !blocked && self.windows.get(&window).is_some_and(|m| m.open) {
                     let focused = self.focused_in(window);
                     match report {
                         crate::platform::ImeReport::Preedit(text, cursor) => {
@@ -427,13 +451,15 @@ impl Kernel {
                 return;
             }
             PlatformEvent::A11yAction(window, node, request) => {
-                if self.windows.get(&window).is_some_and(|m| m.open) {
+                if !self.window_blocked(window) && self.windows.get(&window).is_some_and(|m| m.open)
+                {
                     self.a11y_action(window, node, &request);
                 }
                 return;
             }
             PlatformEvent::Text(window, text) => {
-                if self.windows.get(&window).is_some_and(|m| m.open) {
+                if !self.window_blocked(window) && self.windows.get(&window).is_some_and(|m| m.open)
+                {
                     let focused = self.focused_in(window);
                     self.text_input(focused, &text);
                 }
@@ -526,6 +552,14 @@ impl Kernel {
             }
             PlatformEvent::FocusChanged(id, active) => {
                 self.window_activated(id, active);
+                // spec 16.6: activating a blocked owner activates the window modal for it
+                if active
+                    && let Some(modal) = self.modal_target(id)
+                    && self.surface(modal).is_none()
+                {
+                    self.ops
+                        .push(WindowOp::Request(modal, WindowRequest::Focus));
+                }
                 let mut e = Event::new(event_type::WINDOW_FOCUS_CHANGED);
                 e.a = u32::from(active);
                 (id, e)
