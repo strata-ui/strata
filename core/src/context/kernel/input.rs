@@ -507,6 +507,8 @@ impl Kernel {
         if self.scroll_pointer(&input, id, &path) {
             return;
         }
+        // `drag_value` tracks follow the pointer (spec 21.3)
+        self.behavior_pointer(&input, id, &path);
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {
             Some(c) => k.nodes.slot(NodeId(c)).map(|s| (c, s)),
@@ -697,6 +699,9 @@ impl Kernel {
                 e.node_bound = true;
                 e.a = activate_source::POINTER;
                 self.events.push(e);
+                if let Some(n) = node {
+                    self.behavior_activated(n);
+                }
             }
         }
     }

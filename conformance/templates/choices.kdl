@@ -1,0 +1,28 @@
+strata-template version=1
+
+template "Choices" {
+    role "radio_group"
+    param "selected" type="string" default="a" id=0x8001
+    behavior "choice_group" param="selected"
+    root {
+        set flex_direction="row"
+        node "template" use="ChoiceA"
+        node "template" use="ChoiceB"
+    }
+}
+
+template "ChoiceA" {
+    role "radio"
+    behavior "choice" value="a"
+    root {
+        set width="10px" height="10px"
+    }
+}
+
+template "ChoiceB" {
+    role "radio"
+    behavior "choice" value="b"
+    root {
+        set width="10px" height="10px"
+    }
+}
