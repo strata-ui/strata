@@ -68,6 +68,8 @@ pub struct WindowSpec {
     pub titlebar: u32,
     /// `caption_buttons system`: the system's or the core's window buttons are shown.
     pub caption_system: bool,
+    /// `icon` once its image is ready; `None` shows the system's default icon.
+    pub icon: Option<shell::Icon>,
 }
 
 /// Bits naming the [`WindowSpec`] fields a [`WindowOp::Sync`] changes. Only these are applied,
@@ -99,8 +101,10 @@ pub mod field {
     pub const VISIBLE: u32 = 1 << 11;
     /// `titlebar` and `caption_system`.
     pub const TITLEBAR: u32 = 1 << 12;
+    /// `icon`.
+    pub const ICON: u32 = 1 << 13;
     /// Every field.
-    pub const ALL: u32 = (1 << 13) - 1;
+    pub const ALL: u32 = (1 << 14) - 1;
 }
 
 /// The edge or corner a window is resized at (spec 16.3, resize borders).

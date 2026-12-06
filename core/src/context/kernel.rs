@@ -1152,6 +1152,10 @@ impl Kernel {
         if prop_id == prop::INPUT_KIND {
             self.input_kind_set(slot);
         }
+        // the value stays; a resource of another kind shows the default icon
+        if prop_id == prop::ICON {
+            self.icon_kind_check(node, value[0])?;
+        }
         Ok(dropped)
     }
 

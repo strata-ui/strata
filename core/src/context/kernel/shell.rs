@@ -92,19 +92,24 @@ impl Kernel {
         out
     }
 
-    /// What tray node `id` shows now.
-    fn tray_spec(&self, id: u32) -> Option<TraySpec> {
-        let slot = self.nodes.slot(NodeId(id))?;
-        let icon_id = self.words(slot, prop::TRAY_ICON)[0];
-        let icon = (icon_id != 0)
-            .then(|| self.resource_image(icon_id))
+    /// The pixels of image resource `id` once it is ready, for a tray or window icon; `None`
+    /// (the default icon) for resource 0, one that is loading, failed or no image.
+    pub(super) fn resource_icon(&self, id: u32) -> Option<Icon> {
+        (id != 0)
+            .then(|| self.resource_image(id))
             .flatten()
             .map(|img| Icon {
                 id: img.id,
                 width: img.width,
                 height: img.height,
                 pixels: std::sync::Arc::clone(&img.pixels),
-            });
+            })
+    }
+
+    /// What tray node `id` shows now.
+    fn tray_spec(&self, id: u32) -> Option<TraySpec> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        let icon = self.resource_icon(self.words(slot, prop::TRAY_ICON)[0]);
         let menu = self.words(slot, prop::TRAY_MENU)[0];
         let mut budget = MAX_MENU_ENTRIES;
         Some(TraySpec {

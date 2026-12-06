@@ -182,7 +182,7 @@ impl Kernel {
                 reload: false,
             });
         }
-        Ok(())
+        self.windows_with_icon_check(r.node)
     }
 
     /// `RESOURCE_DESTROY` (spec 05.6 step 5).
@@ -297,8 +297,10 @@ impl Kernel {
         }
     }
 
-    /// The nodes showing resource `id` are laid out and drawn again.
+    /// The nodes showing resource `id` are laid out and drawn again; windows with it as
+    /// `icon` show it again.
     fn resource_changed(&mut self, id: u32) {
+        self.window_icons_changed(id);
         let users: Vec<u32> = self
             .resources
             .users
@@ -376,6 +378,8 @@ impl Kernel {
                     self.template_registered(done.id);
                 }
                 self.resource_changed(done.id);
+                // spec 05.6 step 4: a window icon shows from RESOURCE_READY on
+                self.sync_windows();
             }
             Err(err) => self.load_failed(done.id, err),
         }
@@ -424,6 +428,11 @@ impl Kernel {
             keep_bytes: false,
             reload: true,
         });
+    }
+
+    /// Enum `ResourceKind` of resource `id`, if it exists.
+    pub(super) fn resource_kind(&self, id: u32) -> Option<u32> {
+        self.resources.entries.get(&id).map(|e| e.kind)
     }
 
     /// Whether resource `id` exists.

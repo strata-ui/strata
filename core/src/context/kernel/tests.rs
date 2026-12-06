@@ -1924,3 +1924,161 @@ fn the_dock_menu_is_reported_as_not_offered() {
     let events = run(&mut k, &b);
     assert!(diag_codes(&events).is_empty());
 }
+
+/// The `icon` of window 1 in every `Sync` that changes it, as (width, height) or `None`.
+fn icon_syncs(k: &mut Kernel) -> Vec<Option<(u32, u32)>> {
+    use crate::platform::{WindowOp, field};
+    k.take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Sync(1, spec, fields) if fields & field::ICON != 0 => {
+                Some(spec.icon.map(|i| (i.width, i.height)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Runs the load jobs of `k` on this thread, as the context's loader would.
+fn finish_loads(k: &mut Kernel) {
+    for job in k.take_load_jobs() {
+        let resources::Source::Bytes(bytes) = &job.source else {
+            panic!("bytes only");
+        };
+        k.finish_load(resources::LoadResult {
+            id: job.id,
+            generation: job.generation,
+            result: crate::resource::decode(job.kind, bytes),
+            read: None,
+        });
+    }
+}
+
+#[test]
+fn window_icons_follow_their_image_resource() {
+    use enums::{resource_kind, window_action};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    let png = b.data(&crate::resource::tests_png());
+    b.create(1, nt::WINDOW)
+        .rec(
+            opcode::RESOURCE_CREATE,
+            0,
+            10,
+            resource_kind::IMAGE,
+            0,
+            [png[0], png[1], 0, 0],
+        )
+        .set(1, prop::ICON, 0, [10, 0, 0, 0])
+        .rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    run(&mut k, &b);
+    // the window is created before the image is ready: the default icon
+    assert_eq!(icon_syncs(&mut k), [None]);
+    // RESOURCE_READY: the icon goes out without a batch
+    finish_loads(&mut k);
+    assert_eq!(icon_syncs(&mut k), [Some((2, 1))]);
+    // RESET: the default icon again
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    b.rec(opcode::RESET, prop::ICON, 1, 0, u32::MAX, [0; 4]);
+    run(&mut k, &b);
+    assert_eq!(icon_syncs(&mut k), [None]);
+    // set again: the ready image at once
+    let mut b = Buf::new(3);
+    b.flags = flags::QUIET;
+    b.set(1, prop::ICON, 0, [10, 0, 0, 0]);
+    run(&mut k, &b);
+    assert_eq!(icon_syncs(&mut k), [Some((2, 1))]);
+    // RESOURCE_DESTROY: as with resource 0 (spec 05.6 step 5)
+    let mut b = Buf::new(4);
+    b.flags = flags::QUIET;
+    b.rec(opcode::RESOURCE_DESTROY, 0, 10, 0, 0, [0; 4]);
+    run(&mut k, &b);
+    assert_eq!(icon_syncs(&mut k), [None]);
+    // an image written later shows from its first write
+    let mut b = Buf::new(5);
+    b.flags = flags::QUIET;
+    b.rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        10,
+        resource_kind::IMAGE,
+        0,
+        [0; 4],
+    );
+    // PixelWrite: image size, rectangle, stride, reserved, then one opaque pixel
+    let mut write: Vec<u8> = [1u32, 1, 0, 0, 1, 1, 4, 0]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    write.extend([1, 2, 3, 255]);
+    let w = b.data(&write);
+    b.rec(
+        opcode::RESOURCE_WRITE,
+        0,
+        10,
+        enums::pixel_format::RGBA8_SRGB,
+        0,
+        [w[0], w[1], 0, 0],
+    );
+    run(&mut k, &b);
+    assert_eq!(icon_syncs(&mut k), [Some((1, 1))]);
+}
+
+#[test]
+fn window_icons_of_another_kind_warn_and_show_the_default() {
+    use enums::{resource_kind, severity, window_action};
+    let warnings = |events: &[Ev]| -> Vec<(u32, u32, u32)> {
+        events
+            .iter()
+            .filter(|e| e.ty == event_type::DIAGNOSTIC)
+            .map(|e| (e.node, e.b, u32::from(e.sub)))
+            .collect()
+    };
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    let font = b.data(b"not a font");
+    b.create(1, nt::WINDOW)
+        .rec(
+            opcode::RESOURCE_CREATE,
+            0,
+            10,
+            resource_kind::FONT,
+            0,
+            [font[0], font[1], 0, 0],
+        )
+        .set(1, prop::ICON, 0, [10, 0, 0, 0])
+        .rec(opcode::WINDOW_ACTION, 0, 1, window_action::SHOW, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        warnings(&events),
+        [(1, D::InvalidValue as u32, severity::WARNING)]
+    );
+    // a warning does not count as an error of the batch
+    assert_eq!(
+        events.last().map(|e| (e.ty, e.b)),
+        Some((event_type::BATCH_APPLIED, 0))
+    );
+    assert_eq!(icon_syncs(&mut k), [None]);
+    // a resource created after the icon names it is checked when it is created
+    let mut b = Buf::new(2);
+    let path = b.data(b"x.wgsl");
+    b.set(1, prop::ICON, 0, [11, 0, 0, 0]).rec(
+        opcode::RESOURCE_CREATE,
+        0,
+        11,
+        resource_kind::SHADER,
+        enums::resource_flags::DATA_IS_PATH,
+        [path[0], path[1], 0, 0],
+    );
+    let events = run(&mut k, &b);
+    assert_eq!(
+        warnings(&events),
+        [(1, D::InvalidValue as u32, severity::WARNING)]
+    );
+    // an unknown resource is no warning: it may still be created
+    let mut b = Buf::new(3);
+    b.set(1, prop::ICON, 0, [12, 0, 0, 0]);
+    assert!(warnings(&run(&mut k, &b)).is_empty());
+}

@@ -340,9 +340,52 @@ fn decorated(spec: &WindowSpec) -> bool {
         && (cfg!(target_os = "macos") || spec.titlebar == titlebar::NATIVE)
 }
 
+/// Largest edge of a window icon handed to the system; larger images are sampled down (the
+/// title bar and taskbar show at most 256 px).
+const MAX_ICON_EDGE: u32 = 256;
+
+/// The winit icon of `icon`; `None`, the system's default icon, without an image.
+fn window_icon(icon: Option<&super::shell::Icon>) -> Option<winit::window::Icon> {
+    let (rgba, w, h) = icon_rgba(icon?)?;
+    winit::window::Icon::from_rgba(rgba, w, h).ok()
+}
+
+/// The pixels of `icon` (premultiplied RGBA) in straight alpha, sampled down to
+/// [`MAX_ICON_EDGE`], with their width and height.
+fn icon_rgba(icon: &super::shell::Icon) -> Option<(Vec<u8>, u32, u32)> {
+    let (w, h) = (icon.width, icon.height);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let edge = w.max(h);
+    let (tw, th) = if edge > MAX_ICON_EDGE {
+        let fit = |v: u32| (u64::from(v) * u64::from(MAX_ICON_EDGE) / u64::from(edge)).max(1);
+        (
+            u32::try_from(fit(w)).unwrap_or(MAX_ICON_EDGE),
+            u32::try_from(fit(h)).unwrap_or(MAX_ICON_EDGE),
+        )
+    } else {
+        (w, h)
+    };
+    // edges are at most 16384 (spec 05.7), so these products fit
+    let (sw, sh, dw, dh) = (w as usize, h as usize, tw as usize, th as usize);
+    let mut premul = Vec::with_capacity(dw * dh * 4);
+    for y in 0..dh {
+        // nearest sample
+        let sy = y * sh / dh;
+        for x in 0..dw {
+            let sx = x * sw / dw;
+            let at = (sy * sw + sx) * 4;
+            premul.extend_from_slice(icon.pixels.get(at..at + 4)?);
+        }
+    }
+    Some((crate::render::unpremultiply(&premul), tw, th))
+}
+
 fn attributes(spec: &WindowSpec) -> WindowAttributes {
     let mut attrs = Window::default_attributes()
         .with_title(spec.title.clone())
+        .with_window_icon(window_icon(spec.icon.as_ref()))
         .with_resizable(spec.resizable)
         .with_min_inner_size(limit(spec.min_size, 0.0).unwrap_or(LogicalSize::new(1.0, 1.0)))
         .with_window_level(level(spec.always_on_top))
@@ -792,6 +835,9 @@ impl State {
         let has = |bit: u32| fields & bit != 0;
         if has(field::TITLE) {
             w.set_title(&spec.title);
+        }
+        if has(field::ICON) {
+            w.set_window_icon(window_icon(spec.icon.as_ref()));
         }
         if has(field::SIZE)
             && let Some(s) = size(spec.size)
@@ -1273,5 +1319,27 @@ mod tests {
         // no usable position: the platform places the window
         assert_eq!(position_at([f32::NAN, 50.0], Some(2.0)), None);
         assert_eq!(position_at([1060.0, f32::INFINITY], None), None);
+    }
+
+    fn icon(width: u32, height: u32, pixels: Vec<u8>) -> super::super::shell::Icon {
+        super::super::shell::Icon {
+            id: 1,
+            width,
+            height,
+            pixels: Arc::new(pixels),
+        }
+    }
+
+    #[test]
+    fn window_icons_are_straight_alpha_and_at_most_256_px() {
+        // premultiplied half-transparent red becomes straight red
+        let (rgba, w, h) = icon_rgba(&icon(1, 1, vec![128, 0, 0, 128])).unwrap();
+        assert_eq!((rgba, w, h), (vec![255, 0, 0, 128], 1, 1));
+        // a large image keeps its aspect ratio within 256 px
+        let (rgba, w, h) = icon_rgba(&icon(1024, 512, vec![255; 1024 * 512 * 4])).unwrap();
+        assert_eq!((w, h, rgba.len()), (256, 128, 256 * 128 * 4));
+        // no pixels or too few: the default icon
+        assert!(icon_rgba(&icon(0, 4, Vec::new())).is_none());
+        assert!(icon_rgba(&icon(2, 2, vec![0; 4])).is_none());
     }
 }

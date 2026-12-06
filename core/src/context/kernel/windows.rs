@@ -76,6 +76,7 @@ fn changed_fields(a: &WindowSpec, b: &WindowSpec) -> u32 {
             a.titlebar != b.titlebar || a.caption_system != b.caption_system,
             field::TITLEBAR,
         ),
+        (a.icon != b.icon, field::ICON),
     ]
     .into_iter()
     .filter(|(differs, _)| *differs)
@@ -97,6 +98,7 @@ fn field_of(prop_id: u16) -> Option<u32> {
         prop::WINDOW_STATE => field::STATE,
         prop::TRANSPARENT => field::TRANSPARENT,
         prop::TITLEBAR | prop::CAPTION_BUTTONS => field::TITLEBAR,
+        prop::ICON => field::ICON,
         _ => return None,
     })
 }
@@ -195,6 +197,55 @@ impl Kernel {
             titlebar: self.words(slot, prop::TITLEBAR)[0],
             caption_system: self.words(slot, prop::CAPTION_BUTTONS)[0]
                 == crate::schema::enums::caption_buttons::SYSTEM,
+            // the system's default icon while the image loads, failed or was destroyed
+            // (spec 05.6)
+            icon: self.resource_icon(self.words(slot, prop::ICON)[0]),
+        }
+    }
+
+    /// Resource `id` became ready, changed or went away: windows with it as `icon` show the
+    /// new image or the default icon at the next sync.
+    pub(super) fn window_icons_changed(&mut self, id: u32) {
+        let users: Vec<Slot> = self
+            .windows
+            .keys()
+            .filter_map(|w| self.nodes.slot(NodeId(*w)))
+            .filter(|s| self.words(*s, prop::ICON)[0] == id)
+            .collect();
+        for slot in users {
+            self.mark(slot, field::ICON);
+        }
+    }
+
+    /// The warning for windows whose `icon` names resource `id`, just created with another
+    /// kind than `image`.
+    pub(super) fn windows_with_icon_check(&self, id: u32) -> Result<(), Diagnostic> {
+        let window = self
+            .windows
+            .keys()
+            .filter(|w| {
+                self.nodes
+                    .slot(NodeId(**w))
+                    .is_some_and(|s| self.words(s, prop::ICON)[0] == id)
+            })
+            .min();
+        window.map_or(Ok(()), |w| self.icon_kind_check(*w, id))
+    }
+
+    /// The warning for an `icon` of `window` that names resource `id` of another kind than
+    /// `image`: the window keeps the system's default icon.
+    pub(super) fn icon_kind_check(&self, window: u32, id: u32) -> Result<(), Diagnostic> {
+        match self.resource_kind(id) {
+            Some(kind) if kind != crate::schema::enums::resource_kind::IMAGE => {
+                let mut d = diag(
+                    D::InvalidValue,
+                    window,
+                    format!("window {window}: icon {id} is not an image resource"),
+                );
+                d.warning = true;
+                Err(d)
+            }
+            _ => Ok(()),
         }
     }
 

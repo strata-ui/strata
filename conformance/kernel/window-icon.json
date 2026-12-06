@@ -1,0 +1,28 @@
+{
+  "id": "kernel/window-icon",
+  "spec": "07-properties.md#window-0x0580-to-0x05ff",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "RESOURCE_CREATE", "node": 10, "kind": "font", "data_hex": "6e6f74206120666f6e74" },
+        { "op": "SET", "node": 1, "prop": "icon", "value": 10 },
+        { "op": "SET", "node": 1, "prop": "icon", "value": 11 },
+        { "op": "RESOURCE_CREATE", "node": 11, "kind": "shader", "data_hex": "00" },
+        { "op": "SET", "node": 1, "prop": "icon", "value": 12 },
+        { "op": "RESOURCE_CREATE", "node": 12, "kind": "image", "data_hex": "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000e4944415478da63f8cfc00042ff010ff903fd9879d7000000000049454e44ae426082" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "severity": "warning", "a": 2, "node": 1 },
+    { "type": "DIAGNOSTIC", "code": "INVALID_VALUE", "severity": "warning", "a": 4, "node": 1 },
+    { "type": "RESOURCE_FAILED", "node": 10, "code_b": "RESOURCE_DECODE_FAILED" },
+    { "type": "RESOURCE_FAILED", "node": 11, "code_b": "UNSUPPORTED_ON_PLATFORM" },
+    { "type": "RESOURCE_READY", "node": 12, "v": [2, 1, 0, 0] },
+    { "type": "WINDOW_RESIZED", "node": 1 }
+  ]
+}

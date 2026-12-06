@@ -528,7 +528,7 @@ fn baseline(y: f32, scale: f64) -> f32 {
 }
 
 /// Premultiplied RGBA8 to straight alpha, rounding to nearest.
-fn unpremultiply(premul: &[u8]) -> Vec<u8> {
+pub(crate) fn unpremultiply(premul: &[u8]) -> Vec<u8> {
     let mut out = premul.to_vec();
     for px in out.chunks_exact_mut(4) {
         // opaque pixels, most of a window, are the same premultiplied or not
