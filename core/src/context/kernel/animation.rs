@@ -589,7 +589,7 @@ impl Kernel {
 
     /// Whether frames must keep coming for running animations.
     pub fn animating(&self) -> bool {
-        self.animations.active() || self.focus.timed()
+        self.animations.active() || self.focus.timed() || self.scroll.active()
     }
 
     /// The displayed value of a running animation on `slot`, the first step of the effective
