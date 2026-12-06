@@ -9,19 +9,23 @@ use std::time::Duration;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
-use winit::event::WindowEvent;
+use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::ModifiersState;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{
     Fullscreen, Theme, UserAttentionType, Window, WindowAttributes, WindowId, WindowLevel,
 };
 
 use super::{
-    Backend, PlatformEvent, PlatformInfo, PlatformUnavailable, ThreadBound, Waker, WindowOp,
-    WindowRequest, WindowSpec, field,
+    Backend, PlatformEvent, PlatformInfo, PlatformUnavailable, PointerReport, ThreadBound, Waker,
+    WindowOp, WindowRequest, WindowSpec, field,
 };
 use crate::render::Frame;
-use crate::schema::enums::{platform, window_kind, window_state, window_theme};
+use crate::schema::enums::{
+    host_pointer_kind, modifiers, mouse_button, platform, pointer_type, window_kind, window_state,
+    window_theme,
+};
 
 /// winit allows one event loop per process; it is kept here between contexts so that a new
 /// `strata_init` after `strata_shutdown` works (spec 02.2).
@@ -122,6 +126,10 @@ struct State {
     ids: HashMap<WindowId, u32>,
     queued: Vec<WindowOp>,
     events: Vec<PlatformEvent>,
+    /// Last cursor position per window, logical px.
+    cursor: HashMap<u32, [f32; 2]>,
+    /// Current keyboard modifiers as `Modifiers` flags.
+    modifiers: u32,
 }
 
 /// Native windows on winit.
@@ -324,7 +332,57 @@ fn current_state(window: &Window) -> u32 {
     }
 }
 
+fn modifiers(m: ModifiersState) -> u32 {
+    let mut out = 0;
+    for (on, bit) in [
+        (m.shift_key(), modifiers::SHIFT),
+        (m.control_key(), modifiers::CTRL),
+        (m.alt_key(), modifiers::ALT),
+        (m.super_key(), modifiers::META),
+    ] {
+        if on {
+            out |= bit;
+        }
+    }
+    // spec 13.4: primary is Cmd on Apple platforms, Ctrl elsewhere
+    let primary = if cfg!(target_vendor = "apple") {
+        m.super_key()
+    } else {
+        m.control_key()
+    };
+    if primary {
+        out |= modifiers::PRIMARY;
+    }
+    out
+}
+
+fn button_of(b: MouseButton) -> u32 {
+    match b {
+        MouseButton::Left => mouse_button::PRIMARY,
+        MouseButton::Right => mouse_button::SECONDARY,
+        MouseButton::Middle => mouse_button::MIDDLE,
+        MouseButton::Back => mouse_button::BACK,
+        MouseButton::Forward => mouse_button::FORWARD,
+        MouseButton::Other(_) => mouse_button::NONE,
+    }
+}
+
 impl State {
+    fn pointer(&mut self, window: u32, kind: u32, button: u32, wheel: [f32; 2]) {
+        let position = self.cursor.get(&window).copied().unwrap_or_default();
+        self.events.push(PlatformEvent::Pointer(
+            window,
+            PointerReport {
+                kind,
+                pointer_type: pointer_type::MOUSE,
+                button,
+                modifiers: self.modifiers,
+                position,
+                wheel,
+            },
+        ));
+    }
+
     fn sync(&mut self, el: &ActiveEventLoop, id: u32, spec: &WindowSpec, fields: u32) {
         let Some(native) = self.windows.get_mut(&id) else {
             let Ok(window) = el.create_window(attributes(spec)) else {
@@ -483,6 +541,41 @@ impl ApplicationHandler for State {
             WindowEvent::Occluded(occluded) => self
                 .events
                 .push(PlatformEvent::OcclusionChanged(id, !occluded)),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = modifiers(m.state()),
+            WindowEvent::CursorMoved { position, .. } => {
+                let l = position.to_logical::<f64>(native.window.scale_factor());
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "window coordinates fit f32"
+                )]
+                let at = [l.x as f32, l.y as f32];
+                self.cursor.insert(id, at);
+                self.pointer(id, host_pointer_kind::MOVE, mouse_button::NONE, [0.0; 2]);
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer(id, host_pointer_kind::LEAVE, mouse_button::NONE, [0.0; 2]);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let kind = if state.is_pressed() {
+                    host_pointer_kind::DOWN
+                } else {
+                    host_pointer_kind::UP
+                };
+                self.pointer(id, kind, button_of(button), [0.0; 2]);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let scale = native.window.scale_factor();
+                #[expect(clippy::cast_possible_truncation, reason = "wheel deltas fit f32")]
+                let d = match delta {
+                    // a line is 40 logical px, as in browsers
+                    MouseScrollDelta::LineDelta(x, y) => [x * 40.0, y * 40.0],
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let l = p.to_logical::<f64>(scale);
+                        [l.x as f32, l.y as f32]
+                    }
+                };
+                self.pointer(id, host_pointer_kind::WHEEL, mouse_button::NONE, d);
+            }
             _ => {}
         }
     }

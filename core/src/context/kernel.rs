@@ -21,6 +21,9 @@ use crate::schema::{
 use crate::style::{Resolved, Store, Value, ValueError, validate_fixed};
 use crate::text::TextEngine;
 
+/// `DEBUG_SET` bit 5: the clock only advances with `DEBUG_ADVANCE_TIME` (spec 06.10).
+const MANUAL_CLOCK: u32 = 1 << 5;
+
 /// How many diagnostics of one code a batch reports in full before merging (spec 24.2).
 const DIAGNOSTICS_PER_CODE: u32 = 16;
 
@@ -151,6 +154,10 @@ pub struct Kernel {
     window_metrics: HashMap<u32, ([f32; 2], f32)>,
     /// Shaped text per node; Parley's state is not `Send`, so it stays on the UI thread.
     text: ThreadBound<RefCell<TextEngine>>,
+    /// Pointer state per pointer ID (spec 13.2).
+    pointers: input::Pointers,
+    /// Start of the real clock, for click counts outside the manual clock.
+    started: std::time::Instant,
     /// Registered resources (spec 05.6).
     resources: resources::Resources,
     /// Windows to draw again in this frame (spec 10.3).
@@ -184,6 +191,8 @@ impl Kernel {
             text: ThreadBound::new(RefCell::new(TextEngine::new(
                 info.platform != enums::platform::HEADLESS,
             ))),
+            pointers: input::Pointers::default(),
+            started: std::time::Instant::now(),
             resources: resources::Resources::default(),
             repaint: BTreeSet::new(),
             frames: HashMap::new(),
@@ -261,6 +270,7 @@ impl Kernel {
                     self.layout_queries.clone(),
                     self.window_metrics.clone(),
                     self.resources.clone(),
+                    self.pointers.clone(),
                 ),
             )
         });
@@ -288,6 +298,8 @@ impl Kernel {
             self.ops.truncate(ops);
             self.layout_reset(queries.0, queries.1);
             self.resources = queries.2;
+            // input state belongs to the node states restored above
+            self.pointers = queries.3;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
             let d = diag(
@@ -385,6 +397,9 @@ impl Kernel {
                 self.query(batch, r);
                 Ok(())
             }
+            opcode::HOST_POINTER => self.host_pointer(r),
+            opcode::POINTER_CAPTURE => self.pointer_capture(r, true),
+            opcode::POINTER_RELEASE => self.pointer_capture(r, false),
             opcode::RESOURCE_CREATE => self.resource_create(batch, r),
             opcode::RESOURCE_DESTROY => self.resource_destroy(r),
             opcode::RESOURCE_WRITE => self.resource_write(batch, r),
@@ -481,6 +496,9 @@ impl Kernel {
         for d in gone {
             self.forget_window(d);
             self.layout_removed(d.slot, d.id.0);
+            for p in self.pointers.values_mut() {
+                p.forget(d.id.0);
+            }
             self.text_removed(d.id.0);
             self.resource_unused(d.id.0);
             self.store.clear(d.slot);
@@ -720,8 +738,17 @@ impl Kernel {
 
     // --- Diagnostics and queries ------------------------------------------------------------
 
+    /// Milliseconds on the kernel clock: the manual clock with `DEBUG_SET` bit 5 (spec 27.1),
+    /// real time otherwise.
+    pub(super) fn now_ms(&self) -> f64 {
+        if self.debug_flags & MANUAL_CLOCK != 0 {
+            self.clock_ms
+        } else {
+            self.started.elapsed().as_secs_f64() * 1000.0
+        }
+    }
+
     fn advance_time(&mut self, r: Record) -> Result<(), Diagnostic> {
-        const MANUAL_CLOCK: u32 = 1 << 5;
         let ms = r.v_f32(0);
         if self.info.platform != enums::platform::HEADLESS
             || self.debug_flags & MANUAL_CLOCK == 0
@@ -739,7 +766,7 @@ impl Kernel {
     }
 
     fn query(&mut self, batch: &Batch, r: Record) {
-        if self.defer_query(r.a, r.node, r.b) {
+        if self.defer_query(r.a, r.node, r.b, [r.v_f32(0), r.v_f32(1)]) {
             return;
         }
         let mut e = Event::new(event_type::QUERY_RESULT);
@@ -784,6 +811,7 @@ impl Kernel {
     }
 }
 
+mod input;
 mod layout_pass;
 mod render_pass;
 pub(super) mod resources;

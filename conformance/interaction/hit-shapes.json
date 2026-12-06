@@ -1,0 +1,66 @@
+{
+  "id": "interaction/hit-shapes",
+  "spec": "13-input-focus.md#131-hit-test",
+  "note": "Nested clips narrow each other; a clip cuts at the inner border edge, not at the padding; radii are limited like the renderer limits them (a pill of 40 x 20 with radius 100).",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "CREATE", "node": 3, "type": "box" },
+        { "op": "CREATE", "node": 4, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "APPEND", "node": 2, "child": 3 },
+        { "op": "APPEND", "node": 3, "child": 4 },
+        { "op": "SET", "node": 2, "prop": "width", "value": 40 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 40 },
+        { "op": "SET", "node": 2, "prop": "overflow", "value": "clip" },
+        { "op": "SET", "node": 2, "prop": "padding_left", "value": 10 },
+        { "op": "SET", "node": 2, "prop": "padding_top", "value": 10 },
+        { "op": "SET", "node": 3, "prop": "width", "value": 90 },
+        { "op": "SET", "node": 3, "prop": "height", "value": 90 },
+        { "op": "SET", "node": 3, "prop": "flex_shrink", "value": 0 },
+        { "op": "SET", "node": 3, "prop": "overflow", "value": "clip" },
+        { "op": "SET", "node": 4, "prop": "width", "value": 90 },
+        { "op": "SET", "node": 4, "prop": "height", "value": 90 },
+        { "op": "SET", "node": 4, "prop": "flex_shrink", "value": 0 },
+        { "op": "CREATE", "node": 5, "type": "box" },
+        { "op": "APPEND", "node": 2, "child": 5 },
+        { "op": "SET", "node": 5, "prop": "position", "value": "absolute" },
+        { "op": "SET", "node": 5, "prop": "inset_left", "value": 0 },
+        { "op": "SET", "node": 5, "prop": "inset_top", "value": 0 },
+        { "op": "SET", "node": 5, "prop": "width", "value": 5 },
+        { "op": "SET", "node": 5, "prop": "height", "value": 5 },
+        { "op": "CREATE", "node": 6, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 6 },
+        { "op": "SET", "node": 6, "prop": "width", "value": 40 },
+        { "op": "SET", "node": 6, "prop": "height", "value": 20 },
+        { "op": "SET", "node": 6, "prop": "corner_radius", "value": [100, 100, 100, 100] }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 1, "x": 60, "y": 60 },
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 2, "x": 20, "y": 20 },
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 3, "x": 2, "y": 2 },
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 4, "x": 60, "y": 10 },
+        { "op": "QUERY", "node": 1, "kind": "hit_test", "request": 5, "x": 41, "y": 1 },
+        { "op": "QUERY", "node": 2, "kind": "hit_test", "request": 6, "x": 20, "y": 20 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "v": [{ "u32": 1 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [{ "u32": 4 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "v": [{ "u32": 5 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "v": [{ "u32": 6 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 5, "a": 0, "v": [{ "u32": 1 }, 0, 0, 0] },
+    { "type": "QUERY_RESULT", "b": 6, "a": 0, "v": [{ "u32": 0 }, 0, 0, 0] }
+  ]
+}

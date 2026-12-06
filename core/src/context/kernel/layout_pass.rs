@@ -62,6 +62,8 @@ pub(super) struct PendingQuery {
     request: u32,
     /// The node was destroyed before the layout of the frame (spec 09.1).
     cancelled: bool,
+    /// Arguments in `v` (`hit_test`: window position).
+    at: [f32; 2],
 }
 
 /// Whether a property feeds layout; inherited ones affect whole subtrees.
@@ -183,9 +185,9 @@ impl Kernel {
     }
 
     /// Defers a query that needs the layout of this frame; false if `kind` does not.
-    pub(super) fn defer_query(&mut self, kind: u32, node: u32, request: u32) -> bool {
+    pub(super) fn defer_query(&mut self, kind: u32, node: u32, request: u32, at: [f32; 2]) -> bool {
         // the other layout queries need text and scrolling (steps 10 and later)
-        if kind != query_kind::NODE_RECT {
+        if kind != query_kind::NODE_RECT && kind != query_kind::HIT_TEST {
             return false;
         }
         if self.nodes.slot(NodeId(node)).is_none() {
@@ -204,6 +206,7 @@ impl Kernel {
             node,
             request,
             cancelled: false,
+            at,
         });
         true
     }
@@ -225,6 +228,10 @@ impl Kernel {
             // spec 09.1: a node destroyed before the answer cancels the query
             e.a = if q.cancelled || self.nodes.slot(NodeId(q.node)).is_none() {
                 query_status::CANCELLED
+            } else if q.kind == query_kind::HIT_TEST {
+                // spec 09.3: u32[0] topmost interactive node or 0
+                e.v = [self.hit_test(q.node, q.at).unwrap_or(0), 0, 0, 0];
+                query_status::OK
             } else if let Some(rect) = self
                 .layout
                 .get_mut()

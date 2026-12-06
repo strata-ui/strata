@@ -134,6 +134,25 @@ pub enum PlatformEvent {
     FocusChanged(u32, bool),
     /// Visible (true) or occluded and minimized.
     OcclusionChanged(u32, bool),
+    /// Mouse, pen or touch input in a window.
+    Pointer(u32, PointerReport),
+}
+
+/// Pointer input as the platform reports it; the values are schema enums.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerReport {
+    /// Enum `HostPointerKind`.
+    pub kind: u32,
+    /// Enum `PointerType`.
+    pub pointer_type: u32,
+    /// Enum `MouseButton`.
+    pub button: u32,
+    /// Flags `Modifiers`.
+    pub modifiers: u32,
+    /// Position in the window's content area, logical px.
+    pub position: [f32; 2],
+    /// Wheel delta in logical px.
+    pub wheel: [f32; 2],
 }
 
 /// Platform facts for `CAPABILITIES` (spec 04.4).
