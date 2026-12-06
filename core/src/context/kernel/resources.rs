@@ -236,7 +236,7 @@ impl Kernel {
                 r.node,
                 format!("resource {}: image larger than spec 05.7 allows", r.node),
             ),
-            LoadError::Decode(m) | LoadError::Unsupported(m) => diag(
+            LoadError::Decode(m) | LoadError::Unsupported(m) | LoadError::Template(m) => diag(
                 D::MalformedData,
                 r.node,
                 format!("resource {}: {m}", r.node),
@@ -330,6 +330,11 @@ impl Kernel {
                     );
                     return;
                 }
+                // a template is usable from TEMPLATE_REGISTERED with its parameters on
+                // (spec 21.1), which takes the place of RESOURCE_READY
+                if let Loaded::Template(file) = &loaded {
+                    e = registered_event(done.id, file);
+                }
                 if let Some(entry) = self.resources.entries.get_mut(&done.id) {
                     entry.state = State::Ready(loaded);
                 }
@@ -349,6 +354,7 @@ impl Kernel {
             {
                 let (code, message) = match err {
                     LoadError::Decode(m) => (D::ResourceDecodeFailed, m),
+                    LoadError::Template(m) => (D::TemplateError, m),
                     LoadError::Unsupported(m) => (D::UnsupportedOnPlatform, m),
                     LoadError::Limit => (
                         D::LimitExceeded,
@@ -401,4 +407,44 @@ fn ready_event(id: u32, img: &Image) -> Event {
     let size = [img.width as f32, img.height as f32];
     e.v = [size[0].to_bits(), size[1].to_bits(), 0, 0];
     e
+}
+
+/// `TEMPLATE_REGISTERED` with the `ParamList` of the file's first template (spec 04.4).
+fn registered_event(id: u32, file: &resource::template::TemplateFile) -> Event {
+    let mut e = Event::new(event_type::TEMPLATE_REGISTERED);
+    e.node = id;
+    if let Some(t) = file.templates.first() {
+        e.data = Some(param_list(t));
+    }
+    e
+}
+
+/// A `ParamList` (spec 04.4): counts, slot names, then per parameter its ID and kind, its
+/// name and its fixed default (zero for strings and data, whose default the template
+/// holds).
+pub(super) fn param_list(t: &resource::template::Template) -> Payload {
+    use crate::resource::template::Fixed;
+    let mut w = crate::context::events::PayloadWriter::default();
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    w.u32(count(t.params.len())).u32(count(t.slots.len()));
+    let mut names = count(t.slots.len()).to_le_bytes().to_vec();
+    for s in &t.slots {
+        names.extend(count(s.len()).to_le_bytes());
+        names.extend(s.as_bytes());
+        names.resize(names.len().next_multiple_of(4), 0);
+    }
+    w.data_ref(&names);
+    for p in &t.params {
+        w.u32(u32::from(p.id) | (u32::from(p.ty.kind()) << 16));
+        w.data_ref(p.name.as_bytes());
+        let words = match &p.default {
+            Fixed::Words(words) => *words,
+            Fixed::Bytes(_) | Fixed::Token(_) => [0; 4],
+        };
+        for word in words {
+            w.u32(word);
+        }
+        w.u32(0);
+    }
+    w.finish()
 }

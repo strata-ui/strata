@@ -543,11 +543,12 @@ fn gen_enums(out: &mut String, schema: &Table) -> Result<BTreeMap<String, EnumDe
         };
         writeln!(
             out,
-            "    EnumInfo {{ name: {name:?}, start: {}, count: {}, flags: {}, mask: {} }},",
+            "    EnumInfo {{ name: {name:?}, start: {}, count: {}, flags: {}, mask: {}, names: &{:?} }},",
             d.start,
             d.values.len(),
             d.flags,
-            hex(i64::try_from(mask)?, 8)
+            hex(i64::try_from(mask)?, 8),
+            d.values
         )?;
     }
     writeln!(out, "];")?;
