@@ -1,0 +1,26 @@
+{
+  "id": "kernel/windows-close-destroy",
+  "spec": "06-commands.md#61-tree",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "WINDOW_ACTION", "node": 1, "action": "close" },
+        { "op": "DESTROY", "node": 1 }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1 },
+    { "type": "WINDOW_CLOSED", "node": 1 }
+  ]
+}

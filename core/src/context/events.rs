@@ -15,6 +15,9 @@ pub mod flags {
 /// Queue capacity; spec 08.1 requires at least 65,536 events.
 pub const QUEUE_CAPACITY: usize = 262_144;
 
+/// How far back `push` looks for an event to coalesce with.
+const COALESCE_WINDOW: usize = 256;
+
 /// One queued event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -82,6 +85,14 @@ pub struct Written {
 impl EventQueue {
     /// Appends an event; on overflow drops the oldest one and remembers to set `DROPPED`.
     pub fn push(&mut self, event: Event) {
+        // spec 08.3: per node only the last coalescable event of a type is delivered
+        if is_coalescable(event.ty) {
+            let recent = self.events.len().saturating_sub(COALESCE_WINDOW);
+            let same = |e: &Event| e.ty == event.ty && e.node == event.node;
+            if let Some(i) = self.events.range(recent..).rposition(same) {
+                self.events.remove(recent + i);
+            }
+        }
         if self.events.len() >= QUEUE_CAPACITY {
             // spec 08.1: coalescable events go first, then the oldest
             let coalescable = self.events.iter().position(|e| is_coalescable(e.ty));
@@ -105,6 +116,20 @@ impl EventQueue {
         self.events.is_empty()
     }
 
+    /// Drops node-bound events whose node no longer exists (spec 08.1).
+    pub fn prune(&mut self, alive: impl Fn(u32) -> bool) {
+        self.events.retain(|e| !e.node_bound || alive(e.node));
+    }
+
+    /// Makes queued events of type `ty` for `node` survive the node's destruction.
+    pub fn unbind(&mut self, node: u32, ty: u16) {
+        for e in &mut self.events {
+            if e.node == node && e.ty == ty {
+                e.node_bound = false;
+            }
+        }
+    }
+
     /// Keeps the first `mark` events and, after them, only those `keep` accepts.
     pub fn retain_after(&mut self, mark: usize, keep: impl Fn(&Event) -> bool) {
         let mut i = 0;
@@ -118,7 +143,7 @@ impl EventQueue {
     /// still exists. Returns `None` when even the first pending event cannot fit, which only
     /// happens for buffers too small for that event.
     pub fn write(&mut self, out: &mut [u8], alive: impl Fn(u32) -> bool) -> Option<Written> {
-        self.events.retain(|e| !e.node_bound || alive(e.node));
+        self.prune(alive);
         let mut records = Vec::new();
         let mut used = HEADER_SIZE;
         while let Some(e) = self.events.front() {
