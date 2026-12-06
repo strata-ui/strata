@@ -343,6 +343,26 @@ impl Kernel {
             return;
         }
         let ev = match ev {
+            PlatformEvent::Ime(window, report) => {
+                if self.windows.get(&window).is_some_and(|m| m.open) {
+                    let focused = self.focused_in(window);
+                    match report {
+                        crate::platform::ImeReport::Preedit(text, cursor) => {
+                            self.ime_preedit(focused, &text, cursor);
+                        }
+                        crate::platform::ImeReport::PreeditCleared => self.ime_cleared(focused),
+                        crate::platform::ImeReport::Commit(text) => {
+                            self.ime_commit(focused, &text);
+                        }
+                        crate::platform::ImeReport::Disabled => {
+                            if let Some(node) = focused {
+                                self.ime_cancel(node);
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             PlatformEvent::Text(window, text) => {
                 if self.windows.get(&window).is_some_and(|m| m.open) {
                     let focused = self.focused_in(window);
@@ -404,7 +424,10 @@ impl Kernel {
                 (id, e)
             }
             // handled above
-            PlatformEvent::Pointer(..) | PlatformEvent::Key(..) | PlatformEvent::Text(..) => {
+            PlatformEvent::Pointer(..)
+            | PlatformEvent::Key(..)
+            | PlatformEvent::Text(..)
+            | PlatformEvent::Ime(..) => {
                 return;
             }
         };

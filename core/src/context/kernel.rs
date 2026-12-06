@@ -306,7 +306,7 @@ impl Kernel {
 
     /// Effective value of a property (spec 07.1).
     pub fn effective(&self, slot: Slot, info: &PropertyInfo) -> Resolved<'_> {
-        if info.anim && self.animating() {
+        if info.anim && self.animations.active() {
             // spec 07.1 step 1: a running animation comes first, on the node itself and, for
             // inherited properties, on each ancestor before that ancestor's own value
             let prop = PropertyId(info.id);
@@ -503,6 +503,7 @@ impl Kernel {
             opcode::SCROLL_TO => self.scroll_to(r),
             opcode::SCROLL_INTO_VIEW => self.scroll_into_view(r),
             opcode::HOST_TEXT => self.host_text(batch, r),
+            opcode::HOST_IME => self.host_ime(batch, r),
             opcode::HOST_RESIZE => self.host_resize(r),
             opcode::HOST_VISIBILITY => self.host_visibility(r),
             opcode::HOST_FOCUS => self.host_focus(r),
