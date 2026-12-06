@@ -386,6 +386,8 @@ pub struct InputDraw {
     pub selection_color: Color,
     /// `caret_color`.
     pub caret_color: Color,
+    /// The text color, for the underline of IME preedit text.
+    pub ink: Color,
 }
 
 /// The drawing operations of one window.
@@ -685,6 +687,13 @@ fn input_items(content: Rect, input: InputDraw) -> Vec<Item> {
             origin,
             runs: input.view.runs,
         });
+    }
+    // IME preedit text is underlined (spec 12.7)
+    for r in &input.view.compose {
+        items.push(Item::Fill(
+            square([r[0], r[1] + r[3] - 1.0, r[2], 1.0]),
+            input.ink,
+        ));
     }
     if let Some(r) = input.view.caret
         && input.caret_color[3] > 0.0

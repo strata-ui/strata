@@ -86,6 +86,9 @@ impl Headless {
                     | WindowRequest::BeginMove
                     | WindowRequest::BeginResize(_)
                     | WindowRequest::ShowMenu(_)
+                    | WindowRequest::ImeAllowed(_)
+                    | WindowRequest::ImeArea(_)
+                    | WindowRequest::ImePassword(_)
                     | WindowRequest::SetCursor(_) => return,
                 };
                 if *state != new_state {

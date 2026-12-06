@@ -7,7 +7,7 @@ use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::Event;
 use crate::nodes::IdMap;
 use crate::parser::Record;
-use crate::platform::PlatformEvent;
+use crate::platform::{PlatformEvent, WindowOp, WindowRequest};
 use crate::schema::enums::{focus_exit_direction, focus_reason, host_focus};
 use crate::schema::{NodeId, NodeType, PropertyId, StateMask, event_type, prop};
 use crate::style::Value;
@@ -181,35 +181,59 @@ impl Kernel {
         self.events.push(e);
     }
 
-    /// `IME_CARET_RECT` for every forwarded surface whose focused input's caret moved
-    /// (spec 19.2), in surface coordinates.
+    /// The caret of the focused input for the IME (spec 12.7, 19.2): a forwarded surface gets
+    /// `IME_CARET_RECT`, a native window allows the IME and places its candidate window.
     pub(super) fn report_ime_carets(&mut self) {
-        if self.embedding.surfaces.is_empty() {
-            return;
-        }
-        let mut windows: Vec<u32> = self.embedding.surfaces.keys().copied().collect();
-        windows.sort_unstable();
+        let windows: Vec<u32> = self
+            .windows
+            .iter()
+            .filter(|(_, m)| m.open)
+            .map(|(id, _)| *id)
+            .collect();
         for window in windows {
-            if !self.forwarded(window) {
+            let embedded = self.surface(window).is_some();
+            // direct input reads its IME itself
+            if embedded && !self.forwarded(window) {
                 continue;
             }
             let rect = self
                 .focused_node(window)
                 .and_then(|node| self.caret_rect(node));
             let Some(rect) = rect else {
-                self.embedding.carets.remove(&window);
+                if self.embedding.carets.remove(&window).is_some() && !embedded {
+                    self.ops
+                        .push(WindowOp::Request(window, WindowRequest::ImeAllowed(false)));
+                }
                 continue;
             };
             let bits = rect.map(f32::to_bits);
+            let first = !self.embedding.carets.contains_key(&window);
             if self.embedding.carets.get(&window) == Some(&bits) {
                 continue;
             }
             self.embedding.carets.insert(window, bits);
-            let mut e = Event::new(event_type::IME_CARET_RECT);
-            e.node = window;
-            e.node_bound = true;
-            e.v = bits;
-            self.events.push(e);
+            if embedded {
+                let mut e = Event::new(event_type::IME_CARET_RECT);
+                e.node = window;
+                e.node_bound = true;
+                e.v = bits;
+                self.events.push(e);
+            } else {
+                if first {
+                    self.ops
+                        .push(WindowOp::Request(window, WindowRequest::ImeAllowed(true)));
+                }
+                // a password input limits the IME (the area moves with every new input)
+                let password = self
+                    .focused_node(window)
+                    .is_some_and(|n| self.is_password(n));
+                self.ops.push(WindowOp::Request(
+                    window,
+                    WindowRequest::ImePassword(password),
+                ));
+                self.ops
+                    .push(WindowOp::Request(window, WindowRequest::ImeArea(rect)));
+            }
         }
     }
 

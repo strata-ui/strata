@@ -755,3 +755,104 @@ fn a_touch_pan_cancels_the_press_and_bounces_at_the_edge() {
         [0.0, -20.0f32].map(f32::to_bits)
     );
 }
+
+#[test]
+fn the_caret_blinks_and_shows_again_after_typing() {
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.rec(opcode::DEBUG_SET, 0, 0, 32, 0, [0; 4]);
+    b.create(1, nt::WINDOW).create(2, nt::INPUT);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::FOCUS, 0, 2, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(crate::platform::PlatformEvent::FocusChanged(1, true));
+    k.layout();
+    let caret = |k: &Kernel| k.input_view(2, 200.0).unwrap().view.caret.is_some();
+    let advance = |k: &mut Kernel, ms: f32| {
+        let mut t = Buf::new(2);
+        t.flags = flags::QUIET;
+        t.rec(
+            opcode::DEBUG_ADVANCE_TIME,
+            0,
+            0,
+            0,
+            0,
+            [ms.to_bits(), 0, 0, 0],
+        );
+        k.apply(&Batch::new(&t.bytes()).unwrap());
+        k.tick_input();
+    };
+    assert!(k.caret_blinking());
+    assert!(caret(&k));
+    // 530 ms on, 530 ms off
+    advance(&mut k, 600.0);
+    assert!(!caret(&k));
+    advance(&mut k, 500.0);
+    assert!(caret(&k));
+    advance(&mut k, 500.0);
+    assert!(!caret(&k));
+    // typing shows it at once
+    let mut t = Buf::new(3);
+    t.flags = flags::QUIET;
+    let [offset, length] = t.data(b"x");
+    t.rec(opcode::HOST_TEXT, 0, 1, 0, 0, [offset, length, 0, 0]);
+    k.apply(&Batch::new(&t.bytes()).unwrap());
+    assert!(caret(&k));
+}
+
+#[test]
+fn a_native_ime_commit_is_no_cancel_and_a_hidden_cursor_keeps_the_ime() {
+    use crate::platform::{ImeReport, PlatformEvent, WindowOp, WindowRequest};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW).create(2, nt::INPUT);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(
+        opcode::WINDOW_ACTION,
+        0,
+        1,
+        enums::window_action::SHOW,
+        0,
+        [0; 4],
+    );
+    b.rec(opcode::FOCUS, 0, 2, 0, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.platform_event(PlatformEvent::FocusChanged(1, true));
+    k.layout();
+    let _ = k.take_platform_ops();
+    // a preedit with a hidden cursor (plain kana input): the IME stays allowed
+    k.platform_event(PlatformEvent::Ime(1, ImeReport::Preedit("k".into(), None)));
+    k.layout();
+    let ops = k.take_platform_ops();
+    assert!(
+        !ops.contains(&WindowOp::Request(1, WindowRequest::ImeAllowed(false))),
+        "{ops:?}"
+    );
+    // winit clears the preedit right before the commit
+    k.platform_event(PlatformEvent::Ime(1, ImeReport::PreeditCleared));
+    k.platform_event(PlatformEvent::Ime(1, ImeReport::Commit("か".into())));
+    k.layout();
+    let mut out = vec![0u8; 1 << 16];
+    let w = k.write_events(&mut out).unwrap();
+    let phases: Vec<u16> = decode(&out[..w.bytes])
+        .1
+        .iter()
+        .filter(|e| e.ty == event_type::COMPOSITION)
+        .map(|e| e.sub)
+        .collect();
+    let (start, commit) = (
+        u16::try_from(enums::composition_phase::START).unwrap(),
+        u16::try_from(enums::composition_phase::COMMIT).unwrap(),
+    );
+    assert_eq!(phases, [start, commit]);
+}

@@ -2,8 +2,9 @@
 //! by grapheme, word, line and document, hit testing, and what an input draws. Positions
 //! leave this module as code point indices (spec 06, `INPUT_SET_SELECTION`).
 
+use parley::editing::{Cursor, Selection};
 use parley::{
-    FontStyle, FontWeight, LineHeight, PlainEditor, PositionedLayoutItem, StyleProperty,
+    Affinity, FontStyle, FontWeight, LineHeight, PlainEditor, PositionedLayoutItem, StyleProperty,
     TextWrapMode,
 };
 
@@ -67,6 +68,11 @@ pub enum Edit<'a> {
     WordAt([f32; 2]),
     /// Selects the line at a point.
     LineAt([f32; 2]),
+    /// Shows IME preedit text at the caret (replacing the selection when it starts), with
+    /// the IME's caret or selection inside it in code points; `None` hides the caret.
+    Compose(&'a str, Option<(u32, u32)>),
+    /// Removes the preedit text.
+    ClearCompose,
 }
 
 /// What an input draws, relative to its content box (before its horizontal scroll).
@@ -81,6 +87,8 @@ pub struct EditView {
     pub focus: Option<[f32; 4]>,
     /// The selection as rectangles.
     pub selection: Vec<[f32; 4]>,
+    /// The IME preedit text as rectangles; it is drawn underlined.
+    pub compose: Vec<[f32; 4]>,
     /// Width and height of the text.
     pub size: [f32; 2],
 }
@@ -190,6 +198,13 @@ impl TextEngine {
         self.editors = saved.0;
     }
 
+    /// Whether an input shows IME preedit text.
+    pub fn edit_composing(&self, node: u32) -> bool {
+        self.editors
+            .get(&node)
+            .is_some_and(|e| e.inner.is_composing())
+    }
+
     /// The selection of an input as `(anchor, focus)` in code points, without copying its text.
     pub fn edit_selection(&self, node: u32) -> Option<(u32, u32)> {
         let e = self.editors.get(&node)?;
@@ -202,9 +217,19 @@ impl TextEngine {
     }
 
     /// The content of an input and its selection as `(anchor, focus)` in code points.
+    /// Preedit text of an IME is no content: it is left out, and the selection sits where it
+    /// starts.
     pub fn edit_content(&self, node: u32) -> Option<(String, (u32, u32))> {
         let e = self.editors.get(&node)?;
-        let text = e.inner.raw_text().to_owned();
+        let raw = e.inner.raw_text();
+        if let Some(r) = e.inner.raw_compose() {
+            let mut text = String::with_capacity(raw.len() - r.len());
+            text.push_str(&raw[..r.start]);
+            text.push_str(&raw[r.end..]);
+            let at = cp_of(raw, r.start);
+            return Some((text, (at, at)));
+        }
+        let text = raw.to_owned();
         let sel = e.inner.raw_selection();
         let anchor = cp_of(&text, sel.anchor().index());
         let focus = cp_of(&text, sel.focus().index());
@@ -254,9 +279,15 @@ impl TextEngine {
             }
             _ => None,
         };
-        // the selection being replaced makes room too
+        // the selection being replaced makes room too; so does a preedit being replaced
         let sel = e.inner.raw_selection().text_range();
         let used = e.inner.raw_text().len() - sel.len();
+        let preedit = e
+            .inner
+            .raw_compose()
+            .as_ref()
+            .map_or(0, std::ops::Range::len);
+        let used_composing = e.inner.raw_text().len() - preedit;
         let mut d = e.inner.driver(fonts, layouts);
         match op {
             Edit::Insert(s) => {
@@ -312,6 +343,18 @@ impl TextEngine {
             Edit::ExtendTo([x, y]) => d.extend_selection_to_point(x, y),
             Edit::WordAt([x, y]) => d.select_word_at_point(x, y),
             Edit::LineAt([x, y]) => d.select_line_at_point(x, y),
+            Edit::Compose(text, cursor) => {
+                let room = if preedit > 0 { used_composing } else { used };
+                let text = bounded_to(text, super::MAX_TEXT.saturating_sub(room));
+                // a full input has no room for preedit text either
+                if text.is_empty() {
+                    d.clear_compose();
+                } else {
+                    let cursor = cursor.map(|(a, b)| (byte_of(text, a), byte_of(text, b)));
+                    d.set_compose(text, cursor);
+                }
+            }
+            Edit::ClearCompose => d.clear_compose(),
         }
     }
 
@@ -347,9 +390,20 @@ impl TextEngine {
             .collect();
         let focus = e.inner.cursor_geometry(1.0).map(rect);
         let caret = focus.filter(|_| caret && e.inner.raw_selection().is_collapsed());
+        let compose_range = e.inner.raw_compose().clone();
         let Some(layout) = e.inner.try_layout() else {
             return EditView::default();
         };
+        let compose = compose_range.map_or_else(Vec::new, |r| {
+            Selection::new(
+                Cursor::from_byte_index(layout, r.start, Affinity::Downstream),
+                Cursor::from_byte_index(layout, r.end, Affinity::Upstream),
+            )
+            .geometry(layout)
+            .into_iter()
+            .map(|(b, _)| rect(b))
+            .collect()
+        });
         let mut runs = Vec::new();
         for line in layout.lines() {
             for item in line.items() {
@@ -379,6 +433,7 @@ impl TextEngine {
             caret,
             focus,
             selection,
+            compose,
             size: [layout.width(), layout.height()],
         }
     }
