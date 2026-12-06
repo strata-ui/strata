@@ -14,7 +14,7 @@ Scope: organisation-wide.
 ## Structure
 
 - **One responsibility per module.** Each module starts with a doc comment that says what it owns. _Enforced by: review; documentation lints for module docs._
-- **Soft size limits.** Files up to about 500 lines, functions up to about 60 lines. Exceeding a limit needs one sentence of justification in the MR description. Why: small units are easier to review, test and replace. _Enforced by: soft-limit CI job (warnings only), MR template, review._
+- **Soft size limits.** Files up to about 500 lines, functions up to about 60 lines. Exceeding a limit needs one sentence of justification in the PR description. Why: small units are easier to review, test and replace. _Enforced by: soft-limit CI job (warnings only), PR template, review._
 - **Explicit dependencies.** No global mutable state; state lives in the context object or is passed in. Why: hidden state breaks tests and threading. _Enforced by: Rust edition 2024 forbids references to `static mut`; review._
 - **Side effects at the edges.** Prefer plain data and pure functions; keep I/O, OS calls and clocks in few, named places. _Enforced by: review._
 

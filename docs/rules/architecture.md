@@ -25,7 +25,7 @@ Scope: this repository only. Satellite repositories describe their own architect
 | `spec/`, `schema/`          | specification, RFCs in `spec/rfcs/`, the schema                                                                                                                                                     | English, TOML |
 | `docs/rules/`, `templates/` | organisation rules and repository templates                                                                                                                                                         | English       |
 
-- **New top-level paths are planned.** A new top-level directory or core module updates this table in the same MR (its commit scope too, see [git-and-prs.md](git-and-prs.md#commits-and-mr-titles)). _Enforced by: review._
+- **New top-level paths are planned.** A new top-level directory or core module updates this table in the same PR (its commit scope too, see [git-and-prs.md](git-and-prs.md#commits-and-pr-titles)). _Enforced by: review._
 
 ## Dependency direction in the core
 

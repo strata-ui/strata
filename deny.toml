@@ -1,6 +1,6 @@
 # cargo-deny: licenses, security advisories, banned crates and allowed sources.
 # Rules: docs/rules/dependencies.md and N7 in docs/rules/non-negotiables.md.
-# Changing this file changes a rule: open the MR with the `rules` label.
+# Changing this file changes a rule: open the PR with the `rules` label.
 
 [graph]
 all-features = true

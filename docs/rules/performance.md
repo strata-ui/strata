@@ -17,7 +17,7 @@ Hot paths: buffer parsing and command application, the property store, layout, s
 
 ## Measuring
 
-- **Numbers for performance claims.** A `perf` MR, or any MR touching a hot path, includes before and after results of the relevant benchmarks from the same machine. _Enforced by: review, MR template._
+- **Numbers for performance claims.** A `perf` PR, or any PR touching a hot path, includes before and after results of the relevant benchmarks from the same machine. _Enforced by: review, PR template._
 - **Benchmarks have the spec 27.2 names** and live in `bench/` (Rust: criterion harness, proposal). _Enforced by: review._
-- **Regressions fail CI.** A slowdown beyond the threshold in spec 27.2 fails the build. A deliberate trade-off needs maintainer approval and updates the stored baseline in the same MR. _Enforced by: benchmark CI job (to be added with the first benchmark, spec 29.5 step 5; storage and comparison tool still open)._
+- **Regressions fail CI.** A slowdown beyond the threshold in spec 27.2 fails the build. A deliberate trade-off needs maintainer approval and updates the stored baseline in the same PR. _Enforced by: benchmark CI job (to be added with the first benchmark, spec 29.5 step 5; storage and comparison tool still open)._
 - **Profile before optimizing.** Micro-optimizations need a benchmark that shows the gain; otherwise prefer the simpler code. _Enforced by: review._

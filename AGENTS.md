@@ -10,7 +10,7 @@ It is an index: details live in the linked files, so keep it short.
 ## Organisation-wide rules
 
 Canonical for every Strata repository: [docs/rules/](docs/rules/README.md).
-The block below is synced from [docs/rules/non-negotiables.md](docs/rules/non-negotiables.md). Edit it there, then run `python3 .gitlab/scripts/strata_rules.py sync`.
+The block below is synced from [docs/rules/non-negotiables.md](docs/rules/non-negotiables.md). Edit it there, then run `python3 .github/scripts/strata_rules.py sync`.
 
 <!-- SYNCED:non-negotiables -->
 
@@ -31,8 +31,8 @@ Deviating from schema or spec requires an accepted RFC (spec 29.3), never a sile
 - **N5 `unsafe` only at the edges.** Allowed only in FFI and platform modules (in `strata`: `core/src/ffi`, `core/src/platform`), every block with a `// SAFETY:` comment and covered by Miri where Miri can run. _Enforced by: lint `unsafe_code = "deny"`, `strata_rules.py check` (allowed paths), clippy `undocumented_unsafe_blocks`, Miri CI job._
 - **N6 Parsers are total.** No input (buffer, sub-format, resource, template, style package) may cause a panic, an endless loop, unbounded memory use or undefined behavior (spec 26.2). _Enforced by: fuzzing and negative conformance tests in CI._
 - **N7 No network access in the core, no telemetry anywhere.** Exceptions: resources the app explicitly requests in the web build, and the transport of `strata-host` (spec 26.2). _Enforced by: clippy `disallowed_types`, cargo-deny bans, review._
-- **N8 Every behavior change ships with conformance tests.** Each test has a unique ID and names the spec section it checks (spec 27.1). _Enforced by: `strata_rules.py mr` (a `feat` or `fix` MR touching code needs a `conformance/` change or the reviewed `no-conformance-change` label), review._
-- **N9 A human verifies platform behavior on real hardware before merge.** IME, screen readers, window gestures, materials (checklist in spec 27.3). _Enforced by: `strata_rules.py mr` fails while the `needs-hardware-verification` label is present and "Pipelines must succeed" blocks the merge until a maintainer has verified, removed the label and re-run the pipeline._
+- **N8 Every behavior change ships with conformance tests.** Each test has a unique ID and names the spec section it checks (spec 27.1). _Enforced by: `strata_rules.py pr` (a `feat` or `fix` PR touching code needs a `conformance/` change or the reviewed `no-conformance-change` label), review._
+- **N9 A human verifies platform behavior on real hardware before merge.** IME, screen readers, window gestures, materials (checklist in spec 27.3). _Enforced by: `strata_rules.py pr` fails while the `needs-hardware-verification` label is present, and the required status checks block the merge until a maintainer has verified and removed the label. Migration exception (2026-12-06): the check only warns and the items are tracked in the issue "Hardware verification backlog"._
 
 <!-- /SYNCED:non-negotiables -->
 
@@ -49,7 +49,7 @@ Deviating from schema or spec requires an accepted RFC (spec 29.3), never a sile
 | Hot paths, benchmarks, regressions                              | [performance.md](docs/rules/performance.md)                                                                                      |
 | `unsafe`, fuzzing, secrets                                      | [security.md](docs/rules/security.md)                                                                                            |
 | Adding and updating dependencies, licenses                      | [dependencies.md](docs/rules/dependencies.md)                                                                                    |
-| Branches, commits, merge requests, review, AI-assisted work     | [git-and-prs.md](docs/rules/git-and-prs.md)                                                                                      |
+| Branches, commits, pull requests, review, AI-assisted work      | [git-and-prs.md](docs/rules/git-and-prs.md)                                                                                      |
 | Schema changes, RFCs, generated code                            | [schema-and-generated-code.md](docs/rules/schema-and-generated-code.md)                                                          |
 | API docs, spec updates, changelog                               | [documentation.md](docs/rules/documentation.md)                                                                                  |
 
@@ -62,19 +62,19 @@ Deviating from schema or spec requires an accepted RFC (spec 29.3), never a sile
 ### Workflow
 
 1. Read the spec sections and schema entries the task touches before writing code.
-2. Work in small, complete steps: one concern per merge request, each step ends with green checks ([merge requests](docs/rules/git-and-prs.md#merge-requests)).
+2. Work in small, complete steps: one concern per pull request, each step ends with green checks ([pull requests](docs/rules/git-and-prs.md#pull-requests)).
 3. Add or update tests with every change ([testing.md](docs/rules/testing.md)).
 4. After editing `schema/`, run `python3 tools/schema_tool.py render` and commit the result ([changing the schema](docs/rules/schema-and-generated-code.md#changing-the-schema)).
-5. Platform behavior changed: label the MR `needs-hardware-verification` and list the spec 27.3 items to check ([testing.md](docs/rules/testing.md#manual-hardware-verification)).
+5. Platform behavior changed: label the PR `needs-hardware-verification` and list the spec 27.3 items to check ([testing.md](docs/rules/testing.md#manual-hardware-verification)).
 6. A check fails and you think the rule is wrong: say so and propose a rule change; never weaken the check ([suppressions](docs/rules/codestyle-general.md#dead-code-and-suppressions)).
 
 ### Before you finish
 
-Run what applies; the GitLab pipeline ([.gitlab-ci.yml](.gitlab-ci.yml)) runs all of it.
+Run what applies; the CI workflow ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of it.
 
 ```sh
 python3 tools/schema_tool.py verify               # spec tables match the schema
-python3 .gitlab/scripts/strata_rules.py check     # synced blocks, links, TODO format, unsafe placement
+python3 .github/scripts/strata_rules.py check     # synced blocks, links, TODO format, unsafe placement
 ruff format --check . && ruff check . && pyright  # Python
 npx prettier --check .                            # Markdown, YAML, JSON, JS, TS formatting
 # once the Cargo workspace exists:
