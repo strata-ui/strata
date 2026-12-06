@@ -14,6 +14,9 @@ set -euo pipefail
 seconds="${FUZZ_SECONDS:-60}"
 index="${SHARD_INDEX:-1}"
 total="${SHARD_TOTAL:-1}"
+# The prebuilt cargo-fuzz is a musl binary and would default to the musl target, which the
+# nightly toolchain does not have; build for the toolchain's own host instead.
+host=$(rustc +"$NIGHTLY" -vV | sed -n 's/^host: //p')
 
 if [ -f core/tests/conformance.rs ]; then
   cargo test --locked -p strata-core --test conformance -- --ignored --exact fuzz_seeds
@@ -27,7 +30,7 @@ for dir in $(git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname); do
     [ $(((n - 1) % total)) -eq $((index - 1)) ] || continue
     mkdir -p "$dir/corpus/$target" "$dir/seeds/$target"
     echo "::group::fuzz $dir $target (${seconds} s)"
-    cargo +"$NIGHTLY" fuzz run --fuzz-dir "$dir" "$target" \
+    cargo +"$NIGHTLY" fuzz run --target "$host" --fuzz-dir "$dir" "$target" \
       "$dir/corpus/$target" "$dir/seeds/$target" -- \
       -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 -malloc_limit_mb=1024 \
       || status=1
