@@ -1,0 +1,25 @@
+strata-template version=1
+
+template "Badge" {
+    description "A label with a count and an icon slot"
+    role "status"
+    param "count" type="u32" default=0 id=0x8001
+    param "label" type="string" default="new" id=0x8002
+    param "wide" type="bool" default=#false id=0x8003
+    slot "icon"
+
+    root {
+        set flex_direction="row" align_items="start" height="20px" background_color="#2050C0"
+        bind width="wide ? 120 : 60"
+
+        node "box" part="dot" {
+            set width="10px" height="10px" background_color="#FF0000"
+            set background_color="#00FF00" when="hover"
+        }
+        node "slot" name="icon"
+        node "text" part="text" {
+            set color="#FFFFFF" font_size=10
+            bind text="format('{} {}', label, count)"
+        }
+    }
+}

@@ -126,6 +126,13 @@ impl EventQueue {
         self.events.is_empty()
     }
 
+    /// Replaces the node of every queued event by `f` of it.
+    pub fn map_nodes(&mut self, f: impl Fn(u32) -> u32) {
+        for e in &mut self.events {
+            e.node = f(e.node);
+        }
+    }
+
     /// Drops node-bound events whose node no longer exists (spec 08.1).
     pub fn prune(&mut self, alive: impl Fn(u32) -> bool) {
         self.events.retain(|e| !e.node_bound || alive(e.node));
