@@ -177,3 +177,66 @@ fn shared_pool_keeps_values_apart_through_moves_and_compaction() {
         );
     }
 }
+
+#[test]
+fn compaction_before_a_move_keeps_the_room_of_the_moving_node() {
+    // review finding on !90: compacting after the move left the moving node without room
+    for tail in [false, true] {
+        let mut nodes = NodeTable::default();
+        let mut st = Store::default();
+        let props = [
+            prop::OPACITY,
+            prop::Z_INDEX,
+            prop::WIDTH,
+            prop::HEIGHT,
+            prop::PADDING_TOP,
+        ];
+        let c = nodes.create(NodeId(1), NodeType::Box).unwrap();
+        for (k, p) in props[..4].iter().enumerate() {
+            st.set(
+                c,
+                PropertyId(*p),
+                StateMask::BASE,
+                v(u32::try_from(k).unwrap()),
+            );
+        }
+        let gone: Vec<Slot> = (2..32)
+            .map(|i| nodes.create(NodeId(i), NodeType::Box).unwrap())
+            .collect();
+        for slot in &gone {
+            st.set(*slot, PropertyId(prop::OPACITY), StateMask::BASE, v(90));
+            st.set(*slot, PropertyId(prop::Z_INDEX), StateMask::BASE, v(91));
+        }
+        let d = nodes.create(NodeId(40), NodeType::Box).unwrap();
+        if tail {
+            st.set(d, PropertyId(prop::OPACITY), StateMask::BASE, v(50));
+            st.set(d, PropertyId(prop::Z_INDEX), StateMask::BASE, v(51));
+        }
+        for slot in &gone {
+            st.clear(*slot);
+        }
+        assert!(st.holes < MIN_HOLES, "no compaction before the fifth SET");
+        st.set(c, PropertyId(props[4]), StateMask::BASE, v(4));
+        assert_eq!(st.count(c), 5);
+        for (k, p) in props.iter().enumerate() {
+            let want = v(u32::try_from(k).unwrap());
+            assert_eq!(st.exact(c, PropertyId(*p), StateMask::BASE), Some(&want));
+        }
+        if tail {
+            assert_eq!(st.count(d), 2);
+            assert_eq!(
+                st.exact(d, PropertyId(prop::OPACITY), StateMask::BASE),
+                Some(&v(50))
+            );
+            assert_eq!(
+                st.exact(d, PropertyId(prop::Z_INDEX), StateMask::BASE),
+                Some(&v(51))
+            );
+            st.clear(c);
+            assert_eq!(st.count(d), 2, "clearing one node leaves the other intact");
+        }
+        for slot in &gone {
+            assert_eq!(st.count(*slot), 0);
+        }
+    }
+}

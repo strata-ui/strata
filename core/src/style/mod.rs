@@ -85,10 +85,12 @@ impl Store {
 
     /// Room for one more value of node `i`; its span afterwards.
     fn reserve_one(&mut self, i: usize) -> Span {
-        let old = self.spans[i];
-        if old.len < old.cap {
-            return old;
+        if self.spans[i].len < self.spans[i].cap {
+            return self.spans[i];
         }
+        // compact before the move: compacting after it would take back the room just made
+        self.compact_if_sparse();
+        let old = self.spans[i];
         let cap = (old.cap * 2).max(FIRST_CAPACITY);
         if old.cap > 0 && old.start + old.cap == self.pool.len() {
             // the last span grows in place
@@ -109,7 +111,6 @@ impl Store {
             len: old.len,
             cap,
         };
-        self.compact_if_sparse();
         self.spans[i]
     }
 
