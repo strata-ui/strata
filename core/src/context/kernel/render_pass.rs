@@ -7,6 +7,7 @@ use crate::render::{self, Frame};
 use crate::scene;
 use crate::schema::enums::platform;
 use crate::schema::{NodeId, prop};
+use crate::text::GlyphRun;
 
 /// Largest frame edge in physical pixels; larger windows are drawn cut off (rule N6). 8192²
 /// RGBA is 256 MiB, the most one frame may take.
@@ -61,6 +62,14 @@ impl scene::Source for Source<'_> {
 
     fn rect(&self, id: u32) -> Option<Rect> {
         self.layout.rect(id)
+    }
+
+    fn content(&self, id: u32) -> Option<Rect> {
+        self.layout.content(id)
+    }
+
+    fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun> {
+        self.kernel.glyphs_of(id, width)
     }
 }
 

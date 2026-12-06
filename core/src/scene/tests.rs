@@ -54,6 +54,14 @@ impl Source for Tree {
     fn rect(&self, id: u32) -> Option<Rect> {
         self.rects.get(&id).copied()
     }
+
+    fn content(&self, _: u32) -> Option<Rect> {
+        None
+    }
+
+    fn glyphs(&self, _: u32, _: f32) -> Vec<GlyphRun> {
+        Vec::new()
+    }
 }
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -81,6 +89,7 @@ fn background_border_and_paint_order() {
             Item::Border(..) => "border",
             Item::Push { .. } => "push",
             Item::Pop => "pop",
+            Item::Glyphs { .. } => "glyphs",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);

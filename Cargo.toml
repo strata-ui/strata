@@ -50,13 +50,21 @@ serde_json = "1"
 png = "0.18.1"
 # spec 14.8: shows CPU-rendered frames in native windows (platform module only)
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+# names the synthetic bold setting of vello_cpu's glyph renderer (same version as vello_cpu)
+glifo = { version = "0.5.0", default-features = false }
+# spec 12: shaping, line breaking and font selection; parley 0.14 needs Rust 1.96 (MSRV 1.93)
+parley = { version = "0.13.0", default-features = false, features = ["std", "system"] }
+# only to load fontconfig at runtime (like the x11/wayland dlopen features): building on Linux
+# needs no fontconfig headers or pkg-config; same version as parley
+fontique = { version = "0.13.0", default-features = false, features = ["fontconfig-dlopen"] }
 # spec 11: CSS flex, grid and block layout; calc, floats and the CSS parser are not needed
 # grows the stack for Taffy's recursion at the depth limit of spec 05.7
 stacker = "0.1.25"
 # only to enable the scalar SIMD level of vello_cpu (Level::fallback) for bit-exact output
 fearless_simd = { version = "1.3.0", default-features = false, features = ["force_support_fallback"] }
-# spec 14.8: the CPU renderer; the scalar path keeps headless output bit-exact
-vello_cpu = { version = "0.4.0", default-features = false, features = ["std", "u8_pipeline"] }
+# spec 14.8: the CPU renderer; the scalar path keeps headless output bit-exact; `text` draws
+# glyph runs (spec 12.6)
+vello_cpu = { version = "0.4.0", default-features = false, features = ["std", "u8_pipeline", "text"] }
 taffy = { version = "0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout", "content_size"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 

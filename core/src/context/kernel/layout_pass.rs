@@ -69,6 +69,17 @@ fn affects_layout(id: u16) -> Option<bool> {
     match id {
         // inherited, or (`disabled`) a state of the whole subtree that selects variants
         prop::FONT_SIZE | prop::LAYOUT_DIRECTION | prop::DISABLED => Some(true),
+        // only drawn: no layout, no shaping
+        prop::COLOR
+        | prop::SELECTION_COLOR
+        | prop::SELECTABLE
+        | prop::SPAN_LINK
+        | prop::SPAN_BACKGROUND
+        | prop::TEXT_DECORATION => None,
+        // text content and text styles change the size of text nodes (spec 11.3)
+        _ if PropertyInfo::get(id).is_some_and(|i| i.group == "Text") => {
+            PropertyInfo::get(id).map(|i| i.inherit)
+        }
         prop::BORDER_WIDTH | prop::SCROLL_AXIS | prop::WINDOW_SIZE => Some(false),
         _ => PropertyInfo::get(id)
             .filter(|info| info.group == "Layout")
@@ -92,6 +103,10 @@ impl layout::Source for Source<'_> {
         })
     }
 
+    fn measure(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]> {
+        self.0.measure_text(id, width)
+    }
+
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
         let k = self.0;
         k.nodes.slot(NodeId(id)).map_or([0; 4], |s| k.words(s, p))
@@ -110,7 +125,7 @@ impl Kernel {
         let bit = match p.map(affects_layout) {
             Some(None)
                 if p.and_then(PropertyInfo::get)
-                    .is_some_and(|i| i.group == "Appearance") =>
+                    .is_some_and(|i| matches!(i.group, "Appearance" | "Text")) =>
             {
                 PAINT
             }

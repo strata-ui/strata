@@ -27,6 +27,11 @@ impl<T> ThreadBound<T> {
     }
 
     /// The value, if called on the owning thread.
+    pub(crate) fn get(&self) -> Option<&T> {
+        (thread::current().id() == self.owner).then_some(&*self.value)
+    }
+
+    /// The value, if called on the owning thread.
     pub(crate) fn get_mut(&mut self) -> Option<&mut T> {
         (thread::current().id() == self.owner).then_some(&mut *self.value)
     }
@@ -69,12 +74,13 @@ impl<T> Drop for ThreadBound<T> {
     }
 }
 
-// SAFETY: the value is only reachable through `get_mut` and `into_inner`, which check that the
+// SAFETY: the value is only reachable through `get`, `get_mut` and `into_inner`, which check that the
 // caller is the owning thread, `Drop` never drops it elsewhere and `Debug` does not touch it.
 // The field is private, so moving the wrapper between threads never lets another thread touch
 // `T`.
 unsafe impl<T> Send for ThreadBound<T> {}
-// SAFETY: no method that takes `&self` reads the value (`Debug` prints only the owner).
+// SAFETY: the only `&self` access to the value is `get`, which hands it out on the owning thread
+// alone, so other threads never see `T` (`Debug` prints only the owner).
 unsafe impl<T> Sync for ThreadBound<T> {}
 
 #[cfg(test)]

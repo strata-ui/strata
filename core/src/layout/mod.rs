@@ -22,6 +22,9 @@ pub trait Source {
     fn children(&self, id: u32) -> Vec<u32>;
     /// Effective value of a fixed-size property (spec 07.1).
     fn fixed(&self, id: u32, prop: u16) -> [u32; 4];
+    /// Content size of a leaf with content of its own (text), with lines broken at `width`
+    /// (`None` = no limit, `Some(0.0)` = min-content); `None` for leaves without content.
+    fn measure(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]>;
 }
 
 /// A border box in logical px.
@@ -103,6 +106,8 @@ struct Placed {
     scale: f32,
     /// Snapped border box.
     rect: Rect,
+    /// Content box, unrounded.
+    content: Rect,
 }
 
 /// The layout state of one context.
@@ -375,8 +380,30 @@ impl Layout {
             .max(path_depth);
         let red_zone = ((depth + 32) * STACK_PER_LEVEL).min(LAYOUT_STACK);
         let tree = &mut self.tree;
+        // spec 11.3: leaves with content (text) get their size from it
+        let measure =
+            |inputs: tf::LayoutInput, _: tf::NodeId, id: Option<&mut u32>, style: &tf::Style| {
+                let id = id.map(|id| *id);
+                tf::compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.0,
+                    |known, available| {
+                        let width = known.width.or(match available.width {
+                            tf::AvailableSpace::Definite(w) => Some(w),
+                            tf::AvailableSpace::MinContent => Some(0.0),
+                            tf::AvailableSpace::MaxContent => None,
+                        });
+                        let size = id.and_then(|id| src.measure(id, width)).unwrap_or([0.0; 2]);
+                        tf::Size {
+                            width: known.width.unwrap_or(size[0]),
+                            height: known.height.unwrap_or(size[1]),
+                        }
+                    },
+                )
+            };
         if stacker::maybe_grow(red_zone, 2 * LAYOUT_STACK, || {
-            tree.compute_layout(top, available)
+            tree.compute_layout_with_measure(top, available, measure)
         })
         .is_err()
         {
@@ -436,6 +463,12 @@ impl Layout {
             let moved = old.is_none_or(|p| {
                 bits(&p.origin) != bits(&origin) || p.scale.to_bits() != scale.to_bits()
             });
+            let content = Rect {
+                x: origin[0] + bor.left + pad.left,
+                y: origin[1] + bor.top + pad.top,
+                width: (lay.size.width - bor.left - bor.right - pad.left - pad.right).max(0.0),
+                height: (lay.size.height - bor.top - bor.bottom - pad.top - pad.bottom).max(0.0),
+            };
             self.placed.insert(
                 id,
                 Placed {
@@ -443,6 +476,7 @@ impl Layout {
                     origin,
                     scale,
                     rect,
+                    content,
                 },
             );
             if old.is_none_or(|p| p.rect != rect) {
@@ -468,6 +502,12 @@ impl Layout {
     /// The snapped border box of a node from the last pass, in window coordinates.
     pub fn rect(&self, id: u32) -> Option<Rect> {
         self.placed.get(&id).map(|p| p.rect)
+    }
+
+    /// The content box (inside border and padding) of a node, unrounded, in window
+    /// coordinates; text is laid out in it.
+    pub fn content(&self, id: u32) -> Option<Rect> {
+        self.placed.get(&id).map(|p| p.content)
     }
 }
 
