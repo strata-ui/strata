@@ -80,6 +80,9 @@ fn lookup_enum(enum_name: &str, value: &str) -> Option<u32> {
         "WindowAction" => enums::window_action::from_name(value),
         "WindowState" => enums::window_state::from_name(value),
         "Display" => enums::display::from_name(value),
+        "Position" => enums::position::from_name(value),
+        "JustifyContent" => enums::justify_content::from_name(value),
+        "AlignItems" => enums::align_items::from_name(value),
         "FlexDirection" => enums::flex_direction::from_name(value),
         "Unit" => enums::unit::from_name(value),
         "EventMask" => enums::event_mask::from_name(value),
@@ -337,6 +340,7 @@ struct Event {
     node: u32,
     a: u32,
     b: u32,
+    v: [u32; 4],
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -353,6 +357,7 @@ fn decode(buf: &[u8]) -> Vec<Event> {
                 node: word(buf, at + 4),
                 a: word(buf, at + 8),
                 b: word(buf, at + 12),
+                v: [16, 20, 24, 28].map(|k| word(buf, at + k)),
             }
         })
         .collect()
@@ -380,17 +385,39 @@ fn check_event(id: &str, i: usize, got: &Event, want: &Json) {
             assert_eq!(u64::from(value), w, "{id}: event {i} field {key}");
         }
     }
+    // a rect in v (spec 04.1): x, y, width, height
+    if let Some(rect) = want.get("rect").and_then(Json::as_array) {
+        assert_eq!(rect.len(), 4, "{id}: event {i}: a rect has four values");
+        let got_rect = got.v.map(f32::from_bits);
+        for (k, w) in rect.iter().enumerate() {
+            let w = w.as_f64().unwrap();
+            assert!(
+                (f64::from(got_rect[k]) - w).abs() < 1e-4,
+                "{id}: event {i} rect {got_rect:?}, expected {rect:?}"
+            );
+        }
+    }
 }
 
 #[test]
 fn kernel() {
+    run("kernel");
+}
+
+#[test]
+fn layout() {
+    run("layout");
+}
+
+/// Runs every case of `conformance/<part>` headless, one frame per batch.
+fn run(part: &str) {
     let config = Config {
         flags: init_flags::HEADLESS,
         app_id: "dev.strata.conformance".into(),
         app_name: "Conformance".into(),
         ..Config::default()
     };
-    let cases = cases("kernel");
+    let cases = cases(part);
     assert!(!cases.is_empty());
     for (_, case) in cases {
         let id = case["id"].as_str().unwrap();

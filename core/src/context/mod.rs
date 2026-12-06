@@ -304,6 +304,8 @@ impl Context {
             drop(kernel);
             self.flush_ops(backend.as_mut(), &mut reports)?;
             let mut kernel = self.kernel()?;
+            // stage 6: layout (spec 10.2)
+            kernel.layout();
             let timed_out = deadline.is_some_and(|d| Instant::now() >= d);
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;

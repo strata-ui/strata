@@ -105,7 +105,7 @@ impl Kernel {
         }
     }
 
-    fn words(&self, slot: Slot, id: u16) -> [u32; 4] {
+    pub(super) fn words(&self, slot: Slot, id: u16) -> [u32; 4] {
         match PropertyInfo::get(id).map(|info| self.effective(slot, info)) {
             Some(Resolved::Set(Value::Fixed(w))) => *w,
             Some(Resolved::Default(DefaultValue::Fixed(w))) => w,
@@ -288,6 +288,9 @@ impl Kernel {
         // reports for windows that were closed meanwhile are stale
         if !self.windows.get(&id).is_some_and(|m| m.open) {
             return;
+        }
+        if let PlatformEvent::Resized(_, size, scale) = ev {
+            self.layout_window(id, size, scale);
         }
         e.node = id;
         e.node_bound = true;
