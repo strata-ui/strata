@@ -640,6 +640,7 @@ fn check_image(ctx: &Context, id: &str, image: &Json) {
         .window_frame(window)
         .unwrap_or_else(|| panic!("{id}: window {window} has no frame"));
     let (width, height) = (usize::from(frame.width), usize::from(frame.height));
+    let rgba = frame.rgba();
     for pixel in image["pixels"].as_array().map_or(&[][..], Vec::as_slice) {
         let pixel = pixel.as_array().unwrap();
         let (x, y) = (
@@ -653,7 +654,7 @@ fn check_image(ctx: &Context, id: &str, image: &Json) {
             .map(|c| u8::try_from(c.as_u64().unwrap()).unwrap())
             .collect();
         let at = (y * width + x) * 4;
-        assert_eq!(&frame.rgba[at..at + 4], &want[..], "{id}: pixel {x},{y}");
+        assert_eq!(&rgba[at..at + 4], &want[..], "{id}: pixel {x},{y}");
     }
     let path = root().join("render").join(image["png"].as_str().unwrap());
     if std::env::var_os("STRATA_BLESS").is_some() {
@@ -666,7 +667,7 @@ fn check_image(ctx: &Context, id: &str, image: &Json) {
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         let mut writer = enc.write_header().unwrap();
-        writer.write_image_data(&frame.rgba).unwrap();
+        writer.write_image_data(&rgba).unwrap();
         return;
     }
     let decoder = png::Decoder::new(std::io::BufReader::new(
@@ -687,7 +688,7 @@ fn check_image(ctx: &Context, id: &str, image: &Json) {
     );
     let differing = buf[..info.buffer_size()]
         .chunks_exact(4)
-        .zip(frame.rgba.chunks_exact(4))
+        .zip(rgba.chunks_exact(4))
         .filter(|(a, b)| a != b)
         .count();
     assert_eq!(

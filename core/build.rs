@@ -513,6 +513,15 @@ fn gen_enums(out: &mut String, schema: &Table) -> Result<BTreeMap<String, EnumDe
                 upper(v)
             )?;
         }
+        if def.flags {
+            let bits = (1u64 << def.values.len()) - 1;
+            writeln!(
+                out,
+                "        /// Every defined bit; others are unknown (spec 04.1).
+        pub const KNOWN_BITS: u32 = {};",
+                hex(i64::try_from(bits)?, 8)
+            )?;
+        }
         let pairs: Vec<(String, String)> =
             def.values.iter().map(|v| (v.clone(), upper(v))).collect();
         name_lookup(out, "        ", "from_name", "u32", &pairs)?;
@@ -721,6 +730,24 @@ fn gen_properties(
         )?;
     }
     writeln!(out, "];")?;
+    // a match compiles to a jump table: property lookups sit on the hot path of layout and
+    // scene building (spec 10.2)
+    writeln!(
+        out,
+        "
+/// Index of a property in [`PROPERTIES`].
+pub const fn property_index(id: u16) -> Option<usize> {{
+    match id {{"
+    )?;
+    for (i, p) in sorted.iter().enumerate() {
+        writeln!(out, "        {} => Some({i}),", hex(int(p, "id")?, 4))?;
+    }
+    writeln!(
+        out,
+        "        _ => None,
+    }}
+}}"
+    )?;
     Ok(())
 }
 

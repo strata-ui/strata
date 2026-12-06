@@ -7,10 +7,9 @@
 
 mod style;
 
-use std::collections::{HashMap, HashSet};
-
 use taffy as tf;
 
+use crate::nodes::{IdMap, IdSet};
 use crate::schema::NodeType;
 
 /// What layout reads from the node tree; implemented by the context (architecture.md: layout
@@ -113,19 +112,19 @@ struct Placed {
 /// The layout state of one context.
 pub struct Layout {
     tree: tf::TaffyTree<u32>,
-    map: HashMap<u32, tf::NodeId>,
-    placed: HashMap<u32, Placed>,
+    map: IdMap<u32, tf::NodeId>,
+    placed: IdMap<u32, Placed>,
     /// Content size and scale factor of each window at its last pass.
-    windows: HashMap<u32, ([f32; 2], f32)>,
+    windows: IdMap<u32, ([f32; 2], f32)>,
     /// Nodes restyled or given new children since the last pass.
-    touched: HashSet<tf::NodeId>,
+    touched: IdSet<tf::NodeId>,
     /// Nodes that lost their parent since the last pass; they lose their rectangle unless a
     /// pass places them again.
     orphans: Vec<tf::NodeId>,
     /// Nodes visited by the last pass, to check that work follows the changes.
     visits: usize,
     /// Deepest level seen below each window, for the stack Taffy needs.
-    depths: HashMap<u32, usize>,
+    depths: IdMap<u32, usize>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -143,13 +142,13 @@ impl Default for Layout {
         tree.disable_rounding();
         Self {
             tree,
-            map: HashMap::new(),
-            placed: HashMap::new(),
-            windows: HashMap::new(),
-            touched: HashSet::new(),
+            map: IdMap::default(),
+            placed: IdMap::default(),
+            windows: IdMap::default(),
+            touched: IdSet::default(),
             orphans: Vec::new(),
             visits: 0,
-            depths: HashMap::new(),
+            depths: IdMap::default(),
         }
     }
 }
@@ -175,6 +174,24 @@ impl Layout {
         if let Some(&n) = self.map.get(&id) {
             let _ = self.tree.set_style(n, style::of(src, id));
             self.touched.insert(n);
+        }
+    }
+
+    /// Re-reads only the given layout properties of a node; properties whose effect depends
+    /// on others (`position`, `display`, inherited ones) read the node whole.
+    pub fn restyle_props(&mut self, src: &impl Source, id: u32, props: &[u16]) {
+        let Some(&n) = self.map.get(&id) else {
+            return;
+        };
+        let Ok(old) = self.tree.style(n) else {
+            return;
+        };
+        let mut patched = old.clone();
+        if style::patch(src, id, &mut patched, props) {
+            let _ = self.tree.set_style(n, patched);
+            self.touched.insert(n);
+        } else {
+            self.restyle(src, id);
         }
     }
 
@@ -274,7 +291,7 @@ impl Layout {
     pub fn pass(&mut self, src: &impl Source, roots: &[(u32, [f32; 2], f32)]) -> Vec<(u32, Rect)> {
         // everything from a touched node up to its window must be visited again; the walk also
         // finds how deep the changes reach, for the stack Taffy needs
-        let mut on_path: HashMap<tf::NodeId, usize> = HashMap::new();
+        let mut on_path: IdMap<tf::NodeId, usize> = IdMap::default();
         let mut chain = Vec::new();
         for &n in &self.touched {
             let mut cur = Some(n);
@@ -294,7 +311,7 @@ impl Layout {
         self.touched.clear();
         let path_depth = on_path.values().copied().max().unwrap_or(0);
         let mut changed = Vec::new();
-        let mut visited = HashSet::new();
+        let mut visited = IdSet::default();
         self.visits = 0;
         for &(root, size, scale) in roots {
             let window = Window {
@@ -333,9 +350,9 @@ impl Layout {
         &mut self,
         src: &impl Source,
         window: Window,
-        on_path: &HashMap<tf::NodeId, usize>,
+        on_path: &IdMap<tf::NodeId, usize>,
         changed: &mut Vec<(u32, Rect)>,
-        visited: &mut HashSet<tf::NodeId>,
+        visited: &mut IdSet<tf::NodeId>,
     ) {
         let Window {
             root,

@@ -1,5 +1,7 @@
 //! Layout properties (spec 07, group Layout) to a Taffy style.
 
+use std::cell::Cell;
+
 use taffy as tf;
 use tf::style_helpers::{line, span};
 
@@ -48,10 +50,30 @@ impl Len {
 struct Reader<'a, S> {
     src: &'a S,
     id: u32,
-    em: f32,
+    /// The font size, read at the first `em` length.
+    em: Cell<Option<f32>>,
 }
 
-impl<S: Source> Reader<'_, S> {
+impl<'a, S: Source> Reader<'a, S> {
+    fn new(src: &'a S, id: u32) -> Self {
+        Self {
+            src,
+            id,
+            em: Cell::new(None),
+        }
+    }
+
+    /// The font size `em` lengths refer to (spec 04.2); inherited, so read once.
+    fn em(&self) -> f32 {
+        if let Some(em) = self.em.get() {
+            return em;
+        }
+        let size = self.f(prop::FONT_SIZE);
+        let em = if size.is_finite() { size } else { 0.0 };
+        self.em.set(Some(em));
+        em
+    }
+
     fn u(&self, p: u16) -> u32 {
         self.src.fixed(self.id, p)[0]
     }
@@ -65,7 +87,7 @@ impl<S: Source> Reader<'_, S> {
         let value = f32::from_bits(w[0]);
         if w[1] == unit::EM {
             Len {
-                value: value * self.em,
+                value: value * self.em(),
                 unit: unit::PX,
             }
         } else {
@@ -158,16 +180,7 @@ fn placement(w: [u32; 4]) -> tf::Line<tf::GridPlacement> {
 
 /// The Taffy style of node `id`.
 pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
-    let font_size = f32::from_bits(src.fixed(id, prop::FONT_SIZE)[0]);
-    let r = Reader {
-        src,
-        id,
-        em: if font_size.is_finite() {
-            font_size
-        } else {
-            0.0
-        },
-    };
+    let r = Reader::new(src, id);
     let mut style = tf::Style {
         display: match r.u(prop::DISPLAY) {
             display::GRID => tf::Display::Grid,
@@ -189,6 +202,50 @@ pub(super) fn of(src: &impl Source, id: u32) -> tf::Style {
     flex_and_grid(&r, &mut style);
     overflow_of(&r, src.node_type(id), &mut style);
     style
+}
+
+/// Re-reads `props` of node `id` into `style`, the node's current style. False if one of them
+/// needs the whole style read again ([`of`]); `style` is then partly patched.
+pub(super) fn patch(src: &impl Source, id: u32, style: &mut tf::Style, props: &[u16]) -> bool {
+    let r = Reader::new(src, id);
+    let absolute = style.position == tf::Position::Absolute;
+    for &p in props {
+        match p {
+            // spec 11.4: insets only act with position absolute
+            prop::INSET_TOP | prop::INSET_RIGHT | prop::INSET_BOTTOM | prop::INSET_LEFT => {
+                if absolute {
+                    let v = r.len(p).or_auto();
+                    match p {
+                        prop::INSET_TOP => style.inset.top = v,
+                        prop::INSET_RIGHT => style.inset.right = v,
+                        prop::INSET_BOTTOM => style.inset.bottom = v,
+                        _ => style.inset.left = v,
+                    }
+                }
+            }
+            prop::WIDTH => style.size.width = r.len(p).dimension(),
+            prop::HEIGHT => style.size.height = r.len(p).dimension(),
+            prop::MIN_WIDTH => style.min_size.width = r.len(p).or_auto(),
+            prop::MIN_HEIGHT => style.min_size.height = r.len(p).or_auto(),
+            prop::MAX_WIDTH => style.max_size.width = r.len(p).or_auto(),
+            prop::MAX_HEIGHT => style.max_size.height = r.len(p).or_auto(),
+            prop::MARGIN_TOP => style.margin.top = r.len(p).or_auto(),
+            prop::MARGIN_RIGHT => style.margin.right = r.len(p).or_auto(),
+            prop::MARGIN_BOTTOM => style.margin.bottom = r.len(p).or_auto(),
+            prop::MARGIN_LEFT => style.margin.left = r.len(p).or_auto(),
+            prop::PADDING_TOP => style.padding.top = r.len(p).or_zero(),
+            prop::PADDING_RIGHT => style.padding.right = r.len(p).or_zero(),
+            prop::PADDING_BOTTOM => style.padding.bottom = r.len(p).or_zero(),
+            prop::PADDING_LEFT => style.padding.left = r.len(p).or_zero(),
+            prop::GAP_COLUMN => style.gap.width = r.len(p).or_zero(),
+            prop::GAP_ROW => style.gap.height = r.len(p).or_zero(),
+            prop::FLEX_BASIS => style.flex_basis = r.len(p).dimension(),
+            prop::FLEX_GROW => style.flex_grow = r.f(p).max(0.0),
+            prop::FLEX_SHRINK => style.flex_shrink = r.f(p).max(0.0),
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// spec 11.4: every node is the containing block of its absolute children, and `inset_*` only
