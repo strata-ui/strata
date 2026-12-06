@@ -642,3 +642,116 @@ fn the_title_bar_leaves_pressed_content_and_fixed_windows_alone() {
         "{got:?}"
     );
 }
+
+#[test]
+fn a_touch_pan_cancels_the_press_and_bounces_at_the_edge() {
+    use crate::schema::enums::{event_mask, host_pointer_kind, overscroll, pointer_type};
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::WINDOW)
+        .create(2, nt::SCROLL)
+        .create(3, nt::BOX);
+    b.rec(opcode::APPEND, 0, 1, 2, 0, [0; 4]);
+    b.rec(opcode::APPEND, 0, 2, 3, 0, [0; 4]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 200f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [enums::align_items::START, 0, 0, 0],
+    );
+    b.set(2, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
+    b.set(2, prop::HEIGHT, 0, [100f32.to_bits(), 0, 0, 0]);
+    b.set(2, prop::OVERSCROLL, 0, [overscroll::BOUNCE, 0, 0, 0]);
+    b.set(3, prop::WIDTH, 0, [100f32.to_bits(), 0, 0, 0]);
+    b.set(3, prop::HEIGHT, 0, [300f32.to_bits(), 0, 0, 0]);
+    b.set(3, prop::EVENTS, 0, [event_mask::POINTER_BUTTONS, 0, 0, 0]);
+    b.rec(opcode::DEBUG_SET, 0, 0, 32, 0, [0; 4]);
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    k.layout();
+    let _ = run(&mut k, &Buf::new(2));
+    let touch = pointer_type::TOUCH << 8;
+    let mut p = Buf::new(3);
+    p.flags = flags::QUIET;
+    // pulling down at the top: past the slop the press ends, the content stretches
+    for (kind, y) in [
+        (host_pointer_kind::DOWN, 20.0f32),
+        (host_pointer_kind::MOVE, 60.0),
+    ] {
+        p.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            kind,
+            touch,
+            [50f32.to_bits(), y.to_bits(), 0, 0],
+        );
+    }
+    let events = run(&mut k, &p);
+    let kinds: Vec<u16> = events.iter().map(|e| e.ty).collect();
+    assert_eq!(
+        kinds,
+        [event_type::POINTER_DOWN, event_type::POINTER_CANCEL]
+    );
+    // 40 px down, half of it as stretch: the position stays at the start
+    assert_eq!(
+        k.stretch_of(2).map(f32::to_bits),
+        [0.0, -20.0f32].map(f32::to_bits)
+    );
+    // released, the edge springs back
+    let mut up = Buf::new(4);
+    up.flags = flags::QUIET;
+    up.rec(
+        opcode::HOST_POINTER,
+        0,
+        1,
+        host_pointer_kind::UP,
+        touch,
+        [50f32.to_bits(), 60f32.to_bits(), 0, 0],
+    );
+    let _ = run(&mut k, &up);
+    for _ in 0..20 {
+        let mut tick = Buf::new(5);
+        tick.rec(
+            opcode::DEBUG_ADVANCE_TIME,
+            0,
+            0,
+            0,
+            0,
+            [50f32.to_bits(), 0, 0, 0],
+        );
+        let _ = run(&mut k, &tick);
+        k.tick_scroll();
+    }
+    assert_eq!(k.stretch_of(2).map(f32::to_bits), [0; 2]);
+    // the same pull in steps of 10 px stretches as far as in one move
+    let mut steps = Buf::new(6);
+    steps.flags = flags::QUIET;
+    for (kind, y) in [
+        (host_pointer_kind::DOWN, 20.0f32),
+        (host_pointer_kind::MOVE, 30.0),
+        (host_pointer_kind::MOVE, 40.0),
+        (host_pointer_kind::MOVE, 50.0),
+        (host_pointer_kind::MOVE, 60.0),
+    ] {
+        steps.rec(
+            opcode::HOST_POINTER,
+            0,
+            1,
+            kind,
+            touch,
+            [50f32.to_bits(), y.to_bits(), 0, 0],
+        );
+    }
+    let _ = run(&mut k, &steps);
+    assert_eq!(
+        k.stretch_of(2).map(f32::to_bits),
+        [0.0, -20.0f32].map(f32::to_bits)
+    );
+}

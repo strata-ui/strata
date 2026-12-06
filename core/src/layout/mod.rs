@@ -590,17 +590,22 @@ impl Layout {
                 // a list that stopped being virtual forgets its rows
                 self.virtuals.remove(&id);
             }
+            // spec 11: with right to left a horizontal scroll area starts at the right; its
+            // position counts leftwards from there
+            let rtl = src.scroll_offset(id).is_some()
+                && src.fixed(id, crate::schema::prop::LAYOUT_DIRECTION)[0]
+                    == crate::schema::enums::layout_direction::RTL;
             let scroll = src.scroll_offset(id).map(|want| {
                 let (max, anchor) = match &virtual_list {
                     Some(v) => (
                         [
-                            self.scroll_max(node, size, pad, bor)[0],
+                            self.scroll_max(node, size, pad, bor, rtl)[0],
                             (v.content + pad.top + pad.bottom + bor.top + bor.bottom - size[1])
                                 .max(0.0),
                         ],
                         v.anchor,
                     ),
-                    None => (self.scroll_max(node, size, pad, bor), 0.0),
+                    None => (self.scroll_max(node, size, pad, bor, rtl), 0.0),
                 };
                 // an infinite position is the end (`stick_to_end`); NaN is the start
                 let clamp = |v: f32, m: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, m) };
@@ -644,10 +649,15 @@ impl Layout {
                 let places = virtual_list
                     .map(|v| self.row_places(node, id, v.spec, &kids, offset[1]))
                     .unwrap_or_default();
-                let at = if places.is_empty() {
-                    [origin[0] - offset[0], origin[1] - offset[1]]
+                let x = if rtl {
+                    origin[0] + offset[0]
                 } else {
-                    [origin[0] - offset[0], origin[1]]
+                    origin[0] - offset[0]
+                };
+                let at = if places.is_empty() {
+                    [x, origin[1] - offset[1]]
+                } else {
+                    [x, origin[1]]
                 };
                 stack.extend(
                     kids.into_iter()
@@ -791,24 +801,33 @@ impl Layout {
     }
 
     /// How far a node's children reach past its box: the far edges of all children plus the
-    /// end padding and border, less the node's size.
+    /// end padding and border, less the node's size. With `rtl` the horizontal end is the
+    /// left: how far the children reach past the left edge.
     fn scroll_max(
         &self,
         node: tf::NodeId,
         size: [f32; 2],
         pad: tf::Rect<f32>,
         bor: tf::Rect<f32>,
+        rtl: bool,
     ) -> [f32; 2] {
         let mut far = [0.0f32; 2];
+        let mut near = size[0];
         for kid in self.tree.children(node).unwrap_or_default() {
             // the end margin belongs to the scrollable content (as in CSS)
             if let Ok(l) = self.tree.layout(kid) {
                 far[0] = far[0].max(l.location.x + l.size.width + l.margin.right);
                 far[1] = far[1].max(l.location.y + l.size.height + l.margin.bottom);
+                near = near.min(l.location.x - l.margin.left);
             }
         }
+        let x = if rtl {
+            pad.left + bor.left - near
+        } else {
+            far[0] + pad.right + bor.right - size[0]
+        };
         [
-            (far[0] + pad.right + bor.right - size[0]).max(0.0),
+            x.max(0.0),
             (far[1] + pad.bottom + bor.bottom - size[1]).max(0.0),
         ]
     }
