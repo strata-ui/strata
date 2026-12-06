@@ -1,0 +1,291 @@
+{
+  "id": "kernel/template-instance",
+  "spec": "21-templates-widgets.md#212-instances",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            60
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "templates/badge.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 2,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 8
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 2,
+          "id": 32771,
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 90
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESET",
+          "node": 2,
+          "prop": "width"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 18,
+          "prop": 32771,
+          "node": 2,
+          "a": 0,
+          "b": 4294967295
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 6
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_PARAM",
+          "node": 2,
+          "id": 32777,
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 2147483648,
+          "prop": "width",
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50,
+      "data_u32": [
+        3,
+        1
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        60,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "rect": [
+        10,
+        0,
+        8,
+        8
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        120,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        90,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        120,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        60,
+        20
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "UNKNOWN_PROPERTY"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "UNKNOWN_NODE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "b": 1
+    }
+  ]
+}
