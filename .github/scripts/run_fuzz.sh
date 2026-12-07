@@ -6,7 +6,8 @@
 # Environment: NIGHTLY (pinned nightly toolchain), FUZZ_SECONDS (default 60), SHARD_INDEX and
 # SHARD_TOTAL (1-based, default 1 of 1). Targets are seeded from the conformance cases where a
 # test named fuzz_seeds writes them (core/tests/conformance.rs). An input that runs longer than
-# 10 s, allocates more than 2 GiB at once or uses more than 4 GiB in total is a finding. 2 GiB is
+# 10 s, allocates more than 2 GiB at once or uses more than 4 GiB in total is a finding (libFuzzer
+# flags an allocation of at least -malloc_limit_mb, hence 2049 to allow exactly 2 GiB). 2 GiB is
 # the core's own bound for one decoded image (MAX_DECODED in core/src/resource/mod.rs), which
 # the conversion to RGBA8 may hold next to its 1 GiB result. Every target runs even after
 # another one found a crash; crash inputs stay in `<fuzz dir>/artifacts/<target>/`.
@@ -34,7 +35,7 @@ for dir in $(git ls-files '*fuzz/Cargo.toml' | xargs -r -n1 dirname); do
     echo "::group::fuzz $dir $target (${seconds} s)"
     cargo +"$NIGHTLY" fuzz run --target "$host" --fuzz-dir "$dir" "$target" \
       "$dir/corpus/$target" "$dir/seeds/$target" -- \
-      -max_total_time="$seconds" -timeout=10 -rss_limit_mb=4096 -malloc_limit_mb=2048 \
+      -max_total_time="$seconds" -timeout=10 -rss_limit_mb=4096 -malloc_limit_mb=2049 \
       || status=1
     echo "::endgroup::"
   done
