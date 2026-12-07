@@ -183,9 +183,9 @@ const MAX_PATH_ELEMENTS: usize = 100_000;
 /// Dash segments of one stroke at most (rule N6); patterns that would make more are dropped.
 const MAX_DASHES: f64 = 10_000.0;
 
-/// Parses SVG path data (spec 05.1 `path_data`) with bounded work: data longer than
-/// [`MAX_PATH_DATA`], numbers outside [`PATH_NUMBER_RANGE`] or more than
-/// [`MAX_PATH_ELEMENTS`] elements give `None`, as does data that does not parse.
+/// Parses SVG path data (spec 05.1 `path_data`) with bounded work: data longer than 1 MiB,
+/// numbers outside 1e-6 to 1e6 (other than 0) or more than 100,000 elements give `None`, as
+/// does data that does not parse.
 #[must_use]
 pub fn parse_path(data: &str) -> Option<kurbo::BezPath> {
     if data.len() > MAX_PATH_DATA {
