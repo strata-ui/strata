@@ -37,6 +37,7 @@ constexpr uint16_t HOST_RESIZE = 0x0080;
 constexpr uint16_t HOST_POINTER = 0x0081;
 constexpr uint16_t HOST_KEY = 0x0082;
 constexpr uint16_t HOST_TEXT = 0x0083;
+constexpr uint16_t HOST_IME = 0x0084;
 constexpr uint16_t HOST_FOCUS = 0x0085;
 constexpr uint16_t HOST_VISIBILITY = 0x0086;
 constexpr uint16_t PROP_HOST_SURFACE = 0x0593;
@@ -45,6 +46,7 @@ constexpr uint16_t EV_REDRAW_REQUESTED = 0x000E;
 constexpr uint16_t EV_CURSOR_CHANGED = 0x002C;
 constexpr uint16_t EV_FOCUS_EXIT = 0x003A;
 constexpr uint16_t EV_KEY_UNHANDLED = 0x003B;
+constexpr uint16_t EV_COMPOSITION = 0x0053;
 constexpr uint16_t EV_IME_CARET_RECT = 0x0054;
 
 constexpr uint32_t ACTION_SHOW = 0;
@@ -62,6 +64,7 @@ constexpr uint32_t MODS_SHIFT = 1, MODS_CTRL = 2, MODS_ALT = 4, MODS_META = 8, M
 constexpr uint32_t FOCUS_LEAVE = 0, FOCUS_ENTER_FIRST = 1, FOCUS_ENTER_LAST = 2,
                    FOCUS_ENTER_RESTORE = 3;
 constexpr uint32_t EXIT_NEXT = 0;
+constexpr uint32_t IME_START = 0, IME_UPDATE = 1, IME_COMMIT = 2, IME_CANCEL = 3;
 constexpr uint32_t LOCATION_STANDARD = 0, LOCATION_LEFT = 1, LOCATION_RIGHT = 2,
                    LOCATION_NUMPAD = 3;
 
@@ -414,9 +417,10 @@ void Host::handleAdapterEvents(const QByteArray& buffer) {
     if (size_t(buffer.size()) < 32 + size_t(count) * 32) return;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t* r = p + 32 + 32 * i;
-        uint16_t type;
+        uint16_t type, sub;
         uint32_t node, a, v[4];
         std::memcpy(&type, r, 2);
+        std::memcpy(&sub, r + 2, 2);
         std::memcpy(&node, r + 4, 4);
         std::memcpy(&a, r + 8, 4);
         std::memcpy(v, r + 16, 16);
@@ -425,6 +429,17 @@ void Host::handleAdapterEvents(const QByteArray& buffer) {
             case EV_REDRAW_REQUESTED: redraw_ = true; break;
             case EV_FOCUS_EXIT:
                 if (surface) surface->exitFocus(a == EXIT_NEXT);
+                break;
+            case EV_COMPOSITION:
+                // the core ended a composition on its own (focus moved to another input,
+                // the app changed the value): the platform IME must drop its preedit too.
+                // The event names the input, not the window, so every composing surface
+                // hears it; one that is not composing ignores it.
+                if (sub == IME_CANCEL) {
+                    for (const auto& s : std::as_const(surfaces_)) {
+                        if (s) s->compositionCancelled();
+                    }
+                }
                 break;
             case EV_KEY_UNHANDLED:
                 if (surface) surface->keyUnhandled(a);
@@ -576,16 +591,61 @@ void Surface::keyUnhandled(uint32_t logical) {
     }
 }
 
-void Surface::inputMethodEvent(QInputMethodEvent* event) {
-    // committed text goes in as text; the preedit is shown by the IME itself for now
-    const QByteArray utf8 = event->commitString().toUtf8();
-    if (utf8.isEmpty()) return;
-    Batch b;
+void Surface::ime(Batch& b, uint32_t phase, const QString& text, uint32_t start,
+                  uint32_t end) {
+    // spec 04.4 ImeState: DataRef preedit, cursor start and end in code points
+    const QByteArray utf8 = text.toUtf8();
+    uint32_t preedit[2];
+    b.data(utf8.constData(), uint32_t(utf8.size()), preedit);
+    const uint32_t state[4] = {preedit[0], preedit[1], start, end};
     uint32_t ref[2];
-    b.data(utf8.constData(), uint32_t(utf8.size()), ref);
-    const uint32_t t[4] = {ref[0], ref[1], 0, 0};
-    b.record(HOST_TEXT, 0, window_, 0, 0, t);
-    if (host_) host_->submit(b);
+    b.data(state, sizeof state, ref);
+    const uint32_t v[4] = {ref[0], ref[1], 0, 0};
+    b.record(HOST_IME, 0, window_, phase, 0, v);
+}
+
+void Surface::compositionCancelled() {
+    if (!composing_) return;
+    composing_ = false;
+    if (hasFocus()) QGuiApplication::inputMethod()->reset();
+}
+
+void Surface::inputMethodEvent(QInputMethodEvent* event) {
+    // replacementStart/Length are not supported: Strata takes no surrounding-text edits
+    // from the host (ImSurroundingText is not answered, so IMEs do not ask for them)
+    if (!host_ || !attached_) return;
+    Batch b;
+    const QString commit = event->commitString();
+    const QString preedit = event->preeditString();
+    if (!commit.isEmpty()) {
+        if (composing_) {
+            ime(b, IME_COMMIT, commit, 0, 0);
+            composing_ = false;
+        } else {
+            const QByteArray utf8 = commit.toUtf8();
+            uint32_t ref[2];
+            b.data(utf8.constData(), uint32_t(utf8.size()), ref);
+            const uint32_t t[4] = {ref[0], ref[1], 0, 0};
+            b.record(HOST_TEXT, 0, window_, 0, 0, t);
+        }
+    }
+    if (!preedit.isEmpty()) {
+        // Qt gives the caret in UTF-16 units; Strata counts code points
+        qsizetype cursor = preedit.size();
+        for (const auto& attribute : event->attributes()) {
+            if (attribute.type == QInputMethodEvent::Cursor) {
+                cursor = qBound(qsizetype(0), qsizetype(attribute.start), preedit.size());
+            }
+        }
+        const auto at = uint32_t(preedit.left(cursor).toUcs4().size());
+        ime(b, composing_ ? IME_UPDATE : IME_START, preedit, at, at);
+        composing_ = true;
+    } else if (composing_ && commit.isEmpty()) {
+        // the IME dropped its composition
+        ime(b, IME_CANCEL, {}, 0, 0);
+        composing_ = false;
+    }
+    host_->submit(b);
 }
 
 QVariant Surface::inputMethodQuery(Qt::InputMethodQuery query) const {
@@ -641,6 +701,11 @@ void Surface::focusOutEvent(QFocusEvent*) {
     pressed_.clear();
     if (!attached_) return;
     Batch b;
+    // a composition does not outlive the focus
+    if (composing_) {
+        ime(b, IME_CANCEL, {}, 0, 0);
+        composing_ = false;
+    }
     b.record(HOST_FOCUS, 0, window_, FOCUS_LEAVE, 0, nullptr);
     if (host_) host_->submit(b);
 }

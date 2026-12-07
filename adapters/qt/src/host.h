@@ -107,6 +107,8 @@ public:
     void setStrataCursor(uint32_t cursor);
     /// KEY_UNHANDLED: Strata did not use the key; the parent widgets get it (spec 19.2).
     void keyUnhandled(uint32_t logical);
+    /// COMPOSITION cancel from the core: the platform IME drops its preedit.
+    void compositionCancelled();
 
 protected:
     bool event(QEvent* event) override;
@@ -131,12 +133,16 @@ private:
     void pointer(uint32_t kind, uint32_t button, Qt::KeyboardModifiers mods, QPointF at,
                  QPointF wheel = {});
     void resizeHost();
+    /// HOST_IME with an ImeState (spec 04.4).
+    void ime(Batch& b, uint32_t phase, const QString& text, uint32_t start, uint32_t end);
 
     /// The host may go first (the app destroys it before the widgets): then input stays
     /// with Qt and nothing is submitted.
     QPointer<Host> host_;
     uint32_t window_;
     bool attached_ = false;
+    /// An IME composition runs (HOST_IME START sent, no COMMIT or CANCEL yet).
+    bool composing_ = false;
     QRect caret_;
     /// Key presses not answered yet, by logical key, for KEY_UNHANDLED.
     QHash<uint32_t, std::shared_ptr<QKeyEvent>> pressed_;
