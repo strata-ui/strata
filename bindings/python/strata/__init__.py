@@ -1,6 +1,7 @@
-"""Strata for Python: layers 0 and 1 (spec 23), generated from the schema.
+"""Strata for Python (spec 23): layers 0 and 1 generated from the schema, layer 2 by hand.
 
-Layer 2 (components, signals) comes later; until then apps use `Batch` and `read_events`.
+Layer 1: `Batch` and `read_events`. Layer 2: `strata.ui` (elements, components with state,
+keyed diffing, handlers, `App.run` and `App.run_async`) and `strata.signal`.
 """
 
 from strata._generated import ids

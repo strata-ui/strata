@@ -1,7 +1,7 @@
 """A thin context on top of layer 0 (spec 23.4): init, submit, frame, shutdown.
 
-This is the start of layer 2; components and signals follow. The core never calls into
-Python (rule N1): `frame` returns the events and the app reacts to them.
+Layer 2 builds on it (`strata.ui`). The core never calls into Python (rule N1): `frame`
+returns the events and the app reacts to them.
 """
 
 from __future__ import annotations
@@ -23,6 +23,9 @@ EMBEDDED = 1 << 2
 _MORE = 1 << 0
 
 _EVENT_BUFFER = 1 << 20
+# an event larger than the buffer stays queued (spec 02.2); the buffer grows up to this size
+_MAX_EVENT_BUFFER = 256 << 20
+_INVALID_ARGUMENT = -1
 
 
 class StrataError(RuntimeError):
@@ -81,12 +84,16 @@ class Context:
         While the core reports more waiting events (`MORE`, spec 03.2) it is called again
         with timeout 0, so one call returns all of them.
         """
-        events = self._events
         decoded: list[Event] = []
         while True:
+            events = self._events
             code = self._lib.strata_frame(
                 self._handle, timeout_ms, events, len(events), ctypes.byref(self._written)
             )
+            if code == _INVALID_ARGUMENT and len(events) < _MAX_EVENT_BUFFER:
+                self._events = ctypes.create_string_buffer(len(events) * 2)
+                timeout_ms = 0
+                continue
             if code < 0:
                 msg = f"strata_frame failed with {code}"
                 raise StrataError(msg)
