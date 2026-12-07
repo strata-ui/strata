@@ -62,6 +62,8 @@ pub enum Loaded {
     Keyframes(Keyframes),
     /// A compiled template file (spec 21.1).
     Template(Arc<template::TemplateFile>),
+    /// A style's metadata and tokens (spec 22.1), merged with its base.
+    Style(Arc<style::Style>),
 }
 
 /// One keyframe (spec 04.4).
@@ -184,6 +186,19 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
         resource_kind::TEMPLATE => template::compile(bytes)
             .map(|f| Loaded::Template(Arc::new(f)))
             .map_err(|e| LoadError::Template(e.0)),
+        // spec 22.1: `style.kdl`; a style that extends the standard style inherits its tokens
+        resource_kind::STYLE => {
+            let own = style::parse(bytes).map_err(LoadError::Decode)?;
+            let merged = match own.extends.as_str() {
+                "" => own,
+                "strata-standard" => own.over(&style::standard()),
+                other => {
+                    return Err(LoadError::Decode(format!("unknown base style `{other}`")));
+                }
+            };
+            merged.check_modes().map_err(LoadError::Decode)?;
+            Ok(Loaded::Style(Arc::new(merged)))
+        }
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();
@@ -338,6 +353,7 @@ pub fn write(image: &mut Option<Image>, format: u32, data: &[u8]) -> Result<(), 
 
 pub mod expr;
 pub mod kdl;
+pub mod style;
 pub mod template;
 
 #[cfg(test)]

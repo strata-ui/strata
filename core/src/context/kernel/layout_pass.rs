@@ -209,6 +209,11 @@ impl Kernel {
     }
 
     /// Something `slot` draws changed, but not its size: its window draws again.
+    /// Whether the tree or layout changed since the last pass.
+    pub(super) fn layout_pending(&self) -> bool {
+        self.layout_dirty.any()
+    }
+
     /// A window to lay out and draw again (an overlay of it closed).
     pub(super) fn layout_repaint(&mut self, window: u32) {
         self.layout_dirty.windows.push(window);
@@ -297,10 +302,11 @@ impl Kernel {
 
     /// Stage 6: lays out what changed, reports `LAYOUT` and answers waiting queries.
     pub fn layout(&mut self) {
+        // spec 16.5: overlays opened or closed by their properties; first, so that instances
+        // in an overlay resolve their tokens in the owner window's mode
+        self.overlays_sync();
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
-        // spec 16.5: overlays opened or closed by their properties
-        self.overlays_sync();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there
         if self.layout.get_mut().is_none_or(|l| l.is_none()) {
             return;

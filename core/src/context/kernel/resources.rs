@@ -363,6 +363,14 @@ impl Kernel {
             .is_some_and(|e| matches!(e.state, State::Loading | State::Ready(Loaded::Template(_))))
     }
 
+    /// What a resource loaded, once it is ready.
+    pub(super) fn resource_loaded(&self, id: u32) -> Option<&Loaded> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(loaded) => Some(loaded),
+            _ => None,
+        }
+    }
+
     /// The compiled file of a registered template resource.
     pub(super) fn template_file(&self, id: u32) -> Option<Arc<resource::template::TemplateFile>> {
         match &self.resources.entries.get(&id)?.state {

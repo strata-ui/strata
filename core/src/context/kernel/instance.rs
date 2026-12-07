@@ -10,11 +10,14 @@ use super::{D, Diagnostic, Kernel, diag};
 use crate::nodes::{IdMap, Slot};
 use crate::parser::Record;
 use crate::resource::expr::{self, Env, Val};
+use crate::resource::style::{Style, Token, Typography};
 use crate::resource::template::{
     Element, Fixed, Kind, Param, ParamType, Template, TemplateFile, When,
 };
 use crate::schema::enums::unit;
-use crate::schema::{EnumInfo, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType};
+use crate::schema::{
+    EnumInfo, NodeId, NodeType, PropertyId, PropertyInfo, StateMask, ValueType, prop,
+};
 use crate::style::Value;
 
 /// The first node ID of the kernel range (spec 05.2).
@@ -48,6 +51,8 @@ pub(super) struct Instance {
     applied: Vec<Vec<u16>>,
     /// The instance's states at the last evaluation.
     last_state: u32,
+    /// The style (by identity) and theme mode of the last evaluation (spec 22.2).
+    resolved: Option<(usize, String)>,
     /// Parameters the app set before the template was registered, by ID (spec 06).
     pending: Vec<(u16, Value)>,
 }
@@ -62,12 +67,14 @@ pub(super) struct Instances {
     drags: Vec<(u32, u32)>,
 }
 
-/// Parameters, states, `mode` and `platform` for expressions.
+/// Parameters, states, `mode`, `platform` and the style's tokens for expressions.
 struct InstanceEnv<'a> {
     template: &'a Template,
     params: &'a [Fixed],
     states: u32,
     platform: u32,
+    style: &'a Style,
+    mode: &'a str,
 }
 
 fn f32_word(w: u32) -> f64 {
@@ -86,8 +93,8 @@ impl Env for InstanceEnv<'_> {
             return param_val(p, v);
         }
         match name {
-            // the standard style is light until themes exist (spec 22)
-            "mode" => Some(Val::Str("light".into())),
+            // spec 22.2: the theme mode of the instance's window
+            "mode" => Some(Val::Str(self.mode.to_owned())),
             "platform" => EnumInfo::by_name("Platform")
                 .and_then(|e| {
                     e.names
@@ -101,9 +108,8 @@ impl Env for InstanceEnv<'_> {
         }
     }
 
-    fn token(&self, _name: &str) -> Option<Val> {
-        // theme tokens come with styles (spec 22)
-        None
+    fn token(&self, name: &str) -> Option<Val> {
+        self.style.val(name, self.mode)
     }
 }
 
@@ -144,6 +150,8 @@ fn to_value(info: &PropertyInfo, v: &Val) -> Option<Value> {
         (ValueType::F32, Val::Len(n, u)) if *u == unit::PX => [n.to_bits(), 0, 0, 0],
         (ValueType::Length, Val::Num(n)) => [f(*n), unit::PX, 0, 0],
         (ValueType::Length, Val::Len(n, u)) => [n.to_bits(), *u, 0, 0],
+        (ValueType::Vec4, Val::Len(n, u)) if *u == unit::PX => [n.to_bits(); 4],
+        (ValueType::Vec4, Val::Num(n)) => [f(*n); 4],
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -168,13 +176,64 @@ fn to_value(info: &PropertyInfo, v: &Val) -> Option<Value> {
     Some(Value::Fixed(value))
 }
 
-fn fixed_value(info: &PropertyInfo, v: &Fixed) -> Option<Value> {
+fn fixed_value(info: &PropertyInfo, v: &Fixed, style: &Style, mode: &str) -> Option<Value> {
     match v {
         Fixed::Words(w) if !info.ty.is_data() => Some(Value::Fixed(*w)),
         Fixed::Bytes(b) if info.ty.is_data() => Some(Value::Data(Arc::from(b.as_slice()))),
-        // tokens come with styles (spec 22)
+        // spec 22: a token's value in the mode, as the property's type
+        Fixed::Token(name) => token_value(info, style, name, mode),
         _ => None,
     }
+}
+
+/// A token's value for a property, only where the kinds fit (spec 22.4): colors for colors,
+/// lengths for lengths and px numbers (all four values of a `vec4`), durations for numbers,
+/// easings for the `Easing` enum, shadows for `ShadowList`.
+fn token_value(info: &PropertyInfo, style: &Style, name: &str, mode: &str) -> Option<Value> {
+    let px = |w: &[u32; 4]| (w[1] == unit::PX).then_some(w[0]);
+    let words = match (style.tokens.get(name)?, info.ty) {
+        (Token::Color { .. }, ValueType::Color) => style.color(name, mode)?.map(f32::to_bits),
+        (Token::Length(w), ValueType::Length) => *w,
+        (Token::Length(w), ValueType::F32) => [px(w)?, 0, 0, 0],
+        (Token::Length(w), ValueType::Vec2) => [px(w)?, px(w)?, 0, 0],
+        (Token::Length(w), ValueType::Vec4) => [px(w)?; 4],
+        (Token::Duration(ms), ValueType::F32) => [ms.to_bits(), 0, 0, 0],
+        (Token::Easing(e), ValueType::Enum(en)) if en.info()?.name == "Easing" => {
+            [en.info()?.value(e)?, 0, 0, 0]
+        }
+        (Token::Shadow(_), ValueType::Data(crate::schema::DataFormat::ShadowList)) => {
+            return style
+                .shadow_list(name, mode)
+                .map(|b| Value::Data(Arc::from(b)));
+        }
+        _ => return None,
+    };
+    let (value, _) = crate::style::validate_fixed(info, words).ok()?;
+    Some(Value::Fixed(value))
+}
+
+/// The font properties a typography token sets (spec 22.4).
+fn typography_values(t: &Typography) -> Vec<(u16, Value)> {
+    let mut family = Vec::new();
+    family.extend(u32::try_from(t.family.len()).unwrap_or(0).to_le_bytes());
+    for f in &t.family {
+        family.extend(u32::try_from(f.len()).unwrap_or(0).to_le_bytes());
+        family.extend(f.as_bytes());
+        family.resize(family.len().next_multiple_of(4), 0);
+    }
+    vec![
+        (prop::FONT_FAMILY, Value::Data(Arc::from(family))),
+        (prop::FONT_SIZE, Value::Fixed([t.size.to_bits(), 0, 0, 0])),
+        (
+            prop::FONT_WEIGHT,
+            Value::Fixed([t.weight.to_bits(), 0, 0, 0]),
+        ),
+        (prop::LINE_HEIGHT, Value::Fixed(t.line_height)),
+        (
+            prop::LETTER_SPACING,
+            Value::Fixed([t.letter_spacing.to_bits(), 0, 0, 0]),
+        ),
+    ]
 }
 
 /// The elements of a template in pre-order with the index of their parent (the root's is
@@ -237,6 +296,7 @@ impl Kernel {
                 app_props: Vec::new(),
                 applied: Vec::new(),
                 last_state: u32::MAX,
+                resolved: None,
                 pending: Vec::new(),
             },
         );
@@ -414,6 +474,7 @@ impl Kernel {
                     app_props: Vec::new(),
                     applied: Vec::new(),
                     last_state: u32::MAX,
+                    resolved: None,
                     pending: Vec::new(),
                 },
             );
@@ -430,6 +491,8 @@ impl Kernel {
         };
         let states = self.state(slot).0;
         let platform = self.info.platform;
+        let style = self.active_style();
+        let mode = self.mode_of(self.window_of_slot(slot));
         let Some(inst) = self.instances.map.get(&id) else {
             return;
         };
@@ -444,6 +507,8 @@ impl Kernel {
             params: &inst.params,
             states,
             platform,
+            style: &style,
+            mode: &mode,
         };
         // the wanted values per element node, in the pre-order of `nodes`
         let elements: Vec<&Element> = preorder(t).into_iter().map(|(e, _)| e).collect();
@@ -461,9 +526,20 @@ impl Kernel {
                     Some(When::States(mask)) => states & mask == *mask,
                     Some(When::Expr(x)) => expr::eval(x, &env).is_some_and(|v| v.truthy()),
                 };
-                if holds
-                    && let Some(info) = PropertyInfo::get(s.prop)
-                    && let Some(v) = fixed_value(info, &s.value)
+                if !holds {
+                    continue;
+                }
+                // `style="token(type/body)"` (property 0) sets all font properties
+                if s.prop == 0 {
+                    if let Fixed::Token(name) = &s.value
+                        && let Some(t) = style.typography(name)
+                    {
+                        values.extend(typography_values(t));
+                    }
+                    continue;
+                }
+                if let Some(info) = PropertyInfo::get(s.prop)
+                    && let Some(v) = fixed_value(info, &s.value, &style, &mode)
                 {
                     values.insert(s.prop, v);
                 }
@@ -513,7 +589,7 @@ impl Kernel {
                 if self.store.own(nslot, PropertyId(p), StateMask::BASE) != Some(&v) {
                     // what setting the property does besides storing it
                     if let (Some(info), Value::Fixed(w)) = (PropertyInfo::get(p), &v) {
-                        if p == crate::schema::prop::IMAGE {
+                        if p == prop::IMAGE {
                             self.resource_used(node, w[0]);
                         }
                         self.note_transform(node, info);
@@ -541,6 +617,7 @@ impl Kernel {
         if let Some(inst) = self.instances.map.get_mut(&id) {
             inst.applied = applied_now;
             inst.last_state = states;
+            inst.resolved = Some((Arc::as_ptr(&style) as usize, mode));
         }
     }
 
@@ -561,6 +638,33 @@ impl Kernel {
     pub(super) fn instances_after_states(&mut self) {
         if self.instances.map.is_empty() {
             return;
+        }
+        // spec 22.2: an instance whose style or mode differs from its last evaluation (a new
+        // style or mode, or a move to another window) resolves its tokens again; checked when
+        // the theme or the tree changed
+        if self.theme_changed() || self.layout_pending() {
+            let key = Arc::as_ptr(&self.active_style()) as usize;
+            let mut modes: IdMap<u32, String> = IdMap::default();
+            let mut stale: Vec<u32> = Vec::new();
+            for (&id, inst) in &self.instances.map {
+                if inst.file.is_none() {
+                    continue;
+                }
+                let window = self
+                    .nodes
+                    .slot(NodeId(id))
+                    .and_then(|s| self.window_of_slot(s));
+                let mode = modes
+                    .entry(window.unwrap_or(0))
+                    .or_insert_with(|| self.mode_of(window));
+                if inst.resolved.as_ref() != Some(&(key, mode.clone())) {
+                    stale.push(id);
+                }
+            }
+            stale.sort_unstable();
+            for id in stale {
+                self.evaluate(id);
+            }
         }
         let mut changed: Vec<u32> = self
             .instances

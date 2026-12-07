@@ -1131,6 +1131,22 @@ fn fuzz_seeds() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         std::fs::copy(&path, template.join(name)).unwrap();
     }
+    // style files go through `resource` with the kind `style` in front (spec 22.1)
+    let style_kind = [u8::try_from(enums::resource_kind::STYLE).unwrap()];
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../styles/strata-standard/style.kdl");
+    let styles = std::fs::read_dir(root().join("styles"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .chain([bundled]);
+    for path in styles {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(
+            resource.join(format!("style-{name}")),
+            [&style_kind[..], &bytes[..]].concat(),
+        )
+        .unwrap();
+    }
     let noto = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/NotoSans-Regular.ttf");
     std::fs::copy(noto, font.join("noto-sans.ttf")).unwrap();
 }
