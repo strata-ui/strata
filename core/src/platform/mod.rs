@@ -13,6 +13,8 @@ mod thread_bound;
 mod a11y_bridge;
 #[cfg(not(any(target_family = "wasm", miri)))]
 mod desktop;
+#[cfg(not(any(target_family = "wasm", miri)))]
+mod host_surface;
 
 use std::sync::Arc;
 
@@ -162,6 +164,11 @@ pub enum WindowOp {
     Close(u32),
     /// The window's semantics tree changed (spec 18.4).
     Semantics(u32, Box<crate::a11y::SemTree>),
+    /// An embedded window shows on the host's surface (spec 19.1): `SurfaceKind` and the two
+    /// handle words of its `SurfaceHandle`.
+    Attach(u32, u32, u64, u64),
+    /// An embedded window leaves its host surface.
+    Detach(u32),
 }
 
 /// An action assistive technology requests on a node (spec 18.3).
@@ -287,9 +294,9 @@ pub fn headless() -> Box<dyn Backend> {
     Box::new(headless::Headless::new())
 }
 
-/// The backend for `STRATA_INIT_EMBEDDED` (spec 19.1): no event loop of its own, windows are
-/// data until host surfaces exist (spec 29, milestone 2), but `CAPABILITIES` names the real
-/// operating system.
+/// The backend for `STRATA_INIT_EMBEDDED` (spec 19.1): no event loop of its own; windows draw
+/// on the host's surfaces (spec 19.4: Win32 so far, other kinds stay data), and
+/// `CAPABILITIES` names the real operating system.
 pub fn embedded() -> Box<dyn Backend> {
     Box::new(headless::Headless::embedded())
 }

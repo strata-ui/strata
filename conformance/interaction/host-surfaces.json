@@ -1,0 +1,126 @@
+{
+  "id": "interaction/host-surfaces",
+  "spec": "19-embedding.md#194-rendering",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "host_surface",
+          "value": {
+            "kind": 1,
+            "input_mode": 0,
+            "handles": [
+              21474840116,
+              0
+            ]
+          }
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "HOST_RESIZE",
+          "node": 1,
+          "width": 200,
+          "height": 100,
+          "scale": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "host_surface",
+          "value": {
+            "kind": 4,
+            "input_mode": 0,
+            "handles": [
+              4660,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "RESET",
+          "node": 1,
+          "prop": "host_surface"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 1
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        200,
+        100,
+        1,
+        0
+      ]
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 1,
+      "b": 0
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 2,
+      "b": 0
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 3,
+      "b": 0
+    },
+    {
+      "type": "WINDOW_CLOSED",
+      "node": 1
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 4,
+      "b": 0
+    }
+  ]
+}
