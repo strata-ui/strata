@@ -32,7 +32,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from strata._generated import ids
 from strata._generated.writer import Batch
@@ -58,7 +58,7 @@ __all__ = [
 Handler = Callable[["Event"], object]
 """An event handler: gets the event, its return value is ignored."""
 
-Child = Union["Element", "Component", str, None, bool, Iterable[Any]]
+Child: TypeAlias = "Element | Component | str | bool | Iterable[Any] | None"
 """What `h` and an element call take as children: elements, text (a `text` node), nothing."""
 
 _FIRST_ID = 1
@@ -102,10 +102,10 @@ class Element:
     """
 
     type: int | type[Component]
-    props: Mapping[str, Any] = field(default_factory=dict)
+    props: Mapping[str, Any] = field(default_factory=dict[str, Any])
     children: tuple[Element | Component, ...] = ()
     key: object = None
-    handlers: Mapping[int, Handler] = field(default_factory=dict)
+    handlers: Mapping[int, Handler] = field(default_factory=dict[int, Handler])
 
     def __call__(self, *children: Child) -> Element:
         """The element with these children, so trees read like markup: `h(...)(a, b)`."""
@@ -244,9 +244,9 @@ class _Mounted:
 
     element: Element | Component
     node: int = 0
-    props: dict[str, Any] = field(default_factory=dict)
+    props: dict[str, Any] = field(default_factory=dict[str, Any])
     events: int = 0
-    children: list[_Mounted] = field(default_factory=list)
+    children: list[_Mounted] = field(default_factory=list["_Mounted"])
     component: Component | None = None
     rendered: _Mounted | None = None
 
@@ -335,18 +335,19 @@ class _Reconciler:
 
     def mount(self, element: Element | Component) -> _Mounted:
         """Creates the nodes of `element` (not yet attached)."""
-        if isinstance(element, Element) and not isinstance(element.type, int):
-            mounted = self.mount(self.app.instance(element))
-            # the element, not the instance, carries the key for the next diff
-            mounted.element = element
-            return mounted
         if isinstance(element, Component):
             element.owner = self.app
             rendered = self.mount(element.render())
             self.mounted.append(element)
             return _Mounted(element, component=element, rendered=rendered)
+        kind = element.type
+        if not isinstance(kind, int):
+            mounted = self.mount(self.app.instance(element))
+            # the element, not the instance, carries the key for the next diff
+            mounted.element = element
+            return mounted
         node = self.app.allocate()
-        self.batch.create(node=node, a=element.type)
+        self.batch.create(node=node, a=kind)
         mounted = _Mounted(element, node=node)
         self.update_node(mounted, element)
         for child in element.children:

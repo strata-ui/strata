@@ -109,6 +109,12 @@ class Counter(Component):
         self.count = 0
         self.clicks = 0
 
+    def _plus(self, _: Event) -> None:
+        self.set(count=self.count + 1)
+
+    def _clicked(self, _: Event) -> None:
+        self.set(clicks=self.clicks + 1)
+
     @override
     def render(self) -> Element:
         return h(ids.NodeType.WINDOW, key="window", title="Counter")(
@@ -118,8 +124,8 @@ class Counter(Component):
                 key="plus",
                 width=80.0,
                 height=30.0,
-                on_activate=lambda _: self.set(count=self.count + 1),
-                on_click=lambda _: self.set(clicks=self.clicks + 1),
+                on_activate=self._plus,
+                on_click=self._clicked,
             ),
         )
 
@@ -267,6 +273,9 @@ def test_the_app_quits_when_its_windows_go_and_kept_events_do_not_wait() -> None
         shown[0] = False
         apps[0].invalidate()
 
+    def on_go(e: Event) -> None:
+        seen.append(e.node)
+
     def describe() -> list[Element]:
         if not shown[0]:
             return []
@@ -277,7 +286,7 @@ def test_the_app_quits_when_its_windows_go_and_kept_events_do_not_wait() -> None
                     key="go",
                     width=60.0,
                     height=30.0,
-                    on_activate=lambda e: seen.append(e.node),
+                    on_activate=on_go,
                 )
             )
         ]
