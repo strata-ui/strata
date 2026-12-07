@@ -58,6 +58,10 @@ struct Uia {
 }
 
 /// Where actions of assistive technology go (spec 18.3).
+#[cfg_attr(
+    not(target_os = "windows"),
+    expect(dead_code, reason = "only the Windows bridge reads it (spec 19.5)")
+)]
 pub(super) struct A11ySink {
     pub(super) window: u32,
     pub(super) queue: super::a11y_bridge::Requests,
@@ -106,6 +110,13 @@ impl HostSurface {
     }
 
     /// A new semantics tree of the window (spec 18.4).
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(
+            clippy::unused_self,
+            reason = "only the Windows bridge uses it (spec 19.5)"
+        )
+    )]
     pub(super) fn semantics(&mut self, tree: &crate::a11y::SemTree) {
         #[cfg(target_os = "windows")]
         if let Some(uia) = self.a11y.as_mut() {

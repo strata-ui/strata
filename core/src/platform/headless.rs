@@ -28,7 +28,7 @@ pub(super) struct Headless {
     #[cfg(not(any(target_family = "wasm", miri)))]
     hosts: HashMap<u32, super::host_surface::HostSurface>,
     /// Actions of assistive technology on host surfaces, until the next pump (spec 18.3).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", miri)))]
     a11y_queue: super::a11y_bridge::Requests,
 }
 
@@ -41,7 +41,7 @@ impl Headless {
             embedded: false,
             #[cfg(not(any(target_family = "wasm", miri)))]
             hosts: HashMap::new(),
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", miri)))]
             a11y_queue: super::a11y_bridge::Requests::default(),
         }
     }
@@ -76,13 +76,13 @@ impl Headless {
                 self.windows.insert(id, (spec, state));
             }
             // assistive technology only on host surfaces; headless windows have no display
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", miri)))]
             WindowOp::Semantics(id, tree) => {
                 if let Some(host) = self.hosts.get_mut(&id) {
                     host.semantics(&tree);
                 }
             }
-            #[cfg(target_family = "wasm")]
+            #[cfg(any(target_family = "wasm", miri))]
             WindowOp::Semantics(..) => {}
             #[cfg(not(any(target_family = "wasm", miri)))]
             WindowOp::Attach(id, kind, h0, h1) => {
@@ -208,7 +208,7 @@ impl Backend for Headless {
             self.run(op, out);
         }
         // spec 18.3: what assistive technology asked for on host surfaces
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(any(target_family = "wasm", miri)))]
         out.extend(
             std::mem::take(
                 &mut *self
