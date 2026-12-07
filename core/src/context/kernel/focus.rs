@@ -100,6 +100,10 @@ impl Kernel {
             if self.nodes.node_type(s) == Some(NodeType::Window) {
                 return Some(self.nodes.id(s).0);
             }
+            // an open overlay belongs to its owner window (spec 16.5)
+            if self.is_overlay(s) {
+                return self.overlay_owner(self.nodes.id(s).0);
+            }
             cur = self.nodes.parent(s);
         }
         None
@@ -127,7 +131,10 @@ impl Kernel {
         self.focus_mode(slot) != focusable::NONE
             && self.on_screen(slot)
             && self.state(slot).0 & state_mask::DISABLED == 0
-            && self.window_of_slot(slot).is_some()
+            // spec 16.5: nothing below a modal overlay takes focus
+            && self
+                .window_of_slot(slot)
+                .is_some_and(|w| !self.blocked_by_modal(w, id))
     }
 
     /// Sets or clears a focus state bit on one node.
@@ -308,6 +315,7 @@ impl Kernel {
             if self.focus.active == Some(window) {
                 self.focus.active = None;
             }
+            self.overlays_window_blur(window);
             return;
         }
         self.focus.active = Some(window);
@@ -405,6 +413,8 @@ impl Kernel {
 
     /// A key event of a window, from `HOST_KEY` or the platform (spec 08.5).
     pub(super) fn key_input(&mut self, window: u32, k: KeyReport) {
+        // spec 16.5: an overlay the app closed takes no more input
+        self.overlays_sync();
         self.activated_by_input(window);
         self.validate_focus();
         let codes = [k.physical, k.location];
@@ -464,6 +474,10 @@ impl Kernel {
             self.focus_bit(node, state_mask::PRESSED, true);
             let until = self.now_ms() + KEY_PRESS_MS;
             self.focus.key_pressed.push((node, until));
+            return;
+        }
+        // stage 6: Escape closes the topmost overlay with `dismiss escape` (spec 16.5)
+        if plain && logical == key::ESCAPE && self.overlays_escape(window) {
             return;
         }
         // stage 7: the window's default and cancel buttons
@@ -549,6 +563,7 @@ impl Kernel {
             self.on_screen(s)
                 && self.state(s).0 & state_mask::DISABLED == 0
                 && self.window_of_slot(s) == Some(window)
+                && !self.blocked_by_modal(window, node)
         })
     }
 
@@ -804,14 +819,22 @@ impl Kernel {
 
     /// The next tab stop, and whether the order wrapped around at the window's root.
     fn next_stop_wrap(&self, window: u32, focused: Option<u32>, back: bool) -> Option<(u32, bool)> {
+        // a dialog contains Tab; focus in another overlay stays in it; a modal overlay takes
+        // Tab even when nothing is focused (spec 16.5)
+        let in_overlay = focused
+            .and_then(|f| self.ancestors(f).last().copied())
+            .filter(|&r| self.overlay_owner(r).is_some());
         let scope = focused
             .and_then(|f| {
                 self.ancestors(f).into_iter().skip(1).find(|&a| {
-                    self.nodes.slot(NodeId(a)).is_some_and(|s| {
-                        self.words(s, prop::FOCUS_SCOPE)[0] == focus_scope::CONTAIN
-                    })
+                    self.overlay_contains_focus(a)
+                        || self.nodes.slot(NodeId(a)).is_some_and(|s| {
+                            self.words(s, prop::FOCUS_SCOPE)[0] == focus_scope::CONTAIN
+                        })
                 })
             })
+            .or(in_overlay)
+            .or_else(|| self.modal_overlay(window))
             .unwrap_or(window);
         // (tab_index, tree position, group or node)
         let mut stops: Vec<(i32, usize, u32)> = Vec::new();

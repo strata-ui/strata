@@ -1,0 +1,36 @@
+{
+  "id": "render/overlay-destroy",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [16, 16] },
+        { "op": "SET", "node": 1, "prop": "background_color", "value": [0.2, 0.2, 0.2, 1] },
+        { "op": "CREATE", "node": 10, "type": "overlay" },
+        { "op": "SET", "node": 10, "prop": "owner_window", "value": 1 },
+        { "op": "SET", "node": 10, "prop": "anchor_rect", "value": [0, 0, 16, 0] },
+        { "op": "SET", "node": 10, "prop": "background_color", "value": [0, 1, 0, 1] },
+        { "op": "SET", "node": 10, "prop": "width", "value": 8 },
+        { "op": "SET", "node": 10, "prop": "height", "value": 8 },
+        { "op": "SET", "node": 10, "prop": "open", "value": true },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "DESTROY", "node": 10 }]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "overlay-destroy.png",
+    "pixels": [
+      [2, 6, [51, 51, 51, 255]],
+      [12, 12, [51, 51, 51, 255]]
+    ]
+  }
+}

@@ -1,0 +1,1069 @@
+{
+  "id": "interaction/overlays-dismiss",
+  "spec": "16-windows-overlays.md#165-overlays",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "FOCUS",
+          "node": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 20,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "overlay_kind",
+          "value": "dialog"
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "CREATE",
+          "node": 21,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 20,
+          "child": 21
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 21,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 30,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "overlay_kind",
+          "value": "toast"
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "CREATE",
+          "node": 31,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 30,
+          "child": 31
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 31,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 30,
+          "kind": "node_rect",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Escape",
+          "pressed": true
+        },
+        {
+          "op": "QUERY",
+          "node": 30,
+          "kind": "node_rect",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 30,
+          "prop": "open",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "anchor",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 11
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 10
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 40,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "overlay_kind",
+          "value": "menu"
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "anchor",
+          "value": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 41,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 40,
+          "child": 41
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 41,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 50,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "overlay_kind",
+          "value": "menu"
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "anchor",
+          "value": 41
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "placement",
+          "value": "right_start"
+        },
+        {
+          "op": "CREATE",
+          "node": 51,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 50,
+          "child": 51
+        },
+        {
+          "op": "SET",
+          "node": 51,
+          "prop": "width",
+          "value": 30
+        },
+        {
+          "op": "SET",
+          "node": 51,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 50,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 50,
+          "kind": "node_rect",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 40,
+          "prop": "open",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 60,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 60,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 60,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 60,
+          "prop": "anchor",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 60,
+          "prop": "dismiss",
+          "value": "focus_loss"
+        },
+        {
+          "op": "CREATE",
+          "node": 61,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 60,
+          "child": 61
+        },
+        {
+          "op": "SET",
+          "node": 61,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 61,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 61,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 61,
+          "prop": "events",
+          "value": "focus"
+        },
+        {
+          "op": "SET",
+          "node": 60,
+          "prop": "open",
+          "value": true
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 70,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "overlay_kind",
+          "value": "tooltip"
+        },
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "anchor_rect",
+          "value": [
+            0,
+            0,
+            40,
+            20
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "placement",
+          "value": "center"
+        },
+        {
+          "op": "CREATE",
+          "node": 71,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 70,
+          "child": 71
+        },
+        {
+          "op": "SET",
+          "node": 71,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 71,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "CREATE",
+          "node": 80,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "anchor",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "match_anchor_width",
+          "value": true
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "dismiss",
+          "value": "escape"
+        },
+        {
+          "op": "CREATE",
+          "node": 81,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 80,
+          "child": 81
+        },
+        {
+          "op": "SET",
+          "node": 81,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 81,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 4,
+          "x": 15,
+          "y": 8
+        },
+        {
+          "op": "QUERY",
+          "node": 80,
+          "kind": "node_rect",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 70,
+          "prop": "open",
+          "value": false
+        },
+        {
+          "op": "SET",
+          "node": 80,
+          "prop": "open",
+          "value": false
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "window_size",
+          "value": [
+            100,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 90,
+          "type": "overlay"
+        },
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "overlay_kind",
+          "value": "popover"
+        },
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "owner_window",
+          "value": 1
+        },
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "anchor_rect",
+          "value": [
+            0,
+            0,
+            10,
+            10
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "dismiss",
+          "value": "escape"
+        },
+        {
+          "op": "CREATE",
+          "node": 91,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 90,
+          "child": 91
+        },
+        {
+          "op": "SET",
+          "node": 91,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 91,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "open",
+          "value": true
+        },
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 6,
+          "x": 5,
+          "y": 20
+        }
+      ]
+    },
+    {
+      "batch_id": 14,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 90,
+          "prop": "owner_window",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 15,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "hit_test",
+          "request": 7,
+          "x": 5,
+          "y": 20
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "hit_test",
+          "request": 8,
+          "x": 5,
+          "y": 20
+        }
+      ]
+    },
+    {
+      "batch_id": 16,
+      "flags": [
+        "STRICT"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 90
+        },
+        {
+          "op": "SET",
+          "node": 20,
+          "prop": "overlay_kind",
+          "value": 99
+        }
+      ]
+    },
+    {
+      "batch_id": 17,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 90,
+          "kind": "node_rect",
+          "request": 9
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 2,
+      "sub": 0
+    },
+    {
+      "type": "BLUR",
+      "node": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 21,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 1,
+      "a": 0,
+      "v": [
+        90.0,
+        86.0,
+        20.0,
+        10.0
+      ]
+    },
+    {
+      "type": "FOCUS",
+      "node": 21,
+      "a": 3,
+      "sub": 1
+    },
+    {
+      "type": "DISMISS",
+      "node": 20,
+      "a": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 21
+    },
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 2,
+      "a": 0,
+      "v": [
+        90.0,
+        86.0,
+        20.0,
+        10.0
+      ]
+    },
+    {
+      "type": "BLUR",
+      "node": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 11,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 3,
+      "a": 0,
+      "v": [
+        34.0,
+        24.0,
+        30.0,
+        10.0
+      ]
+    },
+    {
+      "type": "DISMISS",
+      "node": 50,
+      "a": 5
+    },
+    {
+      "type": "BLUR",
+      "node": 2
+    },
+    {
+      "type": "FOCUS",
+      "node": 61,
+      "a": 2,
+      "sub": 1
+    },
+    {
+      "type": "BLUR",
+      "node": 61
+    },
+    {
+      "type": "FOCUS",
+      "node": 2,
+      "a": 2,
+      "sub": 0
+    },
+    {
+      "type": "DISMISS",
+      "node": 60,
+      "a": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 4,
+      "a": 0,
+      "v": [
+        {
+          "u32": 2
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 5,
+      "a": 0,
+      "v": [
+        0.0,
+        24.0,
+        40.0,
+        10.0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 6,
+      "a": 0,
+      "v": [
+        {
+          "u32": 91
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 7,
+      "a": 0,
+      "v": [
+        {
+          "u32": 1
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 8,
+      "a": 0,
+      "v": [
+        {
+          "u32": 91
+        },
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "INVALID_VALUE",
+      "node": 20
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "code": "BATCH_REJECTED"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 16,
+      "b": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "b": 9,
+      "a": 0,
+      "v": [
+        0.0,
+        14.0,
+        20.0,
+        20.0
+      ]
+    }
+  ]
+}

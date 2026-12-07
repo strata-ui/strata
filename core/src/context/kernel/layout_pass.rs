@@ -209,6 +209,11 @@ impl Kernel {
     }
 
     /// Something `slot` draws changed, but not its size: its window draws again.
+    /// A window to lay out and draw again (an overlay of it closed).
+    pub(super) fn layout_repaint(&mut self, window: u32) {
+        self.layout_dirty.windows.push(window);
+    }
+
     pub(super) fn layout_paint(&mut self, slot: Slot) {
         let id = self.nodes.id(slot).0;
         self.layout_dirty.mark(slot.index(), id, PAINT);
@@ -294,6 +299,8 @@ impl Kernel {
     pub fn layout(&mut self) {
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
+        // spec 16.5: overlays opened or closed by their properties
+        self.overlays_sync();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there
         if self.layout.get_mut().is_none_or(|l| l.is_none()) {
             return;
@@ -362,6 +369,7 @@ impl Kernel {
             return;
         };
         let mut dirty = std::mem::take(&mut self.layout_dirty);
+        let overlays = self.overlay_roots();
         let src = Source(self);
         for id in &dirty.removed {
             tree.remove(*id);
@@ -427,7 +435,7 @@ impl Kernel {
                 (id, size, scale)
             })
             .collect();
-        let changed = tree.pass(&src, &roots);
+        let changed = tree.pass_with(&src, &roots, &overlays);
         // spec 10.3: the windows with anything visible changed are drawn again
         let repaint_all = dirty.all;
         let resized = std::mem::take(&mut dirty.windows);

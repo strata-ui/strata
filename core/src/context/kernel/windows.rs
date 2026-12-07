@@ -322,6 +322,10 @@ impl Kernel {
                 found = Some(node);
                 break;
             }
+            if self.nodes.node_type(slot) == Some(NodeType::Overlay) {
+                found = self.overlay_owner(node);
+                break;
+            }
             cur = self.nodes.parent(slot);
         }
         for node in path {

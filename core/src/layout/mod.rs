@@ -5,6 +5,7 @@
 //! The Taffy tree mirrors the node tree and is updated incrementally: only restyled nodes and
 //! nodes whose children changed are touched, and Taffy's caches skip unchanged subtrees.
 
+pub mod overlay;
 mod style;
 pub mod virtual_list;
 
@@ -115,6 +116,8 @@ struct Window {
     scale: f32,
     /// How deep below their window the touched nodes of this pass lie, at most.
     path_depth: usize,
+    /// An overlay: sized by its content inside the area and placed (spec 16.5).
+    overlay: Option<overlay::OverlayRoot>,
 }
 
 /// The depth limit of spec 05.7, assumed for a window not laid out before.
@@ -192,6 +195,8 @@ pub struct Layout {
     visits: usize,
     /// Deepest level seen below each window, for the stack Taffy needs.
     depths: IdMap<u32, usize>,
+    /// Each placed overlay's input and resolved anchor at its last pass.
+    overlays: IdMap<u32, (overlay::OverlayRoot, Rect)>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -218,6 +223,7 @@ impl Default for Layout {
             orphans: Vec::new(),
             visits: 0,
             depths: IdMap::default(),
+            overlays: IdMap::default(),
         }
     }
 }
@@ -375,8 +381,29 @@ impl Layout {
     /// returns the nodes whose snapped rectangle changed. Only changed subtrees are visited
     /// (spec 10.2: cost proportional to the changes).
     pub fn pass(&mut self, src: &impl Source, roots: &[(u32, [f32; 2], f32)]) -> Vec<(u32, Rect)> {
+        self.pass_with(src, roots, &[])
+    }
+
+    /// [`Layout::pass`] with the open overlays, laid out after the windows in opening order so
+    /// that their anchors are placed already (spec 16.5).
+    pub fn pass_with(
+        &mut self,
+        src: &impl Source,
+        roots: &[(u32, [f32; 2], f32)],
+        overlays: &[overlay::OverlayRoot],
+    ) -> Vec<(u32, Rect)> {
         // everything from a touched node up to its window must be visited again; the walk also
         // finds how deep the changes reach, for the stack Taffy needs
+        // overlays placed before and closed since (also off the UI thread) lose their places
+        let stale: Vec<u32> = self
+            .overlays
+            .keys()
+            .copied()
+            .filter(|id| !overlays.iter().any(|o| o.root == *id))
+            .collect();
+        for id in stale {
+            self.unplace_root(id);
+        }
         let mut on_path: IdMap<tf::NodeId, usize> = IdMap::default();
         let mut chain = Vec::new();
         for &n in &self.touched {
@@ -405,6 +432,17 @@ impl Layout {
                 size,
                 scale,
                 path_depth,
+                overlay: None,
+            };
+            self.compute(src, window, &on_path, &mut changed, &mut visited);
+        }
+        for o in overlays {
+            let window = Window {
+                root: o.root,
+                size: [o.area.width, o.area.height],
+                scale: o.scale,
+                path_depth,
+                overlay: Some(*o),
             };
             self.compute(src, window, &on_path, &mut changed, &mut visited);
         }
@@ -417,6 +455,16 @@ impl Layout {
             }
         }
         changed
+    }
+
+    /// Takes the rectangles of a closed overlay (spec 16.5): it is no longer hit, drawn or
+    /// reported until it opens again.
+    pub fn unplace_root(&mut self, id: u32) {
+        if let Some(&n) = self.map.get(&id) {
+            self.unplace(n);
+        }
+        self.windows.remove(&id);
+        self.overlays.remove(&id);
     }
 
     /// Removes the rectangles of `n` and its subtree.
@@ -445,6 +493,7 @@ impl Layout {
             size,
             scale,
             path_depth,
+            overlay,
         } = window;
         let size = size.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         let scale = if scale.is_finite() && scale > 0.0 {
@@ -452,26 +501,65 @@ impl Layout {
         } else {
             1.0
         };
-        let resized = self.windows.insert(root, (size, scale)) != Some((size, scale));
+        let anchor = overlay.map(|o| match o.anchor {
+            overlay::Anchor::Rect(r) => r,
+            overlay::Anchor::Node(id) => self.placed.get(&id).map_or(
+                Rect {
+                    x: o.area.x,
+                    y: o.area.y,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                |p| p.rect,
+            ),
+        });
+        // an overlay is walked again when its anchor or its placement input changed
+        let moved = match (overlay, anchor) {
+            (Some(o), Some(a)) => self.overlays.insert(root, (o, a)) != Some((o, a)),
+            _ => false,
+        };
+        let resized = self.windows.insert(root, (size, scale)) != Some((size, scale)) || moved;
         let Some(top) = self.ensure(src, root) else {
             return;
         };
         if !resized && !on_path.contains_key(&top) {
             return;
         }
-        // spec 11.3: the window's size is its content size, not a property of the layout
         let mut root_style = style::of(src, root);
-        root_style.size = tf::Size {
-            width: tf::Dimension::length(size[0]),
-            height: tf::Dimension::length(size[1]),
+        let available = if let (Some(o), Some(anchor)) = (overlay, anchor) {
+            // spec 16.5 step 4: an overlay sizes itself by its content, at most the area
+            let limit = |d: tf::LengthPercentageAuto, v: f32| {
+                if d.is_auto() {
+                    tf::LengthPercentageAuto::length(v)
+                } else {
+                    d
+                }
+            };
+            root_style.max_size = tf::Size {
+                width: limit(root_style.max_size.width, o.area.width),
+                height: limit(root_style.max_size.height, o.area.height),
+            };
+            if o.match_width && root_style.min_size.width.is_auto() {
+                root_style.min_size.width = tf::LengthPercentageAuto::length(anchor.width);
+            }
+            tf::Size {
+                width: tf::AvailableSpace::MaxContent,
+                height: tf::AvailableSpace::MaxContent,
+            }
+        } else {
+            // spec 11.3: the window's size is its content size, not a property of the layout
+            root_style.size = tf::Size {
+                width: tf::Dimension::length(size[0]),
+                height: tf::Dimension::length(size[1]),
+            };
+            tf::Size {
+                width: tf::AvailableSpace::Definite(size[0]),
+                height: tf::AvailableSpace::Definite(size[1]),
+            }
         };
         if self.tree.style(top).ok() != Some(&root_style) {
             let _ = self.tree.set_style(top, root_style);
         }
-        let available = tf::Size {
-            width: tf::AvailableSpace::Definite(size[0]),
-            height: tf::AvailableSpace::Definite(size[1]),
-        };
         // Taffy recurses once per tree level; at the depth limit of spec 05.7 that needs more
         // than the 1 MiB main thread stack of Windows. The stack grows only when the levels
         // this pass can reach need more than is left, so shallow trees never allocate.
@@ -512,6 +600,18 @@ impl Layout {
         {
             return;
         }
+        // spec 16.5 steps 2 and 3: the overlay's corner from its size and its anchor
+        let origin = match (overlay, anchor, self.tree.layout(top)) {
+            (Some(o), Some(anchor), Ok(lay)) => overlay::place(
+                anchor,
+                [lay.size.width, lay.size.height],
+                o.placement,
+                o.offset,
+                o.flip,
+                o.area,
+            ),
+            _ => [0.0, 0.0],
+        };
         let mut deepest = 0;
         // (node, depth, parent origin, parent moved): a child whose parent did not move, whose
         // own geometry is unchanged and that holds nothing touched keeps its whole subtree
@@ -525,8 +625,8 @@ impl Layout {
             self.visits += 1;
             deepest = deepest.max(level);
             let (x, y) = if node == top {
-                // the root sits at the window origin
-                (0.0, 0.0)
+                // the root sits at the window origin, an overlay where it was placed
+                (origin[0], origin[1])
             } else if let Some([px, py]) = place {
                 // a row of a virtual list sits where its row starts (spec 11.9)
                 (px, py)

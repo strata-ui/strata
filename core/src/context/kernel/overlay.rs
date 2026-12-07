@@ -1,0 +1,579 @@
+//! Overlays as layers of their window (spec 16.5): which are open and in what order, their
+//! defaults per kind, placement input for layout, closing by `dismiss`, focus on opening and
+//! closing, and what they block while modal.
+
+use super::Kernel;
+use crate::context::events::Event;
+use crate::layout::{
+    Rect,
+    overlay::{Anchor, OverlayRoot},
+};
+use crate::nodes::{IdMap, IdSet, Slot};
+use crate::scene::{Item, Shape};
+use crate::schema::enums::{dismiss, dismiss_reason, focus_reason, overlay_kind, placement};
+use crate::schema::{NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event_type, prop};
+use crate::style::{Resolved, Value};
+
+/// The overlays of a context.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Overlays {
+    /// Every overlay node.
+    all: IdSet<u32>,
+    /// The open ones in opening order; the last is on top.
+    open: Vec<u32>,
+    /// The window each open overlay was opened in.
+    owners: IdMap<u32, u32>,
+    /// Where focus goes back when an overlay closes: the node focused before it opened.
+    returns: IdMap<u32, Option<u32>>,
+    /// The pointer position at opening, for `placement cursor`.
+    cursor: IdMap<u32, [f32; 2]>,
+    /// Overlays that hold the focus of their window, for `dismiss focus_loss`.
+    focused: IdSet<u32>,
+}
+
+impl Kernel {
+    /// A node of type `overlay` was created.
+    pub(super) fn overlay_created(&mut self, id: u32) {
+        self.overlays.all.insert(id);
+    }
+
+    /// An overlay about to be destroyed closes without `DISMISS`, while its node still says
+    /// where focus goes back to.
+    pub(super) fn overlay_destroying(&mut self, id: u32) {
+        self.overlay_close(id, None);
+    }
+
+    /// A destroyed overlay is forgotten.
+    pub(super) fn overlay_destroyed(&mut self, id: u32) {
+        self.overlays.all.remove(&id);
+        self.overlays.open.retain(|&o| o != id);
+        self.overlays.owners.remove(&id);
+        self.overlays.returns.remove(&id);
+        self.overlays.cursor.remove(&id);
+        self.overlays.focused.remove(&id);
+    }
+
+    fn overlay_set(&self, slot: Slot, p: u16) -> bool {
+        PropertyInfo::get(p)
+            .is_some_and(|info| matches!(self.effective(slot, info), Resolved::Set(_)))
+    }
+
+    fn overlay_kind(&self, slot: Slot) -> u32 {
+        self.words(slot, prop::OVERLAY_KIND)[0]
+    }
+
+    /// `modal`, by default for dialogs and sheets (spec 16.5).
+    pub(super) fn overlay_modal(&self, id: u32) -> bool {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return false;
+        };
+        if self.overlay_set(slot, prop::MODAL) {
+            return self.words(slot, prop::MODAL)[0] != 0;
+        }
+        matches!(
+            self.overlay_kind(slot),
+            overlay_kind::DIALOG | overlay_kind::SHEET
+        )
+    }
+
+    /// `dismiss` with the defaults of the kind (spec 16.5).
+    fn overlay_dismiss(&self, slot: Slot) -> u32 {
+        if self.overlay_set(slot, prop::DISMISS) {
+            return self.words(slot, prop::DISMISS)[0];
+        }
+        match self.overlay_kind(slot) {
+            overlay_kind::MENU => dismiss::OUTSIDE_POINTER | dismiss::ESCAPE | dismiss::WINDOW_BLUR,
+            overlay_kind::TOOLTIP => dismiss::ESCAPE | dismiss::SCROLL,
+            overlay_kind::DIALOG | overlay_kind::SHEET => dismiss::ESCAPE,
+            overlay_kind::TOAST => 0,
+            _ => dismiss::OUTSIDE_POINTER | dismiss::ESCAPE,
+        }
+    }
+
+    /// Whether a dialog or sheet contains Tab (spec 16.5: focus scope `contain`).
+    pub(super) fn overlay_contains_focus(&self, id: u32) -> bool {
+        self.overlays.open.contains(&id)
+            && self.nodes.slot(NodeId(id)).is_some_and(|s| {
+                !self.overlay_set(s, prop::FOCUS_SCOPE)
+                    && matches!(
+                        self.overlay_kind(s),
+                        overlay_kind::DIALOG | overlay_kind::SHEET
+                    )
+            })
+    }
+
+    /// The window an open overlay belongs to: the one it opened in, while that exists.
+    pub(super) fn overlay_owner(&self, id: u32) -> Option<u32> {
+        let owner = *self.overlays.owners.get(&id)?;
+        self.windows.contains_key(&owner).then_some(owner)
+    }
+
+    /// The open overlays of a window, bottom to top.
+    pub(super) fn overlays_of(&self, window: u32) -> Vec<u32> {
+        self.overlays
+            .open
+            .iter()
+            .copied()
+            .filter(|&o| self.overlay_owner(o) == Some(window))
+            .collect()
+    }
+
+    /// The root of the tree a node hangs in.
+    fn root_of(&self, id: u32) -> Option<u32> {
+        let mut slot = self.nodes.slot(NodeId(id))?;
+        while let Some(p) = self.nodes.parent(slot) {
+            slot = p;
+        }
+        Some(self.nodes.id(slot).0)
+    }
+
+    /// The overlay an overlay is anchored in (a submenu's menu), if any.
+    fn overlay_parent(&self, id: u32) -> Option<u32> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        let anchor = self.words(slot, prop::ANCHOR)[0];
+        if anchor == 0 {
+            return None;
+        }
+        self.root_of(anchor)
+            .filter(|&r| r != id && self.overlays.owners.contains_key(&r))
+    }
+
+    /// Whether `node` lies in `overlay` or in an overlay anchored in it.
+    fn in_overlay(&self, node: u32, overlay: u32) -> bool {
+        let mut cur = self.root_of(node);
+        let mut steps = 0;
+        while let Some(r) = cur {
+            if r == overlay {
+                return true;
+            }
+            steps += 1;
+            if steps > self.overlays.open.len() {
+                return false;
+            }
+            cur = self.overlay_parent(r);
+        }
+        false
+    }
+
+    fn should_be_open(&self, id: u32) -> bool {
+        self.nodes.slot(NodeId(id)).is_some_and(|s| {
+            self.words(s, prop::OPEN)[0] != 0
+                && self
+                    .windows
+                    .contains_key(&self.words(s, prop::OWNER_WINDOW)[0])
+        })
+    }
+
+    /// Before layout: overlays opened or closed by their properties, and `focus_loss`.
+    pub(super) fn overlays_sync(&mut self) {
+        // closed by the app, or moved to another window (it opens again there)
+        for id in self.overlays.open.clone() {
+            let moved = self.nodes.slot(NodeId(id)).is_some_and(|s| {
+                Some(self.words(s, prop::OWNER_WINDOW)[0]) != self.overlays.owners.get(&id).copied()
+            });
+            if self.overlays.owners.contains_key(&id) && (moved || !self.should_be_open(id)) {
+                self.overlay_close(id, None);
+            }
+        }
+        let mut opening: Vec<u32> = self
+            .overlays
+            .all
+            .iter()
+            .copied()
+            .filter(|id| !self.overlays.owners.contains_key(id) && self.should_be_open(*id))
+            .collect();
+        opening.sort_unstable();
+        for id in opening {
+            self.overlay_open(id);
+        }
+        // spec 16.5 `focus_loss`: focus left an overlay that held it
+        for id in self.overlays.open.clone() {
+            let Some(owner) = self.overlay_owner(id) else {
+                continue;
+            };
+            let inside = self
+                .focused_node(owner)
+                .is_some_and(|f| self.in_overlay(f, id));
+            let held = if inside {
+                !self.overlays.focused.insert(id)
+            } else {
+                self.overlays.focused.remove(&id)
+            };
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::FOCUS_LOSS != 0);
+            if held && !inside && wants {
+                self.overlay_dismiss_now(id, dismiss_reason::FOCUS_LOSS);
+            }
+        }
+    }
+
+    fn overlay_open(&mut self, id: u32) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        let owner = self.words(slot, prop::OWNER_WINDOW)[0];
+        self.overlays.open.push(id);
+        self.overlays.owners.insert(id, owner);
+        let at = self.cursor_at.get(&owner).copied().unwrap_or([0.0; 2]);
+        self.overlays.cursor.insert(id, at);
+        self.layout_touch(slot, None);
+        self.repaint.insert(owner);
+        // spec 13.3: modal overlays and menus take focus; tooltips and toasts do not
+        let kind = self.overlay_kind(slot);
+        if matches!(kind, overlay_kind::TOOLTIP | overlay_kind::TOAST) {
+            return;
+        }
+        let before = self.focused_node(owner);
+        match self.first_focusable(id) {
+            Some(first) => {
+                self.overlays.returns.insert(id, before);
+                self.focus_programmatic(owner, first, focus_reason::PROGRAMMATIC);
+                self.overlays.focused.insert(id);
+            }
+            // nothing to focus: a modal overlay still keeps keys from the window
+            None if self.overlay_modal(id) => {
+                self.overlays.returns.insert(id, before);
+                self.blur_window(owner, true);
+            }
+            None => {}
+        }
+    }
+
+    /// The first focusable node of a subtree in tree order.
+    fn first_focusable(&self, root: u32) -> Option<u32> {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if self.can_focus(id) {
+                return Some(id);
+            }
+            if let Some(slot) = self.nodes.slot(NodeId(id)) {
+                let kids: Vec<u32> = self
+                    .nodes
+                    .children(slot)
+                    .map(|c| self.nodes.id(c).0)
+                    .collect();
+                stack.extend(kids.into_iter().rev());
+            }
+        }
+        None
+    }
+
+    /// Closes an overlay and, with `DISMISS`, the overlays anchored in it directly or through
+    /// others (spec 16.5: submenus), topmost first; iterative, so long chains cannot exhaust
+    /// the stack (rule N6).
+    fn overlay_close(&mut self, id: u32, reason: Option<u32>) {
+        let Some(at) = self.overlays.open.iter().position(|&o| o == id) else {
+            return;
+        };
+        let mut chain: IdSet<u32> = IdSet::default();
+        chain.insert(id);
+        let mut inside = Vec::new();
+        for &o in &self.overlays.open[at + 1..] {
+            if self.overlay_parent(o).is_some_and(|p| chain.contains(&p)) {
+                chain.insert(o);
+                inside.push(o);
+            }
+        }
+        let why = reason.unwrap_or(dismiss_reason::PROGRAMMATIC);
+        for o in inside.into_iter().rev() {
+            self.overlay_mark_dismissed(o, why);
+            self.overlay_close_one(o);
+        }
+        self.overlay_close_one(id);
+    }
+
+    fn overlay_close_one(&mut self, id: u32) {
+        let owner = self.overlays.owners.get(&id).copied();
+        let focus_inside = owner
+            .and_then(|w| self.focused_node(w))
+            .map_or(self.overlays.returns.contains_key(&id), |f| {
+                self.in_overlay(f, id)
+            });
+        self.overlays.open.retain(|&o| o != id);
+        self.overlays.owners.remove(&id);
+        self.overlays.cursor.remove(&id);
+        self.overlays.focused.remove(&id);
+        let back = self.overlays.returns.remove(&id).flatten();
+        // off the UI thread the next pass takes its rectangles (`Layout::pass_with`)
+        if let Some(layout) = self.layout.get_mut().and_then(Option::as_mut) {
+            layout.unplace_root(id);
+        }
+        let Some(owner) = owner.filter(|w| self.windows.contains_key(w)) else {
+            return;
+        };
+        self.repaint.insert(owner);
+        self.layout_repaint(owner);
+        self.cursor_dirty = true;
+        // spec 13.3: focus goes back to the node focused before, if it is still in the window
+        if focus_inside {
+            let back = back.filter(|&b| {
+                self.can_focus(b)
+                    && self
+                        .nodes
+                        .slot(NodeId(b))
+                        .is_some_and(|s| self.window_of_slot(s) == Some(owner))
+            });
+            match back {
+                Some(b) => self.focus_programmatic(owner, b, focus_reason::PROGRAMMATIC),
+                None => self.blur_window(owner, true),
+            }
+        }
+    }
+
+    /// Closes an overlay for a `dismiss` reason: `open` becomes false and `DISMISS` goes out
+    /// (spec 16.5).
+    pub(super) fn overlay_dismiss_now(&mut self, id: u32, reason: u32) {
+        if !self.overlays.owners.contains_key(&id) {
+            return;
+        }
+        self.overlay_mark_dismissed(id, reason);
+        self.overlay_close(id, Some(reason));
+    }
+
+    /// `open` becomes false and `DISMISS` goes out.
+    fn overlay_mark_dismissed(&mut self, id: u32, reason: u32) {
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        self.store.set(
+            slot,
+            PropertyId(prop::OPEN),
+            StateMask::BASE,
+            Value::Fixed([0; 4]),
+        );
+        let mut e = Event::new(event_type::DISMISS);
+        e.node = id;
+        e.node_bound = true;
+        e.a = reason;
+        self.events.push(e);
+    }
+
+    /// A press in a window: overlays above the hit that close on outside presses close
+    /// (spec 16.5); a modal overlay ends the search.
+    pub(super) fn overlays_pressed(&mut self, window: u32, hit: Option<u32>) {
+        for id in self.overlays_of(window).into_iter().rev() {
+            if !self.overlays.open.contains(&id) {
+                continue;
+            }
+            if hit.is_some_and(|h| self.in_overlay(h, id)) {
+                return;
+            }
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::OUTSIDE_POINTER != 0);
+            if wants {
+                self.overlay_dismiss_now(id, dismiss_reason::OUTSIDE_POINTER);
+            } else if self.overlay_modal(id) {
+                return;
+            }
+        }
+    }
+
+    /// Keyboard stage 6: Escape closes the topmost overlay of the window whose `dismiss` has
+    /// `escape` (spec 08.5); overlays without it (toasts) are passed, a modal one without it
+    /// ends the search.
+    pub(super) fn overlays_escape(&mut self, window: u32) -> bool {
+        for id in self.overlays_of(window).into_iter().rev() {
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::ESCAPE != 0);
+            if wants {
+                self.overlay_dismiss_now(id, dismiss_reason::ESCAPE);
+                return true;
+            }
+            if self.overlay_modal(id) {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Whether the pointer at `p` is over an open overlay of the window or held by a modal one:
+    /// then the overlay, not the title bar buttons the core draws, gets it (spec 16.5).
+    pub(super) fn overlay_covers(&self, window: u32, p: [f32; 2]) -> bool {
+        self.overlays_of(window).into_iter().any(|o| {
+            self.overlay_modal(o)
+                || (self
+                    .nodes
+                    .slot(NodeId(o))
+                    .is_some_and(|s| self.words(s, prop::OVERLAY_KIND)[0] != overlay_kind::TOOLTIP)
+                    && self.hit_in(o, p).is_some())
+        })
+    }
+
+    /// The window lost activation: overlays with `window_blur` close.
+    pub(super) fn overlays_window_blur(&mut self, window: u32) {
+        for id in self.overlays_of(window).into_iter().rev() {
+            let wants = self
+                .nodes
+                .slot(NodeId(id))
+                .is_some_and(|s| self.overlay_dismiss(s) & dismiss::WINDOW_BLUR != 0);
+            if wants {
+                self.overlay_dismiss_now(id, dismiss_reason::WINDOW_BLUR);
+            }
+        }
+    }
+
+    /// The topmost modal overlay of a window.
+    pub(super) fn modal_overlay(&self, window: u32) -> Option<u32> {
+        self.overlays_of(window)
+            .into_iter()
+            .rev()
+            .find(|&o| self.overlay_modal(o))
+    }
+
+    /// Whether input to `node` is blocked by a modal overlay above it (spec 13.1, 13.4).
+    pub(super) fn blocked_by_modal(&self, window: u32, node: u32) -> bool {
+        let Some(modal) = self.modal_overlay(window) else {
+            return false;
+        };
+        let open = self.overlays_of(window);
+        let rank = |o: u32| open.iter().position(|&x| x == o);
+        // a node in the modal overlay or in one opened above it is not blocked
+        match self.root_of(node) {
+            Some(r) if r == modal => false,
+            Some(r) => rank(r).is_none_or(|i| rank(modal).is_some_and(|m| i < m)),
+            None => true,
+        }
+    }
+
+    /// Whether a toast's live region is set by the app (spec 16.5: set properties override
+    /// the defaults of the kind).
+    pub(super) fn overlay_live_set(&self, id: u32) -> bool {
+        self.nodes
+            .slot(NodeId(id))
+            .is_some_and(|s| self.overlay_set(s, prop::LIVE_REGION))
+    }
+
+    /// Layout input for the open overlays, in opening order.
+    pub(super) fn overlay_roots(&self) -> Vec<OverlayRoot> {
+        let mut out = Vec::new();
+        for &id in &self.overlays.open {
+            let (Some(slot), Some(owner)) = (self.nodes.slot(NodeId(id)), self.overlay_owner(id))
+            else {
+                continue;
+            };
+            let (size, scale) = self.window_metrics.get(&owner).copied().unwrap_or_else(|| {
+                let w = self
+                    .nodes
+                    .slot(NodeId(owner))
+                    .map_or([0; 4], |s| self.words(s, prop::WINDOW_SIZE));
+                ([f32::from_bits(w[0]), f32::from_bits(w[1])], 1.0)
+            });
+            let area = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: size[0].max(0.0),
+                height: size[1].max(0.0),
+            };
+            let f = |w: u32| {
+                let v = f32::from_bits(w);
+                if v.is_finite() { v } else { 0.0 }
+            };
+            let offset = self.words(slot, prop::PLACEMENT_OFFSET);
+            let rect = self.words(slot, prop::ANCHOR_RECT);
+            let anchor_node = self.words(slot, prop::ANCHOR)[0];
+            let explicit = self.overlay_set(slot, prop::PLACEMENT);
+            let mut which = self.words(slot, prop::PLACEMENT)[0];
+            let mut anchor = if anchor_node != 0 && self.nodes.slot(NodeId(anchor_node)).is_some() {
+                Anchor::Node(anchor_node)
+            } else {
+                Anchor::Rect(Rect {
+                    x: f(rect[0]),
+                    y: f(rect[1]),
+                    width: f(rect[2]).max(0.0),
+                    height: f(rect[3]).max(0.0),
+                })
+            };
+            let no_anchor = anchor_node == 0 && rect.iter().all(|&w| f(w) == 0.0);
+            // spec 16.5: dialogs centered, toasts at the bottom, sheets at the top, menus
+            // without an anchor at the pointer
+            if !explicit {
+                let kind = self.overlay_kind(slot);
+                match kind {
+                    overlay_kind::DIALOG => {
+                        anchor = Anchor::Rect(area);
+                        which = placement::CENTER;
+                    }
+                    overlay_kind::TOAST | overlay_kind::SHEET => {
+                        let bottom = kind == overlay_kind::TOAST;
+                        anchor = Anchor::Rect(Rect {
+                            x: 0.0,
+                            y: if bottom { area.height } else { 0.0 },
+                            width: area.width,
+                            height: 0.0,
+                        });
+                        which = if bottom {
+                            placement::TOP
+                        } else {
+                            placement::BOTTOM
+                        };
+                    }
+                    overlay_kind::MENU if no_anchor => which = placement::CURSOR,
+                    _ => {}
+                }
+            }
+            if which == placement::CURSOR {
+                let at = self.overlays.cursor.get(&id).copied().unwrap_or([0.0; 2]);
+                anchor = Anchor::Rect(Rect {
+                    x: at[0],
+                    y: at[1],
+                    width: 0.0,
+                    height: 0.0,
+                });
+            }
+            out.push(OverlayRoot {
+                root: id,
+                scale,
+                anchor,
+                placement: which,
+                // the property holds the cross axis first (spec 07: the default 0,4 keeps
+                // 4 px between anchor and overlay)
+                offset: [f(offset[1]), f(offset[0])],
+                flip: self.words(slot, prop::FLIP)[0] != 0,
+                match_width: self.words(slot, prop::MATCH_ANCHOR_WIDTH)[0] != 0,
+                area,
+            });
+        }
+        out
+    }
+
+    /// The scrim of a modal overlay, drawn over the window below it (spec 16.5).
+    pub(super) fn overlay_scrim(&self, id: u32, size: [f32; 2]) -> Option<Item> {
+        if !self.overlay_modal(id) {
+            return None;
+        }
+        let slot = self.nodes.slot(NodeId(id))?;
+        let color = self.words(slot, prop::SCRIM_COLOR).map(|v| {
+            let v = f32::from_bits(v);
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        (color[3] > 0.0).then(|| {
+            Item::Fill(
+                Shape {
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: size[0],
+                        height: size[1],
+                    },
+                    radii: [[0.0; 2]; 4],
+                },
+                color,
+            )
+        })
+    }
+
+    /// Whether a node is an overlay root (for the walk up to a window).
+    pub(super) fn is_overlay(&self, slot: Slot) -> bool {
+        self.nodes.node_type(slot) == Some(NodeType::Overlay)
+    }
+}
