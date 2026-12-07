@@ -90,6 +90,8 @@ pub struct SemTree {
     pub nodes: Vec<SemNode>,
     /// The focused node, when it is in the tree.
     pub focus: Option<u32>,
+    /// The window's scale factor, for platforms that need physical px (host surfaces).
+    pub scale: f32,
 }
 
 /// Roles whose name comes from their descendants' text (spec 18.2 step 3).
@@ -157,6 +159,7 @@ pub fn build(src: &dyn Source, root: u32, focused: Option<u32>) -> SemTree {
         root,
         nodes: Vec::new(),
         focus: None,
+        scale: 1.0,
     };
     // (node, the included ancestor it hangs from, depth)
     let mut stack = vec![(root, None::<usize>, 0usize)];

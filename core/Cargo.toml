@@ -31,6 +31,11 @@ accesskit_winit.workspace = true
 softbuffer.workspace = true
 winit.workspace = true
 
+# spec 19.5: the semantics tree on a host's native child window
+[target.'cfg(target_os = "windows")'.dependencies]
+accesskit_windows.workspace = true
+windows.workspace = true
+
 # spec 17.5: arboard has no Android backend; iOS follows after 1.0 (spec 17.6)
 [target.'cfg(not(any(target_family = "wasm", target_os = "android", target_os = "ios")))'.dependencies]
 arboard.workspace = true

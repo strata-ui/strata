@@ -5,8 +5,10 @@ inside a QWidget layout. Runs only where a display, PySide6, the core and strata
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -20,7 +22,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QInputMethodEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QSplitter, QWidget
-from strata._generated.ids import EventType, NodeType
+from strata._generated.ids import ActivateSource, EventType, NodeType, Role
 from strata._generated.reader import read_events
 from strata._generated.writer import Batch
 from strata.app import Context
@@ -127,3 +129,96 @@ def test_a_strata_view_runs_in_a_pyside6_app() -> None:
     split.close()
     host.close()
     context.close()
+
+
+_UIA_SCRIPT = r"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]HWND)
+$name = [System.Windows.Automation.AutomationElement]::NameProperty
+$cond = New-Object System.Windows.Automation.PropertyCondition($name, 'Strata OK')
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$el = $root.FindFirst($scope, $cond)
+if ($el -eq $null) { 'missing'; exit 1 }
+$el.Current.ControlType.ProgrammaticName
+$el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+'invoked'
+"""
+
+
+def test_the_semantics_tree_reaches_ui_automation() -> None:
+    """Spec 19.5: a screen reader finds a Strata button in the Qt window's tree (searched
+    from the top-level window) and can press it."""
+    app = QApplication.instance() or QApplication([])
+    context = Context("dev.strata.qt-a11y", "Qt a11y test", embedded=True)
+    host = QtHost(context)
+    buffers: list[bytes] = []
+    host.connect_events(buffers.append)
+    batch = Batch(1)
+    batch.create(1, NodeType.WINDOW)
+    batch.create(2, NodeType.BOX)
+    batch.set_width(2, 120.0)
+    batch.set_height(2, 32.0)
+    batch.set_role(2, Role.BUTTON)
+    batch.set_label(2, "Strata OK")
+    batch.set_activatable(2, value=True)
+    batch.append(1, 2)
+    context.submit(batch)
+    host.request_frame()
+
+    split = QSplitter()
+    try:
+        split.addWidget(QLabel("Qt"))
+        view = StrataWidget(host, 1)
+        split.addWidget(view)
+        split.resize(400, 240)
+        split.show()
+        QTest.qWaitForWindowExposed(split)
+        for _ in range(10):
+            app.processEvents()
+            time.sleep(0.02)
+
+        # UI Automation answers through the Qt thread, so Qt keeps running while the client asks
+        client = subprocess.Popen(  # noqa: S603 - fixed system tool, no user input
+            [
+                str(
+                    Path(os.environ.get("SYSTEMROOT", "C:/Windows"))
+                    / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                ),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _UIA_SCRIPT.replace("HWND", str(int(split.winId()))),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        deadline = time.monotonic() + 60
+        while client.poll() is None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.02)
+        if client.poll() is None:
+            client.kill()
+        output = client.communicate()[0]
+        assert "ControlType.Button" in output, output
+        assert "invoked" in output, output
+
+        activated = False
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not activated:
+            app.processEvents()
+            time.sleep(0.02)
+            activated = any(
+                event.type == EventType.ACTIVATE
+                and event.node == 2
+                and event.a == ActivateSource.A11Y
+                for buffer in buffers
+                for event in read_events(buffer)[1]
+            )
+        assert activated
+
+    finally:
+        split.close()
+        host.close()
+        context.close()

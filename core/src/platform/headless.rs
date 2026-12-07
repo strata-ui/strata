@@ -27,6 +27,9 @@ pub(super) struct Headless {
     /// The host surfaces embedded windows draw on (spec 19.4).
     #[cfg(not(any(target_family = "wasm", miri)))]
     hosts: HashMap<u32, super::host_surface::HostSurface>,
+    /// Actions of assistive technology on host surfaces, until the next pump (spec 18.3).
+    #[cfg(not(any(target_family = "wasm", miri)))]
+    a11y_queue: super::a11y_bridge::Requests,
 }
 
 impl Headless {
@@ -38,6 +41,8 @@ impl Headless {
             embedded: false,
             #[cfg(not(any(target_family = "wasm", miri)))]
             hosts: HashMap::new(),
+            #[cfg(not(any(target_family = "wasm", miri)))]
+            a11y_queue: super::a11y_bridge::Requests::default(),
         }
     }
 
@@ -70,12 +75,24 @@ impl Headless {
                 }
                 self.windows.insert(id, (spec, state));
             }
-            // no assistive technology without a display
+            // assistive technology only on host surfaces; headless windows have no display
+            #[cfg(not(any(target_family = "wasm", miri)))]
+            WindowOp::Semantics(id, tree) => {
+                if let Some(host) = self.hosts.get_mut(&id) {
+                    host.semantics(&tree);
+                }
+            }
+            #[cfg(any(target_family = "wasm", miri))]
             WindowOp::Semantics(..) => {}
             #[cfg(not(any(target_family = "wasm", miri)))]
             WindowOp::Attach(id, kind, h0, h1) => {
                 if self.embedded {
-                    match super::host_surface::HostSurface::attach(kind, h0, h1) {
+                    let sink = super::host_surface::A11ySink {
+                        window: id,
+                        queue: Arc::clone(&self.a11y_queue),
+                        waker: self.waker(),
+                    };
+                    match super::host_surface::HostSurface::attach(kind, h0, h1, sink) {
                         Some(host) => {
                             self.hosts.insert(id, host);
                         }
@@ -190,6 +207,18 @@ impl Backend for Headless {
         for op in std::mem::take(&mut self.queued) {
             self.run(op, out);
         }
+        // spec 18.3: what assistive technology asked for on host surfaces
+        #[cfg(not(any(target_family = "wasm", miri)))]
+        out.extend(
+            std::mem::take(
+                &mut *self
+                    .a11y_queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .into_iter()
+            .map(|(window, node, req)| PlatformEvent::A11yAction(window, node, req)),
+        );
         if !out.is_empty() || timeout == Some(Duration::ZERO) {
             return;
         }
