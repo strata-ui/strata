@@ -177,6 +177,10 @@ fn path_data_is_parsed_with_bounded_work() {
     assert!(parse_path("M0 0A1e40 1e40 0 1 1 1e40 0").is_none());
     assert!(parse_path("M0 0A1 1 0 0 1 1e-200 0").is_none());
     assert!(parse_path("M0 0L4 4 not a path").is_none());
+    // numbers split the way kurbo splits them: `77e52.7277` is 77e52 and .7277 (a fuzz
+    // finding that ran out of memory), and arc flags may touch the next number
+    assert!(parse_path("M77e52.7277m0 0A503 5 0 1 01\t\t22.M").is_none());
+    assert!(parse_path("M0 0A5 5 0 1110 0").is_some());
     let many = "L1 1".repeat(200_000);
     assert!(parse_path(&format!("M0 0{many}")).is_none());
 }
