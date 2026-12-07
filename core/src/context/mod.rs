@@ -227,9 +227,11 @@ impl Context {
             !headless,
             backend.waker(),
         );
+        let mut kernel = Kernel::new(backend.info(), renderer);
+        kernel.set_clipboard(platform::clipboard::for_context(headless));
         let shared = Shared {
             pending: Mutex::new(Pending::default()),
-            kernel: Mutex::new(Kernel::new(backend.info(), renderer)),
+            kernel: Mutex::new(kernel),
             waker: backend.waker(),
             backend: Mutex::new(Some(ThreadBound::new(backend))),
             ui_thread: std::thread::current().id(),

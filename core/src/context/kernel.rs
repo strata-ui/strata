@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// The clipboard (spec 17.5): in memory until the context sets the system's.
+    clipboard: Box<dyn crate::platform::clipboard::Clipboard>,
     /// Title bar state per window (spec 16.3).
     chrome: titlebar::Chromes,
     /// Thumb drags, touch pans, flings and stretched edges (spec 13.2).
@@ -239,6 +241,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            clipboard: Box::new(crate::platform::clipboard::Memory::default()),
             chrome: titlebar::Chromes::default(),
             scroll_input: scroll_input::ScrollInput::default(),
             embedding: embed::Embedding::default(),
@@ -527,6 +530,7 @@ impl Kernel {
             opcode::HOST_FOCUS => self.host_focus(r),
             opcode::INPUT_SET_SELECTION => self.input_set_selection(r),
             opcode::INPUT_REPLACE => self.input_replace(batch, r),
+            opcode::CLIPBOARD_WRITE => self.clipboard_write(batch, r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -1080,6 +1084,8 @@ impl Kernel {
                 e.data = Some(platform_info::capabilities(self.info, self.renderer));
             }
             query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
+            query_kind::CLIPBOARD_READ => self.clipboard_read_query(batch, r, &mut e),
+            query_kind::CLIPBOARD_FORMATS => self.clipboard_formats_query(&mut e),
             // spec 09.3: f32[0] maximum width, u32[2..3] DataRef to the UTF-8 text
             query_kind::TEXT_MEASURE => {
                 let text = batch
@@ -1111,6 +1117,7 @@ impl Kernel {
 mod a11y_pass;
 mod animation;
 mod behavior;
+mod clipboard;
 mod edit;
 mod embed;
 mod focus;
