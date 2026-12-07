@@ -25,7 +25,7 @@ pub(super) struct Headless {
     /// Reports the operating system instead of `headless` (embedded mode).
     embedded: bool,
     /// The host surfaces embedded windows draw on (spec 19.4).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", miri)))]
     hosts: HashMap<u32, super::host_surface::HostSurface>,
 }
 
@@ -36,7 +36,7 @@ impl Headless {
             queued: Vec::new(),
             signal: Arc::default(),
             embedded: false,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", miri)))]
             hosts: HashMap::new(),
         }
     }
@@ -72,7 +72,7 @@ impl Headless {
             }
             // no assistive technology without a display
             WindowOp::Semantics(..) => {}
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", miri)))]
             WindowOp::Attach(id, kind, h0, h1) => {
                 if self.embedded {
                     match super::host_surface::HostSurface::attach(kind, h0, h1) {
@@ -85,15 +85,15 @@ impl Headless {
                     }
                 }
             }
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(any(target_family = "wasm", miri)))]
             WindowOp::Detach(id) => {
                 self.hosts.remove(&id);
             }
-            #[cfg(target_family = "wasm")]
+            #[cfg(any(target_family = "wasm", miri))]
             WindowOp::Attach(..) | WindowOp::Detach(_) => {}
             WindowOp::Close(id) => {
                 self.windows.remove(&id);
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", miri)))]
                 self.hosts.remove(&id);
             }
             WindowOp::Request(id, request) => {
@@ -165,7 +165,7 @@ impl Backend for Headless {
     }
 
     /// An embedded window's frame goes to its host surface (spec 19.4).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", miri)))]
     fn present(&mut self, window: u32, frame: crate::render::Frame) {
         if let Some(host) = self.hosts.get_mut(&window) {
             host.present(&frame);

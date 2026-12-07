@@ -13,7 +13,7 @@ mod thread_bound;
 mod a11y_bridge;
 #[cfg(not(any(target_family = "wasm", miri)))]
 mod desktop;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", miri)))]
 mod host_surface;
 
 use std::sync::Arc;
