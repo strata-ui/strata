@@ -1,0 +1,35 @@
+strata-template version=1
+
+// Switch (spec 21.4): label, checked
+template "Switch" {
+    role "switch"
+    param "label" type="string" default="" id=0x81A0
+    param "checked" type="bool" default=#false id=0x81A1
+    param "disabled" type="bool" default=#false id=0xC001
+    behavior "focusable"
+    behavior "toggle" param="checked"
+
+    root {
+        set flex_direction="row" align_items="center" gap_column="token(spacing/sm)" cursor="pointer"
+        bind disabled="disabled" label="label"
+
+        node "box" part="track" {
+            set width="36px" height="20px" corner_radius="token(radius/full)" padding_left="2px" padding_right="2px"
+            set flex_direction="row" align_items="center" justify_content="start"
+            set background_color="token(border/strong)"
+            set background_color="token(accent/default)" justify_content="end" when="checked"
+            set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+            bind opacity="disabled ? 0.5 : 1"
+            transition "background_color" duration=150 easing="standard"
+
+            node "box" part="thumb" {
+                set width="16px" height="16px" corner_radius="token(radius/full)" background_color="#FFFFFF"
+                set box_shadow="token(shadow/sm)"
+            }
+        }
+        node "text" part="label" {
+            set style="token(type/body)" color="token(text/primary)"
+            bind text="label"
+        }
+    }
+}

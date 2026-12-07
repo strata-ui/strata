@@ -1,0 +1,22 @@
+strata-template version=1
+
+// Badge (spec 21.4): label, tone (neutral, accent, success, warning, danger)
+template "Badge" {
+    role "label"
+    param "label" type="string" default="" id=0x8220
+    param "tone" type="string" default="neutral" id=0x8221
+    param "removable" type="bool" default=#false id=0x8222
+
+    root {
+        set flex_direction="row" align_items="center" height="20px"
+        set padding_left="token(spacing/sm)" padding_right="token(spacing/sm)" corner_radius="token(radius/full)"
+        bind label="label"
+        bind background_color="tone == 'accent' ? token(accent/subtle) : (tone == 'success' ? token(success/bg) : (tone == 'warning' ? token(warning/bg) : (tone == 'danger' ? token(danger/bg) : token(bg/subtle))))"
+
+        node "text" part="label" {
+            set style="token(type/caption)"
+            bind text="label"
+            bind color="tone == 'accent' ? token(accent/text) : (tone == 'success' ? token(success/fg) : (tone == 'warning' ? token(warning/fg) : (tone == 'danger' ? token(danger/fg) : token(text/secondary))))"
+        }
+    }
+}

@@ -1,0 +1,40 @@
+strata-template version=1
+
+// Tag (spec 21.4): label, tone, removable; the remove button produces ACTIVATE
+template "Tag" {
+    role "group"
+    param "label" type="string" default="" id=0x8240
+    param "tone" type="string" default="neutral" id=0x8241
+    param "removable" type="bool" default=#false id=0x8242
+
+    root {
+        set flex_direction="row" align_items="center" gap_column="token(spacing/xs)" height="24px"
+        set padding_left="token(spacing/sm)" padding_right="token(spacing/xs)" corner_radius="token(radius/sm)"
+        set border_width="1px" border_color="token(border/default)"
+        bind label="label"
+        bind background_color="tone == 'accent' ? token(accent/subtle) : (tone == 'success' ? token(success/bg) : (tone == 'warning' ? token(warning/bg) : (tone == 'danger' ? token(danger/bg) : token(bg/surface))))"
+
+        node "text" part="label" {
+            set style="token(type/label)" color="token(text/primary)"
+            bind text="label"
+        }
+        node "template" use="TagRemove" part="remove" {
+            bind display="removable ? 'flex' : 'none'"
+        }
+    }
+}
+
+template "TagRemove" {
+    role "button"
+    behavior "focusable"
+    behavior "press"
+    root {
+        set width="16px" height="16px" corner_radius="token(radius/sm)" align_items="center" justify_content="center" cursor="pointer"
+        set label="Remove"
+        set background_color="token(bg/hover)" when="hover"
+        node "path" part="x" {
+            set width="8px" height="8px" view_box="0 0 8 8" path_data="M1 1L7 7M7 1L1 7"
+            set fill_color="#00000000" stroke_color="token(text/secondary)" stroke_width="1.5" stroke_cap="round"
+        }
+    }
+}

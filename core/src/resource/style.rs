@@ -442,6 +442,60 @@ impl Style {
     }
 }
 
+/// One widget of a style's manifest `widgets.kdl` (spec 22.1): its template's name and the
+/// template file, relative to the style. Parameters, IDs, slots and events are the
+/// template's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    /// The template's name, e.g. `Button`.
+    pub name: String,
+    /// The template file, e.g. `templates/button.kdl`.
+    pub file: String,
+}
+
+/// Parses a manifest `widgets.kdl`: `strata-widgets version=1`, then
+/// `widget "Name" file="templates/name.kdl"` per widget.
+///
+/// # Errors
+///
+/// A message for KDL errors, a missing header, a widget without a file, a path that leaves
+/// the style (`..`, absolute) or more than [`MAX_TOKENS`] widgets.
+pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "widgets.kdl is not UTF-8".to_owned())?;
+    let nodes = kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
+    let header = nodes
+        .iter()
+        .find(|n| n.name == "strata-widgets")
+        .ok_or("widgets.kdl needs the header `strata-widgets version=1`")?;
+    if header.prop("version").and_then(Value::as_f64) != Some(1.0) {
+        return Err("unknown manifest format version".into());
+    }
+    let mut out = Vec::new();
+    for n in nodes.iter().filter(|n| n.name == "widget") {
+        if out.len() >= MAX_TOKENS {
+            return Err(format!("more than {MAX_TOKENS} widgets"));
+        }
+        let at = format!("{}:{}", n.at.0, n.at.1);
+        let name = first_str(n).ok_or_else(|| format!("{at}: a widget needs a name"))?;
+        let file = n
+            .prop("file")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{at}: {name} needs `file`"))?;
+        // spec 26.2: paths stay inside the style
+        if file.starts_with('/')
+            || file.contains('\\')
+            || file.split('/').any(|p| p == ".." || p.contains(':'))
+        {
+            return Err(format!("{at}: {name}: `{file}` leaves the style"));
+        }
+        out.push(Widget {
+            name,
+            file: file.to_owned(),
+        });
+    }
+    Ok(out)
+}
+
 /// The bundled standard style "Strata Standard" (spec 22.5).
 ///
 /// # Panics
@@ -516,6 +570,91 @@ tokens {
             "strata-style version=1\nstyle \"x\" {}\ntokens { typography \"a\" line_height=\"1fr\" }",
         ] {
             assert!(parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn manifests_stay_inside_the_style() {
+        let ok = parse_manifest(b"strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\"")
+            .unwrap();
+        assert_eq!(ok[0].file, "templates/a.kdl");
+        for bad in [
+            "widget \"A\" file=\"a.kdl\"",
+            "strata-widgets version=1\nwidget \"A\" file=\"../a.kdl\"",
+            "strata-widgets version=1\nwidget \"A\" file=\"/a.kdl\"",
+            "strata-widgets version=1\nwidget \"A\" file=\"C:/a.kdl\"",
+            "strata-widgets version=1\nwidget \"A\"",
+        ] {
+            assert!(parse_manifest(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    /// spec 21.4: every widget of the standard style compiles, is named as in the manifest,
+    /// has the parameters of the table with fixed IDs below 0xC000 and its own from 0xC000 on,
+    /// none used by another widget.
+    #[test]
+    fn the_standard_widgets_compile_with_their_parameters() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../styles/strata-standard");
+        let manifest = parse_manifest(include_bytes!(
+            "../../../styles/strata-standard/widgets.kdl"
+        ))
+        .unwrap();
+        let mut ids = BTreeMap::new();
+        for w in &manifest {
+            let bytes = std::fs::read(dir.join(&w.file)).unwrap();
+            let file = super::super::template::compile(&bytes)
+                .unwrap_or_else(|e| panic!("{}: {}", w.file, e.0));
+            let t = file.templates.first().unwrap();
+            assert_eq!(t.name, w.name, "{}", w.file);
+            let names: Vec<&str> = t.params.iter().map(|p| p.name.as_str()).collect();
+            let main: &[&str] = match w.name.as_str() {
+                "Button" => &["label", "icon", "variant", "size", "disabled"],
+                "ToggleButton" | "Switch" => &["label", "checked"],
+                "Checkbox" => &["label", "checked", "mixed", "disabled"],
+                "Radio" => &["label", "value"],
+                "RadioGroup" => &["value", "orientation"],
+                "Slider" => &["value", "min", "max", "step", "orientation"],
+                "ProgressBar" => &["value", "label", "show_value"],
+                "TextField" => &[
+                    "value",
+                    "label",
+                    "placeholder",
+                    "kind",
+                    "error",
+                    "help",
+                    "leading_icon",
+                ],
+                "Badge" | "Tag" => &["label", "tone", "removable"],
+                "Card" => &["title"],
+                "Divider" => &["orientation"],
+                "Collapsible" => &["title", "expanded"],
+                "Link" => &["label", "href"],
+                "Popover" => &["open", "placement"],
+                "Dialog" => &["open", "title"],
+                "Tooltip" => &["text", "placement"],
+                _ => &[],
+            };
+            for m in main {
+                assert!(names.contains(m), "{} lacks `{m}`", w.name);
+            }
+            // the table's parameters have fixed IDs below 0xC000, a style's own from 0xC000 on
+            for p in &t.params {
+                let fixed = main.contains(&p.name.as_str());
+                assert!(
+                    fixed == (0x8000..0xC000).contains(&p.id) && p.id >= 0x8000,
+                    "{}: {} has ID {:#x}",
+                    w.name,
+                    p.name,
+                    p.id
+                );
+                assert!(
+                    ids.insert(p.id, (w.name.clone(), p.name.clone())).is_none(),
+                    "{}: ID {:#x} taken",
+                    w.name,
+                    p.id
+                );
+            }
         }
     }
 

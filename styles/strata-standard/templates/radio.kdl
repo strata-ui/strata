@@ -1,0 +1,29 @@
+strata-template version=1
+
+// Radio (spec 21.4): label, value; belongs to the RadioGroup around it
+template "Radio" {
+    role "radio"
+    param "label" type="string" default="" id=0x8160
+    param "value" type="string" default="" id=0x8161
+    param "disabled" type="bool" default=#false id=0xC000
+    behavior "focusable"
+    behavior "choice"
+
+    root {
+        set flex_direction="row" align_items="center" gap_column="token(spacing/sm)" cursor="pointer"
+        bind disabled="disabled" label="label"
+
+        node "box" part="circle" {
+            set width="18px" height="18px" corner_radius="token(radius/full)" align_items="center" justify_content="center"
+            set background_color="token(bg/surface)" border_width="1px" border_color="token(border/strong)"
+            set border_color="token(accent/default)" when="hover"
+            set border_width="5px" border_color="token(accent/default)" when="checked"
+            set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+        }
+        node "text" part="label" {
+            set style="token(type/body)" color="token(text/primary)"
+            set color="token(text/disabled)" when="disabled"
+            bind text="label"
+        }
+    }
+}

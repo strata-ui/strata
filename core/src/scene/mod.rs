@@ -2,6 +2,8 @@
 //! of drawing operations in paint order. The renderers draw this list; they never look at
 //! nodes or properties.
 
+use std::sync::Arc;
+
 use crate::layout::Rect;
 use crate::resource::Image;
 use crate::schema::enums::{image_rendering, object_fit};
@@ -24,6 +26,11 @@ pub trait Source {
     fn glyphs(&self, id: u32, width: f32) -> Vec<GlyphRun>;
     /// The ready image an `image` node shows, if any.
     fn image(&self, id: u32) -> Option<Image>;
+
+    /// A `path` node's `path_data` and `stroke_dash` bytes.
+    fn path(&self, _id: u32) -> Option<(Arc<str>, Vec<u8>)> {
+        None
+    }
     /// Whether a node may have a transform; false lets the scene skip reading the five
     /// Transform properties.
     fn may_transform(&self, id: u32) -> bool {
@@ -366,6 +373,9 @@ pub enum Item {
         /// `tint`: color with the image's alpha as coverage; `None` = the image's colors.
         tint: Option<Color>,
     },
+    /// Draw a `path` node's SVG path data (spec 05.1 `path`): `view_box` mapped into `dest`
+    /// keeping its aspect ratio, centered; fill, then stroke.
+    Path(Box<PathDraw>),
     /// Draw glyph runs whose positions are relative to `origin` (spec 14.1 step 8).
     Glyphs {
         /// Top left of the content box.
@@ -390,11 +400,55 @@ pub struct InputDraw {
     pub ink: Color,
 }
 
+/// What a `path` node draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathDraw {
+    /// SVG path syntax (`path_data`).
+    pub data: Arc<str>,
+    /// The coordinate space of the data (`view_box`); zero size = the path's bounds.
+    pub view_box: [f32; 4],
+    /// The content box it is drawn into.
+    pub dest: Rect,
+    /// `fill_color`.
+    pub fill: Color,
+    /// `fill_rule evenodd`.
+    pub even_odd: bool,
+    /// `stroke_color`.
+    pub stroke: Color,
+    /// `stroke_width` in `view_box` space.
+    pub width: f32,
+    /// `StrokeCap`.
+    pub cap: u32,
+    /// `StrokeJoin`.
+    pub join: u32,
+    /// `stroke_dash`: offset and alternating dash and gap lengths.
+    pub dash: Option<(f32, Vec<f32>)>,
+}
+
 /// The drawing operations of one window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     /// Operations in paint order.
     pub items: Vec<Item>,
+}
+
+/// A `DashArray` (spec 04.4): offset and lengths, `None` when empty, malformed or all zero.
+fn dash_array(bytes: &[u8]) -> Option<(f32, Vec<f32>)> {
+    let word = |i: usize| {
+        bytes
+            .get(i * 4..i * 4 + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(|b: [u8; 4]| f32::from_le_bytes(b))
+    };
+    let count = usize::try_from(word(0)?.to_bits()).ok()?;
+    // the parser checked the length; at most what the bytes hold
+    let count = count.min(bytes.len() / 4);
+    let offset = word(1)?;
+    let lengths: Vec<f32> = (0..count).filter_map(|i| word(2 + i)).collect();
+    let usable = lengths.iter().all(|l| l.is_finite() && *l >= 0.0)
+        && lengths.iter().any(|l| *l > 0.0)
+        && offset.is_finite();
+    usable.then_some((offset, lengths))
 }
 
 fn color(w: [u32; 4]) -> Color {
@@ -576,6 +630,26 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 smooth: src.fixed(id, prop::IMAGE_RENDERING)[0] != image_rendering::PIXELATED,
                 tint: (tint[3] > 0.0).then_some(tint),
             });
+        }
+        if let (Some(content), Some((data, dash))) = (src.content(id), src.path(id)) {
+            let f = |p: u16| src.fixed(id, p);
+            let fill = color(f(prop::FILL_COLOR));
+            let stroke = color(f(prop::STROKE_COLOR));
+            let width = f32::from_bits(f(prop::STROKE_WIDTH)[0]);
+            if fill[3] > 0.0 || (stroke[3] > 0.0 && width.is_finite() && width > 0.0) {
+                items.push(Item::Path(Box::new(PathDraw {
+                    data,
+                    view_box: f(prop::VIEW_BOX).map(f32::from_bits),
+                    dest: content,
+                    fill,
+                    even_odd: f(prop::FILL_RULE)[0] == crate::schema::enums::fill_rule::EVENODD,
+                    stroke,
+                    width,
+                    cap: f(prop::STROKE_CAP)[0],
+                    join: f(prop::STROKE_JOIN)[0],
+                    dash: dash_array(&dash),
+                })));
+            }
         }
         if let Some(content) = src.content(id)
             && let Some(input) = src.input(id, content.width)

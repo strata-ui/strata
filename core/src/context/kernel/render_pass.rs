@@ -93,6 +93,23 @@ impl scene::Source for Source<'_> {
         self.kernel.input_view(id, width)
     }
 
+    fn path(&self, id: u32) -> Option<(std::sync::Arc<str>, Vec<u8>)> {
+        let k = self.kernel;
+        let slot = k.nodes.slot(NodeId(id))?;
+        if k.nodes.node_type(slot) != Some(NodeType::Path) {
+            return None;
+        }
+        let data = k.text(slot, prop::PATH_DATA);
+        if data.is_empty() {
+            return None;
+        }
+        let dash = match k.effective(slot, crate::schema::PropertyInfo::get(prop::STROKE_DASH)?) {
+            crate::style::Resolved::Set(crate::style::Value::Data(d)) => d.to_vec(),
+            _ => Vec::new(),
+        };
+        Some((std::sync::Arc::from(data), dash))
+    }
+
     fn image(&self, id: u32) -> Option<Image> {
         let k = self.kernel;
         let slot = k.nodes.slot(NodeId(id))?;

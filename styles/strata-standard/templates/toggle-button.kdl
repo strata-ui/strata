@@ -1,0 +1,27 @@
+strata-template version=1
+
+// ToggleButton (spec 21.4): label, checked
+template "ToggleButton" {
+    role "toggle_button"
+    param "label" type="string" default="" id=0x8120
+    param "checked" type="bool" default=#false id=0x8121
+    behavior "focusable"
+    behavior "toggle" param="checked"
+
+    root {
+        set flex_direction="row" align_items="center" justify_content="center"
+        set padding_left="token(spacing/md)" padding_right="token(spacing/md)" height="32px"
+        set corner_radius="token(radius/md)" border_width="1px" cursor="pointer"
+        set background_color="token(bg/surface)" border_color="token(border/strong)"
+        set background_color="token(bg/hover)" when="hover"
+        set background_color="token(accent/subtle)" border_color="token(accent/default)" when="checked"
+        set outline_width="2px" outline_offset="2px" outline_color="token(focus/ring)" when="focus_visible"
+        bind label="label"
+
+        node "text" part="label" {
+            set style="token(type/body-strong)" color="token(text/primary)"
+            set color="token(accent/text)" when="checked"
+            bind text="label"
+        }
+    }
+}

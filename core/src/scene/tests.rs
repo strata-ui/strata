@@ -97,6 +97,7 @@ fn background_border_and_paint_order() {
             Item::Image { .. } => "image",
             Item::PushTransform(_) => "push-transform",
             Item::PopTransform => "pop-transform",
+            Item::Path(_) => "path",
         })
         .collect();
     assert_eq!(kinds, ["fill-blue", "fill-red", "border"]);
