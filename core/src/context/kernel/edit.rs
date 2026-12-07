@@ -727,6 +727,67 @@ impl Kernel {
             .collect()
     }
 
+    /// The standard context menu of an input (spec 12.7): which of Undo, Cut, Copy, Paste,
+    /// Delete and Select All are enabled now.
+    pub(super) fn input_menu_state(&mut self, node: u32) -> Option<[bool; 6]> {
+        let slot = self.nodes.slot(NodeId(node))?;
+        if !self.is_input(slot) {
+            return None;
+        }
+        let read_only = self.words(slot, prop::READ_ONLY)[0] != 0;
+        let selected = !self.input_selected(node).is_empty()
+            || self.content(node).is_some_and(|(_, (a, f))| a != f);
+        let secret = self.password(slot);
+        let undo = self
+            .inputs
+            .map
+            .get(&node)
+            .is_some_and(|i| !i.undo.is_empty());
+        let paste = !read_only && self.clipboard_text().is_some_and(|t| !t.is_empty());
+        let filled = !self.input_text(node).is_empty();
+        Some([
+            undo && !read_only,
+            selected && !read_only && !secret,
+            selected && !secret,
+            paste,
+            selected && !read_only,
+            filled,
+        ])
+    }
+
+    /// An entry of the standard context menu (`MenuSystemRole`) acts on the input.
+    pub(super) fn input_menu_action(&mut self, node: u32, role: u32) {
+        use crate::schema::enums::menu_system_role as r;
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return;
+        };
+        if !self.is_input(slot) {
+            return;
+        }
+        self.input_ready(slot);
+        let read_only = self.words(slot, prop::READ_ONLY)[0] != 0;
+        match role {
+            r::UNDO if !read_only => self.input_undo(slot, true),
+            r::CUT | r::COPY if !self.password(slot) => {
+                let selected = self.input_selected(node);
+                if !selected.is_empty() {
+                    self.clipboard_put_text(&selected);
+                    if role == r::CUT && !read_only {
+                        self.input_apply(slot, Edit::Backspace, Kind::Discrete, "");
+                    }
+                }
+            }
+            r::PASTE if !read_only => {
+                if let Some(text) = self.clipboard_text() {
+                    self.input_insert(slot, &text, Kind::Discrete, false);
+                }
+            }
+            r::DELETE if !read_only => self.input_apply(slot, Edit::Delete, Kind::Discrete, ""),
+            r::SELECT_ALL => self.input_apply(slot, Edit::SelectAll, Kind::Discrete, ""),
+            _ => {}
+        }
+    }
+
     /// Undo (`true`) or redo: restores a snapshot and keeps the other way.
     fn input_undo(&mut self, slot: Slot, undo: bool) {
         let id = self.nodes.id(slot).0;
@@ -765,6 +826,9 @@ impl Kernel {
 
     /// Committed text for the focused node of `window` (`HOST_TEXT`, native text input).
     pub(super) fn text_input(&mut self, focused: Option<u32>, text: &str) {
+        if self.menu_swallows(text) {
+            return;
+        }
         let Some(node) = focused else {
             return;
         };

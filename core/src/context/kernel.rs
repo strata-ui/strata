@@ -188,6 +188,8 @@ pub struct Kernel {
     cursor_dirty: bool,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
+    /// Menus shown as overlays (spec 17.4).
+    menus: menu::Menus,
     /// `destroy_doomed_overlays` is running.
     draining_overlays: bool,
     /// The bundled style and the theme the instances were resolved with (spec 22).
@@ -247,6 +249,7 @@ impl Kernel {
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
             inputs: edit::Inputs::default(),
+            menus: menu::Menus::default(),
             draining_overlays: false,
             theme: theme::Theme::default(),
             overlays: overlay::Overlays::default(),
@@ -378,7 +381,11 @@ impl Kernel {
                     (self.cursors.clone(), self.cursor_at.clone()),
                     self.input_snapshot(),
                     self.embedding.clone(),
-                    (self.instances_snapshot(), self.overlays.clone()),
+                    (
+                        self.instances_snapshot(),
+                        self.overlays.clone(),
+                        self.menus.clone(),
+                    ),
                 ),
             )
         });
@@ -416,6 +423,7 @@ impl Kernel {
             self.embedding = queries.9;
             self.instances_restore(queries.10.0);
             self.overlays = queries.10.1;
+            self.menus = queries.10.2;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -543,6 +551,7 @@ impl Kernel {
             opcode::INPUT_SET_SELECTION => self.input_set_selection(r),
             opcode::INPUT_REPLACE => self.input_replace(batch, r),
             opcode::CLIPBOARD_WRITE => self.clipboard_write(batch, r),
+            opcode::SHOW_CONTEXT_MENU => self.show_context_menu(r),
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -671,6 +680,9 @@ impl Kernel {
         for d in gone {
             if d.node_type == NodeType::Overlay {
                 self.overlay_destroyed(d.id.0);
+            }
+            if matches!(d.node_type, NodeType::Menu | NodeType::MenuItem) {
+                self.menu_node_destroyed(d.id.0);
             }
             self.forget_window(d);
             self.animations_removed(d.id.0);
@@ -1168,6 +1180,7 @@ mod focus;
 mod input;
 mod instance;
 mod layout_pass;
+mod menu;
 mod overlay;
 mod render_pass;
 pub(super) mod resources;

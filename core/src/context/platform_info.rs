@@ -30,6 +30,11 @@ pub(crate) const SELECTION: [f32; 4] = [0.0, 0.47, 0.84, 0.35];
 /// The caret blink interval reported in `SYSTEM_SETTINGS` (ms; 0 = steady).
 pub(crate) const CARET_BLINK_MS: u32 = 530;
 
+/// The locale `SYSTEM_SETTINGS` reports (fixed until the platform's is read).
+pub(super) fn locale() -> String {
+    "en-US".to_owned()
+}
+
 pub(super) fn system_settings() -> Payload {
     let mut w = PayloadWriter::default();
     w.u32(enums::color_scheme::LIGHT);

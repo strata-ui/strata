@@ -589,6 +589,10 @@ impl Kernel {
             }
             host_pointer_kind::UP => {
                 self.input_drag(input.window, input.position, host_pointer_kind::UP);
+                // the secondary button asks for a context menu (spec 13.2)
+                if input.button == mouse_button::SECONDARY && !blocked {
+                    self.context_menu_request(input.window, &path, input.position, 0);
+                }
                 if let Some(t) = target(self, event_mask::POINTER_BUTTONS) {
                     self.pointer_event(event_type::POINTER_UP, t, &input, id);
                 }
@@ -728,6 +732,11 @@ impl Kernel {
                 // an instance whose behavior names a `part` is triggered by the pointer only
                 // there (a Collapsible's header, not its content)
                 .filter(|&n| self.pointer_part_hit(n, path));
+            if let Some(n) = node.filter(|n| Some(*n) == activatable(self, path))
+                && self.menu_row_activated(n)
+            {
+                return;
+            }
             if node.is_some() && node == activatable(self, path) {
                 let mut e = Event::new(event_type::ACTIVATE);
                 e.node = node.unwrap_or_default();
