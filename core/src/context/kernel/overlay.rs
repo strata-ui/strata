@@ -10,7 +10,9 @@ use crate::layout::{
 };
 use crate::nodes::{IdMap, IdSet, Slot};
 use crate::scene::{Item, Shape};
-use crate::schema::enums::{dismiss, dismiss_reason, focus_reason, overlay_kind, placement};
+use crate::schema::enums::{
+    dismiss, dismiss_reason, focus_reason, overlay_kind, placement, state_mask,
+};
 use crate::schema::{NodeId, NodeType, PropertyId, PropertyInfo, StateMask, event_type, prop};
 use crate::style::{Resolved, Value};
 
@@ -29,6 +31,38 @@ pub(super) struct Overlays {
     cursor: IdMap<u32, [f32; 2]>,
     /// Overlays that hold the focus of their window, for `dismiss focus_loss`.
     focused: IdSet<u32>,
+    /// Tooltips with an anchor the core opens and closes (spec 16.5).
+    tips: IdMap<u32, Tip>,
+}
+
+/// A core-run tooltip: when its anchor started or stopped being hovered or focused.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tip {
+    /// Since when the anchor is hovered or focused (open after `hover_delay.x`).
+    wanted_since: Option<f64>,
+    /// Since when it no longer is (close after `hover_delay.y`).
+    unwanted_since: Option<f64>,
+    /// Closed by `dismiss` while still wanted: it stays closed until the anchor is left.
+    suppressed: bool,
+    /// The anchor had keyboard focus when it was last wanted (losing it closes at once).
+    by_focus: bool,
+    /// The anchor this state belongs to; another anchor starts over.
+    anchor: u32,
+    /// The core opened it: only then does the core close it again.
+    core_open: bool,
+}
+
+/// Tooltip delays are held within this many ms (rule N6: the frame loop turns them into a
+/// `Duration`).
+const MAX_TIP_DELAY: f64 = 1.0e7;
+
+/// A `hover_delay` value in ms: finite, within 0 and [`MAX_TIP_DELAY`].
+fn tip_ms(v: f32) -> f64 {
+    if v.is_finite() {
+        f64::from(v).clamp(0.0, MAX_TIP_DELAY)
+    } else {
+        0.0
+    }
 }
 
 impl Kernel {
@@ -46,6 +80,7 @@ impl Kernel {
     /// A destroyed overlay is forgotten.
     pub(super) fn overlay_destroyed(&mut self, id: u32) {
         self.overlays.all.remove(&id);
+        self.overlays.tips.remove(&id);
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
         self.overlays.returns.remove(&id);
@@ -347,6 +382,10 @@ impl Kernel {
             StateMask::BASE,
             Value::Fixed([0; 4]),
         );
+        // a tooltip closed by `dismiss` stays closed while its anchor is still hovered
+        if let Some(tip) = self.overlays.tips.get_mut(&id) {
+            tip.suppressed = true;
+        }
         let mut e = Event::new(event_type::DISMISS);
         e.node = id;
         e.node_bound = true;
@@ -451,6 +490,120 @@ impl Kernel {
             Some(r) => rank(r).is_none_or(|i| rank(modal).is_some_and(|m| i < m)),
             None => true,
         }
+    }
+
+    /// A tooltip with an anchor (spec 16.5): the core opens and closes it.
+    fn core_tooltip(&self, id: u32) -> Option<u32> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        if self.overlay_kind(slot) != overlay_kind::TOOLTIP {
+            return None;
+        }
+        let anchor = self.words(slot, prop::ANCHOR)[0];
+        (anchor != 0 && self.nodes.slot(NodeId(anchor)).is_some()).then_some(anchor)
+    }
+
+    /// Opens and closes the tooltips with an anchor: after `hover_delay.x` ms of hover or
+    /// keyboard focus on the anchor, closed after `hover_delay.y` ms without either or at
+    /// once on focus loss (spec 16.5).
+    pub(super) fn tick_tooltips(&mut self) {
+        let now = self.now_ms();
+        let all = &self.overlays.all;
+        self.overlays.tips.retain(|id, _| all.contains(id));
+        let mut ids: Vec<u32> = self.overlays.all.iter().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let Some(slot) = self.nodes.slot(NodeId(id)) else {
+                continue;
+            };
+            let open = self.overlay_is_open(id);
+            let mut tip = self.overlays.tips.get(&id).copied().unwrap_or_default();
+            let anchor = self.core_tooltip(id);
+            // no longer run by the core (anchor gone or changed, another kind): what the core
+            // opened it closes, then it starts over
+            if tip.anchor != 0 && anchor != Some(tip.anchor) {
+                if tip.core_open && open {
+                    let window = self.words(slot, prop::OWNER_WINDOW)[0];
+                    self.tooltip_set(slot, window, false);
+                }
+                tip = Tip::default();
+            }
+            let Some(anchor) = anchor else {
+                self.overlays.tips.remove(&id);
+                continue;
+            };
+            let Some(aslot) = self.nodes.slot(NodeId(anchor)) else {
+                continue;
+            };
+            tip.anchor = anchor;
+            // the app or a dismiss closed what the core opened: closed until the anchor is left
+            if tip.core_open && !open {
+                tip.core_open = false;
+                tip.suppressed = true;
+            }
+            let states = self.state(aslot).0;
+            let window = self.window_of_slot(aslot);
+            let hovered = states & state_mask::HOVER != 0;
+            let focused = states & state_mask::FOCUS_VISIBLE != 0;
+            // an anchor in no window (closed popover, detached) wants nothing
+            let wanted = (hovered || focused) && window.is_some();
+            let delay = self.words(slot, prop::HOVER_DELAY).map(f32::from_bits);
+            let (open_after, close_after) = (tip_ms(delay[0]), tip_ms(delay[1]));
+            if wanted {
+                tip.unwanted_since = None;
+                tip.by_focus = focused;
+                let since = *tip.wanted_since.get_or_insert(now);
+                if !open && !tip.suppressed && now - since >= open_after {
+                    self.tooltip_set(slot, window.unwrap_or(0), true);
+                    tip.core_open = true;
+                }
+            } else {
+                tip.wanted_since = None;
+                tip.suppressed = false;
+                if open && tip.core_open {
+                    // focus loss closes at once; leaving the anchor after the delay
+                    let since = *tip.unwanted_since.get_or_insert(now);
+                    if now - since >= close_after || tip.by_focus {
+                        tip.unwanted_since = None;
+                        tip.core_open = false;
+                        let owner = self.words(slot, prop::OWNER_WINDOW)[0];
+                        self.tooltip_set(slot, owner, false);
+                    }
+                }
+            }
+            self.overlays.tips.insert(id, tip);
+        }
+        self.overlays_sync();
+    }
+
+    fn tooltip_set(&mut self, slot: Slot, window: u32, open: bool) {
+        for (p, w) in [(prop::OWNER_WINDOW, window), (prop::OPEN, u32::from(open))] {
+            self.store.set(
+                slot,
+                PropertyId(p),
+                StateMask::BASE,
+                Value::Fixed([w, 0, 0, 0]),
+            );
+        }
+    }
+
+    /// How many ms until a tooltip opens or closes, if one is waiting.
+    pub(super) fn tooltip_wake_in(&self) -> Option<f64> {
+        let now = self.now_ms();
+        self.overlays
+            .tips
+            .iter()
+            .filter_map(|(&id, tip)| {
+                let slot = self.nodes.slot(NodeId(id))?;
+                let delay = self.words(slot, prop::HOVER_DELAY).map(f32::from_bits);
+                let open = self.overlay_is_open(id);
+                match (tip.wanted_since, tip.unwanted_since) {
+                    (Some(s), _) if !open && !tip.suppressed => Some(s + tip_ms(delay[0]) - now),
+                    (_, Some(s)) if open && tip.core_open => Some(s + tip_ms(delay[1]) - now),
+                    _ => None,
+                }
+            })
+            .map(|w| w.max(0.0))
+            .reduce(f64::min)
     }
 
     /// Whether an overlay is open.
