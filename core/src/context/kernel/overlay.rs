@@ -166,6 +166,8 @@ impl Kernel {
 
     /// Before layout: overlays opened or closed by their properties, and `focus_loss`.
     pub(super) fn overlays_sync(&mut self) {
+        // template overlays follow their instance's window
+        self.template_overlay_owners();
         // closed by the app, or moved to another window (it opens again there)
         for id in self.overlays.open.clone() {
             let moved = self.nodes.slot(NodeId(id)).is_some_and(|s| {
@@ -216,6 +218,7 @@ impl Kernel {
         let owner = self.words(slot, prop::OWNER_WINDOW)[0];
         self.overlays.open.push(id);
         self.overlays.owners.insert(id, owner);
+        self.overlay_triggers_follow();
         let at = self.cursor_at.get(&owner).copied().unwrap_or([0.0; 2]);
         self.overlays.cursor.insert(id, at);
         self.layout_touch(slot, None);
@@ -294,6 +297,7 @@ impl Kernel {
         self.overlays.open.retain(|&o| o != id);
         self.overlays.owners.remove(&id);
         self.overlays.cursor.remove(&id);
+        self.overlay_triggers_follow();
         self.overlays.focused.remove(&id);
         let back = self.overlays.returns.remove(&id).flatten();
         // off the UI thread the next pass takes its rectangles (`Layout::pass_with`)
@@ -359,6 +363,13 @@ impl Kernel {
             }
             if hit.is_some_and(|h| self.in_overlay(h, id)) {
                 return;
+            }
+            // a template overlay's `overlay_trigger` toggles it itself
+            if hit.is_some_and(|h| self.in_overlay_trigger(id, h)) {
+                if self.overlay_modal(id) {
+                    return;
+                }
+                continue;
             }
             let wants = self
                 .nodes
@@ -438,6 +449,43 @@ impl Kernel {
             Some(r) if r == modal => false,
             Some(r) => rank(r).is_none_or(|i| rank(modal).is_some_and(|m| i < m)),
             None => true,
+        }
+    }
+
+    /// Whether an overlay is open.
+    pub(super) fn overlay_is_open(&self, id: u32) -> bool {
+        self.overlays.owners.contains_key(&id)
+    }
+
+    /// `overlay_trigger`: opens a closed overlay, closes an open one (`DISMISS programmatic`).
+    pub(super) fn overlay_toggle(&mut self, id: u32) {
+        if self.overlay_is_open(id) {
+            self.overlay_dismiss_now(id, dismiss_reason::PROGRAMMATIC);
+            return;
+        }
+        let Some(slot) = self.nodes.slot(NodeId(id)) else {
+            return;
+        };
+        self.store.set(
+            slot,
+            PropertyId(prop::OPEN),
+            StateMask::BASE,
+            Value::Fixed([1, 0, 0, 0]),
+        );
+        self.overlays_sync();
+    }
+
+    /// `dismiss`: closes the overlay the node lies in.
+    pub(super) fn overlay_dismiss_enclosing(&mut self, node: u32) {
+        if let Some(root) = self.root_of(node).filter(|r| self.overlay_is_open(*r)) {
+            self.overlay_dismiss_now(root, dismiss_reason::PROGRAMMATIC);
+        }
+    }
+
+    /// The `overlay_trigger` instances follow their overlay's state (`expanded`).
+    fn overlay_triggers_follow(&mut self) {
+        for i in self.instances_with("overlay_trigger") {
+            self.behavior_states(i);
         }
     }
 

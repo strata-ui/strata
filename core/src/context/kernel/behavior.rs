@@ -160,8 +160,9 @@ impl Kernel {
     }
 
     /// States behaviors derive from parameters: `disclosure` sets `expanded`, `toggle`
-    /// sets `checked`, a `choice` is `checked` while its group holds its value.
-    fn behavior_states(&mut self, id: u32) {
+    /// sets `checked`, a `choice` is `checked` while its group holds its value,
+    /// `overlay_trigger` is `expanded` while its overlay is open.
+    pub(super) fn behavior_states(&mut self, id: u32) {
         let Some(facts) = self.instance_facts(id) else {
             return;
         };
@@ -185,6 +186,12 @@ impl Kernel {
                 "toggle" => {
                     let on = truthy(setting(&b.settings, "param").and_then(param));
                     self.set_state(slot, state_mask::CHECKED, on);
+                }
+                "overlay_trigger" => {
+                    let on = setting(&b.settings, "overlay")
+                        .and_then(|part| self.part_node(id, part))
+                        .is_some_and(|o| self.overlay_is_open(o));
+                    self.set_state(slot, state_mask::EXPANDED, on);
                 }
                 "choice" => {
                     // tabs and options are selected, the other choices checked (spec 21.3)
@@ -279,6 +286,15 @@ impl Kernel {
         for b in &facts.behaviors {
             let s = &b.settings;
             match b.name.as_str() {
+                // spec 21.3: opens and closes the template's overlay part
+                "overlay_trigger" => {
+                    if let Some(o) = setting(s, "overlay").and_then(|part| self.part_node(id, part))
+                    {
+                        self.overlay_toggle(o);
+                    }
+                }
+                // spec 21.3: closes the enclosing overlay
+                "dismiss" => self.overlay_dismiss_enclosing(id),
                 "toggle" | "disclosure" => {
                     let Some(name) = setting(s, "param") else {
                         continue;
@@ -387,27 +403,62 @@ impl Kernel {
         true
     }
 
-    /// The pointer on a `drag_value` track (spec 21.3): a press on the track starts a drag of
-    /// that pointer, which sets the value in proportion until it is released, wherever it
-    /// moves; the content still sees the pointer.
+    /// The pointer on a `drag_value` track or a `split` handle (spec 21.3): a press there
+    /// starts a drag of that pointer, which sets the value in proportion until it is
+    /// released, wherever it moves; the content still sees the pointer. A press on an
+    /// `increment` part steps the value.
     pub(super) fn behavior_pointer(&mut self, input: &PointerInput, pointer: u32, path: &[u32]) {
         match input.kind {
             host_pointer_kind::DOWN if input.button == mouse_button::PRIMARY => {
-                let Some(id) = self.instances_with("drag_value").into_iter().find(|id| {
-                    self.drag_track(*id).is_some_and(|t| path.contains(&t))
-                        && self
-                            .nodes
-                            .slot(NodeId(*id))
-                            .is_some_and(|s| !self.disabled(s))
-                }) else {
+                let enabled =
+                    |k: &Self, id: u32| k.nodes.slot(NodeId(id)).is_some_and(|s| !k.disabled(s));
+                // `increment`: the `up` and `down` parts step like the arrow keys
+                for id in self.instances_with("increment") {
+                    if !enabled(self, id) {
+                        continue;
+                    }
+                    for (part, key) in [("up", key::UP), ("down", key::DOWN)] {
+                        if self
+                            .behavior_part(id, "increment", part)
+                            .is_some_and(|n| path.contains(&n))
+                        {
+                            self.behavior_key(id, key, 0);
+                            return;
+                        }
+                    }
+                }
+                let dragged = |k: &Self, id: u32, behavior: &str, part: &str| {
+                    enabled(k, id)
+                        && k.behavior_part(id, behavior, part)
+                            .is_some_and(|t| path.contains(&t))
+                };
+                if let Some(id) = self
+                    .instances_with("drag_value")
+                    .into_iter()
+                    .find(|id| dragged(self, *id, "drag_value", "track"))
+                {
+                    self.drag_start(pointer, id);
+                    self.drag_to(id, input.position);
+                    return;
+                }
+                // a split keeps the pointer where it grabbed the handle: no jump
+                let Some(id) = self
+                    .instances_with("split")
+                    .into_iter()
+                    .find(|id| dragged(self, *id, "split", "handle"))
+                else {
                     return;
                 };
+                let offset = self.split_grab_offset(id, input.position).unwrap_or(0.0);
                 self.drag_start(pointer, id);
-                self.drag_to(id, input.position);
+                self.grab_start(pointer, offset);
             }
             host_pointer_kind::MOVE => {
                 if let Some(id) = self.drag_of(pointer) {
-                    self.drag_to(id, input.position);
+                    match self.grab_of(pointer) {
+                        Some(offset) => self.split_to(id, input.position, offset),
+                        None => self.drag_to(id, input.position),
+                    }
                 }
             }
             host_pointer_kind::UP | host_pointer_kind::CANCEL => self.drag_end(pointer),
@@ -420,6 +471,86 @@ impl Kernel {
         let facts = self.instance_facts(id)?;
         let b = facts.behaviors.iter().find(|b| b.name == "drag_value")?;
         self.part_node(id, setting(&b.settings, "track")?)
+    }
+
+    /// The node of the part a behavior names in setting `part`.
+    fn behavior_part(&self, id: u32, behavior: &str, part: &str) -> Option<u32> {
+        let facts = self.instance_facts(id)?;
+        let b = facts.behaviors.iter().find(|b| b.name == behavior)?;
+        self.part_node(id, setting(&b.settings, part)?)
+    }
+
+    /// The distance along a split's axis from the pointer to its handle's center.
+    fn split_grab_offset(&self, id: u32, position: [f32; 2]) -> Option<f32> {
+        let facts = self.instance_facts(id)?;
+        let block = facts.behaviors.iter().find(|b| b.name == "split")?;
+        let vertical = setting(&block.settings, "axis") == Some("vertical");
+        let handle = self.behavior_part(id, "split", "handle")?;
+        let layout = self.layout.get().and_then(Option::as_ref)?;
+        let h = layout.rect(handle)?;
+        let center = if vertical {
+            h.y + h.height / 2.0
+        } else {
+            h.x + h.width / 2.0
+        };
+        let at = if vertical { position[1] } else { position[0] };
+        Some(center - at)
+    }
+
+    /// `split`: the ratio of the handle's center (the pointer plus its grab offset) along
+    /// `axis` of the instance, within `min` and `max` (default 0 and 1).
+    fn split_to(&mut self, id: u32, position: [f32; 2], offset: f32) {
+        let Some(facts) = self.instance_facts(id) else {
+            return;
+        };
+        let Some(block) = facts.behaviors.iter().find(|b| b.name == "split") else {
+            return;
+        };
+        let cfg = &block.settings;
+        let Some(rect) = self
+            .layout
+            .get()
+            .and_then(Option::as_ref)
+            .and_then(|l| l.rect(id))
+        else {
+            return;
+        };
+        let vertical = setting(cfg, "axis") == Some("vertical");
+        let moved = if vertical {
+            [position[0], position[1] + offset]
+        } else {
+            [position[0] + offset, position[1]]
+        };
+        let local = self.local(id, moved);
+        let (at, len) = if vertical {
+            (local[1], rect.height)
+        } else {
+            (local[0], rect.width)
+        };
+        if len <= 0.0 || !at.is_finite() {
+            return;
+        }
+        let num = |k: &str, d: f64| {
+            setting(cfg, k)
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(d)
+        };
+        let (lo, hi) = (num("min", 0.0), num("max", 1.0));
+        let ratio = f64::from(at / len).clamp(lo.min(hi), hi.max(lo));
+        let Some(name) = setting(cfg, "param") else {
+            return;
+        };
+        let Some((param, current)) = facts.params.iter().find(|(p, _)| p.name == name) else {
+            return;
+        };
+        let unit = match current {
+            Fixed::Words(w) => w[1],
+            _ => 0,
+        };
+        if let Some(value) = from_f64(param.ty, ratio, unit) {
+            self.behavior_set(id, name, value);
+        }
     }
 
     /// Sets a `drag_value` from a window position on its track (transforms included).

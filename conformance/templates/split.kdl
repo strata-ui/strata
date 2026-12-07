@@ -1,0 +1,13 @@
+strata-template version=1
+
+// dragging the `split` handle sets the ratio within min and max
+template "Split" {
+    param "ratio" type="f32" default=0.5 id=0x8001
+    behavior "split" param="ratio" handle="handle" min="0.2" max="0.8"
+    root {
+        set width="100px" height="10px"
+        node "box" part="handle" {
+            set width="10px" height="10px" margin_left="45px"
+        }
+    }
+}

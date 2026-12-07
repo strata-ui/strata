@@ -1,0 +1,26 @@
+strata-template version=1
+
+// a button that opens its popover; the popover's close button dismisses it
+template "PopButton" {
+    role "button"
+    behavior "focusable"
+    behavior "overlay_trigger" overlay="pop"
+    root {
+        set width="40px" height="20px"
+        overlay part="pop" kind="popover" {
+            node "box" part="body" {
+                set width="50px" height="30px"
+                node "template" use="Close" part="close"
+            }
+        }
+    }
+}
+
+template "Close" {
+    role "button"
+    behavior "focusable"
+    behavior "dismiss"
+    root {
+        set width="10px" height="10px"
+    }
+}
