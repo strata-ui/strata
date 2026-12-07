@@ -307,14 +307,18 @@ impl Writer {
                         }
                         out
                     }
-                    // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m}
+                    // spec 04.4 SurfaceHandle: {"kind": n, "input_mode": m, "handles": [h0, h1]}
                     Json::Object(o) => {
                         let mut out = Vec::new();
                         for key in ["kind", "input_mode"] {
                             let v = o.get(key).and_then(Json::as_u64).unwrap_or(0);
                             out.extend(u32::try_from(v).unwrap().to_le_bytes());
                         }
-                        out.extend([0u8; 16]);
+                        let handles = o.get("handles").and_then(Json::as_array);
+                        for i in 0..2 {
+                            let h = handles.and_then(|h| h.get(i)).and_then(Json::as_u64);
+                            out.extend(h.unwrap_or(0).to_le_bytes());
+                        }
                         out
                     }
                     // spec 04.4 StringList
