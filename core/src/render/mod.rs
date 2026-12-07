@@ -191,23 +191,45 @@ pub fn parse_path(data: &str) -> Option<kurbo::BezPath> {
     if data.len() > MAX_PATH_DATA {
         return None;
     }
-    // every number token: optional sign, digits, a point, an exponent
+    // every number token the way kurbo splits them: digits with at most one point, then an
+    // exponent; a second point starts the next number, and the two flags of an arc are one
+    // byte each
     let bytes = data.as_bytes();
     let mut i = 0;
+    let mut arc_args: Option<usize> = None;
     while i < bytes.len() {
         let c = bytes[i];
-        if c.is_ascii_digit() || c == b'.' {
+        if c.is_ascii_alphabetic() && c != b'e' && c != b'E' {
+            arc_args = matches!(c, b'A' | b'a').then_some(0);
+            i += 1;
+        } else if c.is_ascii_digit() || c == b'.' {
+            if let Some(n) = arc_args.as_mut() {
+                let flag = matches!(*n % 7, 3 | 4);
+                *n += 1;
+                if flag {
+                    i += 1;
+                    continue;
+                }
+            }
             let start = i;
+            let mut seen_point = false;
             while i < bytes.len()
-                && (bytes[i].is_ascii_digit()
-                    || bytes[i] == b'.'
-                    || bytes[i] == b'e'
-                    || bytes[i] == b'E'
-                    || ((bytes[i] == b'-' || bytes[i] == b'+')
-                        && i > start
-                        && matches!(bytes[i - 1], b'e' | b'E')))
+                && (bytes[i].is_ascii_digit() || (bytes[i] == b'.' && !seen_point))
             {
+                seen_point |= bytes[i] == b'.';
                 i += 1;
+            }
+            if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+                let mut j = i + 1;
+                if j < bytes.len() && matches!(bytes[j], b'-' | b'+') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j].is_ascii_digit() {
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    i = j;
+                }
             }
             // a malformed number fails in the parser below
             if let Ok(v) = data[start..i].parse::<f64>()

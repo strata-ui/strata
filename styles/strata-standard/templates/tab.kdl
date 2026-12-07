@@ -1,0 +1,31 @@
+strata-template version=1
+
+// Tab (spec 21.4): label, value, icon; selected while its Tabs hold its value
+template "Tab" {
+    role "tab"
+    param "label" type="string" default="" id=0x83E0
+    param "value" type="string" default="" id=0x83E1
+    param "icon" type="resource" default=0 id=0x83E2
+    behavior "focusable"
+    behavior "choice"
+
+    root {
+        set padding_left="token(spacing/md)" padding_right="token(spacing/md)" height="36px" align_items="center" cursor="pointer"
+        set border_width="0 0 2px 0" border_color="#00000000"
+        set border_color="token(accent/default)" when="selected"
+        set background_color="token(bg/hover)" when="hover"
+        set outline_width="2px" outline_offset="-2px" outline_color="token(focus/ring)" when="focus_visible"
+        set gap_column="token(spacing/xs)" flex_direction="row"
+        bind label="label"
+        node "image" part="icon" {
+            set width="16px" height="16px"
+            bind image="icon"
+            bind display="icon != 0 ? 'flex' : 'none'"
+        }
+        node "text" part="label" {
+            set style="token(type/body-strong)" color="token(text/secondary)"
+            set color="token(accent/text)" when="selected"
+            bind text="label"
+        }
+    }
+}

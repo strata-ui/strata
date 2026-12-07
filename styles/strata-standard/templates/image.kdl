@@ -1,0 +1,17 @@
+strata-template version=1
+
+// Image (spec 21.4): source, fit, alt
+template "Image" {
+    role "image"
+    param "source" type="resource" default=0 id=0x8420
+    param "fit" type="enum:ObjectFit" default="contain" id=0x8421
+    param "alt" type="string" default="" id=0x8422
+
+    root {
+        bind label="alt"
+        node "image" part="picture" {
+            set flex_grow=1
+            bind image="source" object_fit="fit"
+        }
+    }
+}

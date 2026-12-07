@@ -55,7 +55,14 @@ fn as_f64(ty: ParamType, v: &Fixed) -> Option<f64> {
         return None;
     };
     Some(match ty {
-        ParamType::F32 | ParamType::Length => f64::from(f32::from_bits(w[0])),
+        // through the shortest decimal form: an f32 step of 0.1 is 0.1, not 0.10000000149, so
+        // steps on a grid far from 0 do not drift
+        ParamType::F32 | ParamType::Length => {
+            let f = f32::from_bits(w[0]);
+            f.to_string()
+                .parse::<f64>()
+                .unwrap_or_else(|_| f64::from(f))
+        }
         ParamType::I32 => f64::from(i32::from_ne_bytes(w[0].to_ne_bytes())),
         ParamType::U32 | ParamType::Enum(_) | ParamType::Bool => f64::from(w[0]),
         _ => return None,
@@ -556,7 +563,9 @@ impl Kernel {
     fn split_grab_offset(&self, id: u32, position: [f32; 2]) -> Option<f32> {
         let facts = self.instance_facts(id)?;
         let block = facts.behaviors.iter().find(|b| b.name == "split")?;
-        let vertical = setting(&block.settings, "axis") == Some("vertical");
+        // the axis may come from the widget's `orientation`
+        let settings = self.settings_with_params(id, &block.settings);
+        let vertical = setting(&settings, "axis") == Some("vertical");
         let handle = self.behavior_part(id, "split", "handle")?;
         let layout = self.layout.get().and_then(Option::as_ref)?;
         let h = layout.rect(handle)?;

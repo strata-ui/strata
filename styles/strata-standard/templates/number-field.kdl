@@ -1,0 +1,44 @@
+strata-template version=1
+
+// NumberField (spec 21.4): value within min and max by step with `decimals`; the step buttons
+// and the arrow keys change it
+template "NumberField" {
+    role "spin_button"
+    param "value" type="f32" default=0 id=0x83A0
+    param "min" type="f32" default=-1000000 id=0x83A1
+    param "max" type="f32" default=1000000 id=0x83A2
+    param "step" type="f32" default=1 id=0x83A3
+    param "decimals" type="u32" default=0 id=0x83A4
+    behavior "increment" param="value" up="up" down="down"
+
+    root {
+        set flex_direction="row" align_items="stretch" width="120px" height="32px"
+        set corner_radius="token(radius/md)" border_width="1px" background_color="token(bg/surface)" overflow="clip"
+        bind border_color="focus_within || focus ? token(accent/default) : token(border/strong)"
+        bind value_text="format('{}', value)" value_now="value" value_min="min" value_max="max"
+
+        node "text" part="value" {
+            set flex_grow=1 padding_left="token(spacing/sm)" align_self="center" style="token(type/body)" color="token(text/primary)"
+            bind text="format('{}', value)"
+        }
+        node "box" part="buttons" {
+            set flex_direction="column" width="20px" border_color="token(border/default)" border_width="0 0 0 1px"
+            node "box" part="up" {
+                set flex_grow=1 align_items="center" justify_content="center" cursor="pointer"
+                set background_color="token(bg/hover)" when="hover"
+                node "path" part="up_mark" {
+                    set width="8px" height="6px" view_box="0 0 8 6" path_data="M1 5L4 2L7 5"
+                    set fill_color="#00000000" stroke_color="token(text/secondary)" stroke_width="1.5" stroke_cap="round"
+                }
+            }
+            node "box" part="down" {
+                set flex_grow=1 align_items="center" justify_content="center" cursor="pointer"
+                set background_color="token(bg/hover)" when="hover"
+                node "path" part="down_mark" {
+                    set width="8px" height="6px" view_box="0 0 8 6" path_data="M1 1L4 4L7 1"
+                    set fill_color="#00000000" stroke_color="token(text/secondary)" stroke_width="1.5" stroke_cap="round"
+                }
+            }
+        }
+    }
+}

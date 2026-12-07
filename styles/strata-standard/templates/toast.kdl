@@ -1,0 +1,44 @@
+strata-template version=1
+
+// Toast (spec 21.4): message, tone, action_label, duration_ms; shown while `open`, the action
+// button produces ACTIVATE; the app closes it (after duration_ms)
+template "Toast" {
+    role "group"
+    param "message" type="string" default="" id=0x8340
+    param "tone" type="string" default="neutral" id=0x8341
+    param "action_label" type="string" default="" id=0x8342
+    param "duration_ms" type="u32" default=5000 id=0x8343
+    param "open" type="bool" default=#false id=0xC010
+
+    root {
+        // Escape closes it with DISMISS (spec 21.4 lists DISMISS); the app closes it after
+        // duration_ms
+        overlay part="toast" kind="toast" {
+            set dismiss="escape"
+            bind open="open" label="message"
+            node "box" part="surface" {
+                set flex_direction="row" align_items="center" gap_column="token(spacing/md)"
+                set padding_left="token(spacing/lg)" padding_right="token(spacing/sm)" min_height="40px"
+                set corner_radius="token(radius/md)" background_color="token(text/primary)" box_shadow="token(shadow/md)"
+                bind border_width="tone == 'neutral' ? 0 : 1"
+                bind border_color="tone == 'success' ? token(success/fg) : (tone == 'warning' ? token(warning/fg) : (tone == 'danger' ? token(danger/fg) : token(accent/default)))"
+                node "text" part="message" {
+                    set style="token(type/body)" color="token(bg/surface)"
+                    bind text="message"
+                }
+                // the action button: its ACTIVATE names the Toast (spec 05.2)
+                node "box" part="action" {
+                    set padding_left="token(spacing/sm)" padding_right="token(spacing/sm)" height="28px" align_items="center"
+                    set corner_radius="token(radius/sm)" cursor="pointer" activatable=#true focusable="tab" role="button"
+                    set background_color="#FFFFFF1F" when="hover"
+                    bind display="len(action_label) > 0 ? 'flex' : 'none'"
+                    bind label="action_label"
+                    node "text" part="action_label" {
+                        set style="token(type/body-strong)" color="token(accent/subtle)"
+                        bind text="action_label"
+                    }
+                }
+            }
+        }
+    }
+}

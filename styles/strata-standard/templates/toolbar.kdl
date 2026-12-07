@@ -1,0 +1,15 @@
+strata-template version=1
+
+// Toolbar (spec 21.4): its items in slot `items`, a focus group with arrow keys
+template "Toolbar" {
+    role "toolbar"
+    slot "items"
+    behavior "roving_focus" axis="horizontal"
+
+    root {
+        node "slot" name="items" {
+            set flex_direction="row" align_items="center" gap_column="token(spacing/xs)"
+            set padding_left="token(spacing/xs)" padding_right="token(spacing/xs)" min_height="40px"
+        }
+    }
+}
