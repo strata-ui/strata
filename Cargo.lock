@@ -2517,6 +2517,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata-host"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "strata",
+ "strata-core",
+]
+
+[[package]]
 name = "strata-ui"
 version = "0.1.0"
 dependencies = [

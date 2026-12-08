@@ -1,0 +1,26 @@
+[package]
+name = "strata-host"
+description = "strata-host (spec 20.2): the core in its own process, driven over stdio, TCP or a Unix socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "strata-host"
+path = "src/main.rs"
+
+[dependencies]
+# the core, driven through buffers like any app (architecture.md: strata-host is an ordinary
+# client); its library is called `strata`
+strata-core = { path = "../core" }
+# the JSON of HELLO and HELLO_ACK (spec 20.3)
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# the event reader of layer 1, to check what the host sends
+strata = { path = "../bindings/rust/strata" }
