@@ -17,7 +17,7 @@ import socket
 import struct
 import subprocess
 import threading
-from typing import IO, TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, cast
 
 from strata._generated import ids
 from strata._generated.reader import read_events
@@ -117,19 +117,23 @@ class HostContext:
         try:
             self._send(_HELLO, json.dumps(hello).encode())
             answer = self._receive()
-            ack = json.loads(answer[1]) if answer is not None and answer[0] == _HELLO_ACK else {}
+            decoded: object = (
+                json.loads(answer[1]) if answer is not None and answer[0] == _HELLO_ACK else None
+            )
         except (OSError, ValueError) as error:
             self.close()
             msg = f"strata-host did not answer HELLO: {error}"
             raise StrataError(msg) from error
-        if not isinstance(ack, dict) or not ack.get("ok"):
+        ack = cast("dict[str, object]", decoded) if isinstance(decoded, dict) else {}
+        if not ack.get("ok"):
             self.close()
-            reason = ack.get("error") if isinstance(ack, dict) else None
+            reason = ack.get("error")
             msg = f"strata-host refused: {reason or 'no HELLO_ACK'}"
             raise StrataError(msg)
         if self._socket is not None:
             self._socket.settimeout(None)
-        self.warning: str | None = ack.get("warning")
+        warning = ack.get("warning")
+        self.warning: str | None = warning if isinstance(warning, str) else None
         threading.Thread(target=self._read_loop, daemon=True).start()
 
     def _send(self, kind: int, payload: bytes) -> None:

@@ -97,7 +97,7 @@ def test_tcp_needs_the_token() -> None:
             except StrataError as error:
                 refused = error
             assert refused is not None
-            assert "wrong token" in str(refused)
+            assert "wrong token" in str(refused), refused
             with HostContext(
                 APP_ID, "Transport test", headless=True, address=address, token=token
             ) as context:
