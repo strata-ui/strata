@@ -38,6 +38,18 @@ schema:
   script:
     - python3 tools/schema_tool.py verify
 
+typescript:core:
+  # The TypeScript binding (spec 23.6): conformance vectors of writer/ and reader/, framing and
+  # query matching; the strata-host test needs a built host and skips itself here.
+  extends: .strata-node
+  rules:
+    - exists:
+        - bindings/typescript/package.json
+  script:
+    - cd bindings/typescript
+    - npx --no-install tsc -p .
+    - node --test tests/
+
 generated:
   # Generated bindings up to date (N4, spec 23.2): strata-gen regenerates every backend and
   # fails on any difference.

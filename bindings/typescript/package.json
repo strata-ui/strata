@@ -1,0 +1,18 @@
+{
+  "name": "@strata-ui/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Strata for TypeScript on Node.js (spec 23.6): layers 0 and 1, over strata-host.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test tests/"
+  }
+}

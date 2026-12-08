@@ -4,3 +4,5 @@ spec/
 schema/
 # Conformance vectors are data; their exact bytes and layout are part of the test.
 conformance/
+# Generated bindings: tools/strata_gen.py owns their layout and `check` compares them byte for byte.
+bindings/typescript/src/generated/
