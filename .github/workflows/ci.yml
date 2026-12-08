@@ -520,7 +520,7 @@ jobs:
       - working-directory: bindings/typescript
         run: |
           npx --no-install tsc -p .
-          node --test "tests/*.test.mjs"
+          node --test tests/
 
   result:
     # The one required status check: fails when any job above failed or was cancelled. Skipped
