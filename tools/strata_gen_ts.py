@@ -10,10 +10,10 @@ import keyword
 import re
 from typing import TYPE_CHECKING
 
-import strata_gen as gen
+import strata_gen_model as gen
 
 if TYPE_CHECKING:
-    from strata_gen import Model
+    from strata_gen_model import Model
 
 _IDENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 
