@@ -122,6 +122,25 @@ fn spawn_child(args: &Args, remote: bool, token: Option<&str>) -> io::Result<Chi
         .spawn()
 }
 
+/// Copies bytes until `from` ends, through a buffer of its own.
+///
+/// Not `io::copy`: on Linux it splices a socket into the child's pipe, and the kernel holds the
+/// pipe locked while that splice waits for the next bytes, so the child cannot read the HELLO
+/// that has already arrived and the session hangs.
+fn pump(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut buffer = vec![0; 64 << 10];
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(buffer.get(..read).unwrap_or_default())?;
+        to.flush()?;
+    }
+}
+
 /// Copies bytes between a connection and its child until either side ends.
 fn relay(
     mut reader: impl Read + Send + 'static,
@@ -136,11 +155,11 @@ fn relay(
         return;
     };
     thread::spawn(move || {
-        let _ = io::copy(&mut reader, &mut stdin);
+        let _ = pump(&mut reader, &mut stdin);
         // closing the child's input ends its session
         drop(stdin);
     });
-    let _ = io::copy(&mut stdout, &mut writer);
+    let _ = pump(&mut stdout, &mut writer);
     on_end();
     let _ = child.kill();
     let _ = child.wait();
