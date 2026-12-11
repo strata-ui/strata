@@ -1,0 +1,258 @@
+{
+  "id": "render/style-fluent-2",
+  "spec": "22-styles-themes.md#226-official-styles",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 90,
+          "kind": "style",
+          "file": "styles/fluent-2/style.kdl"
+        },
+        {
+          "op": "SET",
+          "node": 4294967295,
+          "prop": "app_style",
+          "value": 90
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            220,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_left",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "padding_top",
+          "value": 8
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "gap_row",
+          "value": 8
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/button.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET_PARAM_DATA",
+          "node": 10,
+          "id": 33026,
+          "text": "primary"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 51,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/checkbox.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 11,
+          "resource": 51
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 11,
+          "id": 33088,
+          "value": true
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 52,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/switch.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 12,
+          "resource": 52
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 12
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 12,
+          "id": 33185,
+          "value": true
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 53,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/slider.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 13,
+          "resource": 53
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 13,
+          "id": 33216,
+          "value": 0.5
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 54,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/progress-bar.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 14,
+          "resource": 54
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 14,
+          "id": 33248,
+          "value": 0.25
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 55,
+          "kind": "template",
+          "file": "styles/strata-standard/templates/divider.kdl"
+        },
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 15,
+          "resource": 55
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 15
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "style-fluent-2.png",
+    "pixels": [
+      [
+        20,
+        20,
+        [
+          0,
+          120,
+          214,
+          255
+        ]
+      ],
+      [
+        12,
+        86,
+        [
+          0,
+          120,
+          214,
+          255
+        ]
+      ],
+      [
+        20,
+        113,
+        [
+          0,
+          120,
+          214,
+          255
+        ]
+      ],
+      [
+        180,
+        113,
+        [
+          209,
+          209,
+          209,
+          255
+        ]
+      ]
+    ]
+  }
+}

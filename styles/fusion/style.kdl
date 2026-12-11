@@ -1,0 +1,52 @@
+// Fusion (spec 22.6): blends in next to Qt widgets in Fusion style, the basis for embedding
+// in Qt apps (spec 19). A recreation of the look only: colors of Qt's Fusion palette, its
+// small radii and the system font; no Qt components.
+strata-style version=1
+
+style "fusion" {
+    name "Fusion"
+    version "1.0.0"
+    license "MIT OR Apache-2.0"
+    extends "strata-standard"
+}
+
+tokens {
+    color "bg/canvas" light="#EFEFEF" dark="#353535" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/surface" light="#FFFFFF" dark="#2A2A2A" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/raised" light="#F5F5F5" dark="#3A3A3A" high_contrast_light="#FFFFFF" high_contrast_dark="#000000"
+    color "bg/subtle" light="#E3E3E3" dark="#414141" high_contrast_light="#F0F0F0" high_contrast_dark="#1A1A1A"
+    color "bg/hover" light="#E6E6E6" dark="#434343" high_contrast_light="#F0F0F0" high_contrast_dark="#1A1A1A"
+    color "bg/pressed" light="#D5D5D5" dark="#4D4D4D"
+    color "border/default" light="#C4C4C4" dark="#4A4A4A" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "border/strong" light="#8A8A8A" dark="#8C8C8C" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "text/primary" light="#000000" dark="#FFFFFF" high_contrast_light="#000000" high_contrast_dark="#FFFFFF"
+    color "text/secondary" light="#4B4B4B" dark="#BEBEBE" high_contrast_light="#1A1A1A" high_contrast_dark="#E6E6E6"
+    color "text/disabled" light="#9C9C9C" dark="#7F7F7F"
+    color "accent/default" light="#2F7BB7" dark="#1C66AD" high_contrast_light="#0037A3" high_contrast_dark="#75A7FF"
+    color "accent/hover" light="#286A9E" dark="#1A5E9F" high_contrast_light="#002A7A" high_contrast_dark="#9CC0FF"
+    color "accent/pressed" light="#215983" dark="#16507F" high_contrast_light="#001F5C" high_contrast_dark="#B9D3FF"
+    color "accent/subtle" light="#DCEAF5" dark="#1D3A57"
+    color "accent/text" light="#215983" dark="#7FB6EC"
+    color "focus/ring" light="#308CC6" dark="#2A82DA" high_contrast_light="#0050FF" high_contrast_dark="#FFD400"
+
+    length "radius/sm" "2px"
+    length "radius/md" "3px"
+    length "radius/lg" "4px"
+
+    // Qt's default 9 pt is 12 px; the system font, as Fusion uses it
+    typography "type/display" family="system-ui" size=28 line_height="36px" weight=600 letter_spacing=0
+    typography "type/title" family="system-ui" size=18 line_height="24px" weight=600 letter_spacing=0
+    typography "type/heading" family="system-ui" size=14 line_height="20px" weight=600 letter_spacing=0
+    typography "type/body" family="system-ui" size=12 line_height="18px" weight=400 letter_spacing=0
+    typography "type/body-strong" family="system-ui" size=12 line_height="18px" weight=600 letter_spacing=0
+    typography "type/label" family="system-ui" size=12 line_height="16px" weight=400 letter_spacing=0
+    typography "type/caption" family="system-ui" size=11 line_height="14px" weight=400 letter_spacing=0
+
+    shadow "shadow/sm" "0 1 2 0 token(shadow/color)"
+    shadow "shadow/md" "0 2 6 0 token(shadow/color)"
+    shadow "shadow/lg" "0 6 16 0 token(shadow/color)"
+
+    duration "duration/fast" 0
+    duration "duration/normal" 0
+    duration "duration/slow" 0
+}

@@ -38,7 +38,7 @@ pub(super) fn locale() -> String {
 pub(super) fn system_settings() -> Payload {
     let mut w = PayloadWriter::default();
     w.u32(enums::color_scheme::LIGHT);
-    for c in [0.0, 0.47, 0.84, 1.0] {
+    for c in crate::resource::style::SYSTEM_ACCENT {
         w.f32(c);
     }
     for c in SELECTION {

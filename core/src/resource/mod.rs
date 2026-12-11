@@ -187,18 +187,10 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Result<Loaded, LoadError> {
             .map(|f| Loaded::Template(Arc::new(f)))
             .map_err(|e| LoadError::Template(e.0)),
         // spec 22.1: `style.kdl`; a style that extends the standard style inherits its tokens
-        resource_kind::STYLE => {
-            let own = style::parse(bytes).map_err(LoadError::Decode)?;
-            let merged = match own.extends.as_str() {
-                "" => own,
-                "strata-standard" => own.over(&style::standard()),
-                other => {
-                    return Err(LoadError::Decode(format!("unknown base style `{other}`")));
-                }
-            };
-            merged.check_modes().map_err(LoadError::Decode)?;
-            Ok(Loaded::Style(Arc::new(merged)))
-        }
+        // spec 22.6: the meta style System, and `extends` of the bundled official styles
+        resource_kind::STYLE => style::load(bytes, style::SYSTEM_ACCENT)
+            .map(|s| Loaded::Style(Arc::new(s)))
+            .map_err(LoadError::Decode),
         resource_kind::FONT => {
             // the font is parsed by the text engine; a quick check keeps garbage out
             let tag = bytes.get(..4).unwrap_or_default();
