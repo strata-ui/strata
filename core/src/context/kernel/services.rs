@@ -7,7 +7,7 @@
 use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::{Event, Payload};
 use crate::parser::formats::{Cursor, string_list};
-use crate::parser::{Batch, DataRef, Record, resolve, utf8};
+use crate::parser::{Batch, DataError, DataRef, Record, resolve, utf8};
 use crate::platform::WindowOp;
 use crate::platform::services::{FileDialogSpec, MessageBoxSpec, ServiceOp};
 use crate::schema::enums::{file_dialog_kind, message_box_kind, platform, taskbar_state};
@@ -61,7 +61,7 @@ fn text_at(c: &mut Cursor<'_>, area: &[u8], budget: &mut usize) -> Result<String
     spend(budget, bytes.len())?;
     utf8(bytes)
         .map(str::to_owned)
-        .map_err(|_| (D::MalformedData, "a text is not UTF-8".into()))
+        .map_err(|_| (D::InvalidUtf8, "a text is not UTF-8".into()))
 }
 
 /// A `StringList` a `DataRef` in a structure points to.
@@ -70,8 +70,10 @@ fn list_at(c: &mut Cursor<'_>, area: &[u8], budget: &mut usize) -> Result<Vec<St
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    let list = string_list(&mut Cursor::new(bytes))
-        .map_err(|_| (D::MalformedData, "a malformed StringList".into()))?;
+    let list = string_list(&mut Cursor::new(bytes)).map_err(|e| match e {
+        DataError::InvalidUtf8 => (D::InvalidUtf8, "a StringList entry is not UTF-8".into()),
+        _ => (D::MalformedData, "a malformed StringList".into()),
+    })?;
     if list.len() > MAX_ENTRIES as usize {
         return Err((D::LimitExceeded, "too many entries".into()));
     }
@@ -190,7 +192,7 @@ impl Kernel {
         }
         utf8(bytes)
             .map(str::to_owned)
-            .map_err(|_| diag(D::MalformedData, r.node, format!("{what}: not UTF-8")))
+            .map_err(|_| diag(D::InvalidUtf8, r.node, format!("{what}: not UTF-8")))
     }
 
     /// Whether this platform shows dialogs and taskbar progress (Windows today).
@@ -464,6 +466,13 @@ mod tests {
         let mut far = entry.clone();
         far[0] = 200;
         assert!(message_box_spec(&far, &area).is_err());
+        // a button that is not UTF-8 (spec 03.5)
+        let mut bad_utf8 = area.clone();
+        bad_utf8[16] = 0xff;
+        assert_eq!(
+            message_box_spec(&entry, &bad_utf8).map_err(|e| e.0),
+            Err(D::InvalidUtf8)
+        );
         // a file dialog without filters
         let mut fd = Vec::new();
         for w in [0u32, 1, 0, 0, 0, 0, 0, 0] {

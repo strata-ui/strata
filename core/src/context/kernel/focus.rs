@@ -158,6 +158,18 @@ impl Kernel {
     }
 
     /// The node and its ancestors.
+    /// Whether `id` is `root` or below it, without allocating.
+    fn within(&self, id: u32, root: u32) -> bool {
+        let mut cur = self.nodes.slot(NodeId(id));
+        while let Some(s) = cur {
+            if self.nodes.id(s).0 == root {
+                return true;
+            }
+            cur = self.nodes.parent(s);
+        }
+        false
+    }
+
     fn ancestors(&self, id: u32) -> Vec<u32> {
         let mut out = Vec::new();
         let mut cur = self.nodes.slot(NodeId(id));
@@ -343,6 +355,64 @@ impl Kernel {
         }
     }
 
+    /// Before `DESTROY` or `DETACH` of `root` (or `DESTROY_CHILDREN` of it, `children`): the
+    /// windows whose focused node is in the subtree, each with the ancestors that may take
+    /// the focus over, nearest first (spec 06.1).
+    pub(super) fn focus_leaving(&self, root: u32, children: bool) -> Vec<(u32, Vec<u32>)> {
+        let mut out = Vec::new();
+        for (&window, &(node, _)) in &self.focus.focused {
+            // the chain is only built for focus inside the subtree (the state bits are not
+            // enough: a node moved by APPEND keeps its old FOCUS_WITHIN ancestors)
+            if !self.within(node, root) {
+                continue;
+            }
+            let chain = self.ancestors(node);
+            let Some(at) = chain.iter().position(|&a| a == root) else {
+                continue;
+            };
+            if children && at == 0 {
+                continue;
+            }
+            // DESTROY_CHILDREN keeps `root`, so it is the first candidate
+            let from = if children { at } else { at + 1 };
+            out.push((window, chain[from..].to_vec()));
+        }
+        out.sort_unstable_by_key(|(w, _)| *w);
+        out
+    }
+
+    /// After the tree change [`Self::focus_leaving`] saw coming: focus moves to the nearest
+    /// focusable ancestor that is still in the window, otherwise to the window itself (spec
+    /// 06.1).
+    pub(super) fn focus_hand_on(&mut self, leaving: Vec<(u32, Vec<u32>)>) {
+        for (window, candidates) in leaving {
+            let Some((node, _)) = self.focus.focused.get(&window).copied() else {
+                // a destroyed node already lost its focus, without BLUR
+                if let Some(&to) = candidates.iter().find(|&&c| self.takes_focus(window, c)) {
+                    self.set_focus(window, to, focus_reason::PROGRAMMATIC, false);
+                }
+                continue;
+            };
+            let alive = self.nodes.slot(NodeId(node));
+            if alive.is_some_and(|s| self.window_of_slot(s) == Some(window)) && self.can_focus(node)
+            {
+                continue;
+            }
+            match candidates.iter().find(|&&c| self.takes_focus(window, c)) {
+                Some(&to) => self.set_focus(window, to, focus_reason::PROGRAMMATIC, false),
+                None => self.blur_window(window, alive.is_some()),
+            }
+        }
+    }
+
+    /// Whether `node` is focusable and in `window`.
+    fn takes_focus(&self, window: u32, node: u32) -> bool {
+        self.nodes
+            .slot(NodeId(node))
+            .is_some_and(|s| self.window_of_slot(s) == Some(window))
+            && self.can_focus(node)
+    }
+
     /// Forgets a destroyed node.
     pub(super) fn focus_removed(&mut self, id: u32) {
         let windows: Vec<u32> = self
@@ -400,14 +470,8 @@ impl Kernel {
 
     /// `HOST_KEY` (spec 06.11, 27.1): a key event forwarded to a window.
     pub(super) fn host_key(&mut self, _batch: &Batch, r: Record) -> Result<(), Diagnostic> {
-        let slot = self.slot(r.node)?;
-        if self.nodes.node_type(slot) != Some(NodeType::Window) {
-            return Err(diag(
-                D::WrongNodeType,
-                r.node,
-                format!("node {}: HOST_KEY needs a window", r.node),
-            ));
-        }
+        // spec 06.11: a window on a host surface, or any window headless
+        self.embedded_window(r, "HOST_KEY")?;
         let mods = r.b & !PRESSED;
         let physical = r.v_u32(0);
         self.key_input(

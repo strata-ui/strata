@@ -103,7 +103,7 @@ impl Kernel {
     }
 
     /// `HOST_*` commands need a window on a host surface, or a headless one (spec 06.11).
-    fn embedded_window(&self, r: Record, what: &str) -> Result<(), Diagnostic> {
+    pub(super) fn embedded_window(&self, r: Record, what: &str) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
         let hosted = self.surface(r.node).is_some()
             || self.info.platform == crate::schema::enums::platform::HEADLESS;

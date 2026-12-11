@@ -1088,7 +1088,12 @@ fn config() -> Config {
 
 /// A headless context past its startup frame.
 fn start(id: &str) -> Context {
-    let ctx = Context::new(&config()).unwrap();
+    start_with(id, &config())
+}
+
+/// A headless context with `config` past its startup frame.
+fn start_with(id: &str, config: &Config) -> Context {
+    let ctx = Context::new(config).unwrap();
     let mut out = vec![0u8; 1 << 20];
     let startup = ctx.frame(0, &mut out).unwrap();
     assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
@@ -1145,7 +1150,12 @@ fn run(part: &str) {
             case["spec"].is_string(),
             "{id}: every test names its spec section (spec 27.1)"
         );
-        let ctx = start(id);
+        // spec 02.1 `StrataConfig` fields a case sets: {"config": {"max_event_coalesce_ms": 1}}
+        let mut config = config();
+        if let Some(ms) = case.pointer("/config/max_event_coalesce_ms") {
+            config.max_event_coalesce_ms = word_of(ms);
+        }
+        let ctx = start_with(id, &config);
         let events = play(&ctx, id, &case);
         check_events(id, &events, &case);
         if let Some(image) = case.get("image") {

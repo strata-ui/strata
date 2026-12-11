@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{D, Diagnostic, Kernel, diag};
+use super::{D, Diagnostic, Kernel, diag, sets_state};
 use crate::nodes::{IdMap, Slot};
 use crate::parser::Record;
 use crate::resource::expr::{self, Env, Val};
@@ -742,6 +742,9 @@ impl Kernel {
         let app_props = inst.app_props.clone();
         let applied_before = inst.applied.clone();
         let mut applied_now = vec![Vec::new(); applied_before.len()];
+        // a property that sets a state changed on the instance itself: its behaviors' states
+        // are derived again afterwards
+        let mut root_states = false;
         for (i, node, values, bits) in wanted {
             let Some(nslot) = self.nodes.slot(NodeId(node)) else {
                 continue;
@@ -779,6 +782,8 @@ impl Kernel {
                     self.touch(nslot, p);
                     self.layout_touch(nslot, Some(p));
                     self.transitions_after_set(node, Some(p));
+                    self.property_states(nslot, Some(p));
+                    root_states |= node == id && sets_state(p);
                 }
             }
             // what the template set before and no longer wants goes back to the default
@@ -792,6 +797,8 @@ impl Kernel {
                         .reset(nslot, Some(PropertyId(*p)), Some(StateMask::BASE));
                     self.layout_touch(nslot, Some(*p));
                     self.transitions_after_set(node, Some(*p));
+                    self.property_states(nslot, Some(*p));
+                    root_states |= node == id && sets_state(*p);
                 }
             }
         }
@@ -799,6 +806,9 @@ impl Kernel {
             inst.applied = applied_now;
             inst.last_state = states;
             inst.resolved = Some((Arc::as_ptr(&style) as usize, mode));
+        }
+        if root_states {
+            self.behavior_states(id);
         }
     }
 

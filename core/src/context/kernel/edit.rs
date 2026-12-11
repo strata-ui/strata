@@ -338,14 +338,8 @@ impl Kernel {
 
     /// `HOST_IME` (spec 06.11, 19.2): the host forwards the IME state of its window.
     pub(super) fn host_ime(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
-        let slot = self.slot(r.node)?;
-        if self.nodes.node_type(slot) != Some(NodeType::Window) {
-            return Err(diag(
-                D::WrongNodeType,
-                r.node,
-                format!("node {}: HOST_IME needs a window", r.node),
-            ));
-        }
+        // spec 06.11: a window on a host surface, or any window headless
+        self.embedded_window(r, "HOST_IME")?;
         // spec 04.4 ImeState: DataRef preedit, cursor start and end in code points
         let state = batch
             .data(r.data_ref())
@@ -858,14 +852,8 @@ impl Kernel {
 
     /// `HOST_TEXT` (spec 06.11, 27.1).
     pub(super) fn host_text(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
-        let slot = self.slot(r.node)?;
-        if self.nodes.node_type(slot) != Some(NodeType::Window) {
-            return Err(diag(
-                D::WrongNodeType,
-                r.node,
-                format!("node {}: HOST_TEXT needs a window", r.node),
-            ));
-        }
+        // spec 06.11: a window on a host surface, or any window headless
+        self.embedded_window(r, "HOST_TEXT")?;
         let bytes = batch
             .data(r.data_ref())
             .map_err(|e| super::data_diag(e, r.node, "HOST_TEXT text"))?;

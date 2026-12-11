@@ -133,7 +133,7 @@ fn set_data_validation() {
     let events = run(&mut k, &b);
     assert_eq!(
         diag_codes(&events),
-        [D::DataOutOfRange, D::MalformedData, D::InvalidValue].map(|d| d as u32)
+        [D::DataOutOfRange, D::InvalidUtf8, D::InvalidValue].map(|d| d as u32)
     );
     let slot = k.nodes().slot(NodeId(1)).unwrap();
     let info = PropertyInfo::get(prop::TEXT).unwrap();
@@ -1689,4 +1689,146 @@ fn the_dock_menu_is_reported_as_not_offered() {
     b.set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
     let events = run(&mut k, &b);
     assert!(diag_codes(&events).is_empty());
+}
+
+/// A kernel on a desktop platform (not headless).
+fn desktop_kernel() -> Kernel {
+    Kernel::new(
+        PlatformInfo {
+            platform: enums::platform::WINDOWS,
+            features: 0,
+            monitors: false,
+        },
+        enums::renderer::SOFTWARE,
+    )
+}
+
+#[test]
+fn host_commands_need_a_host_surface_off_headless() {
+    // spec 06.11: a native window takes no HOST_* commands
+    let mut k = desktop_kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::WINDOW);
+    for op in [
+        opcode::HOST_POINTER,
+        opcode::HOST_KEY,
+        opcode::HOST_TEXT,
+        opcode::HOST_IME,
+        opcode::HOST_RESIZE,
+    ] {
+        b.rec(op, 0, 1, 0, 0, [0; 4]);
+    }
+    let events = run(&mut k, &b);
+    assert_eq!(diag_codes(&events), [D::WrongNodeType as u32; 5]);
+}
+
+#[test]
+fn the_manual_clock_is_ignored_off_headless() {
+    // spec 06.10: bit 5 only works headless; the other bits apply
+    let mut k = desktop_kernel();
+    let mut b = Buf::new(1);
+    b.rec(opcode::DEBUG_SET, 0, 0, MANUAL_CLOCK | 1 << 2, 0, [0; 4]);
+    let events = run(&mut k, &b);
+    let d = events
+        .iter()
+        .find(|e| e.ty == event_type::DIAGNOSTIC)
+        .unwrap();
+    assert_eq!(d.b, D::UnsupportedOnPlatform as u32);
+    assert_eq!(u32::from(d.sub), enums::severity::INFO);
+    assert_eq!(k.debug_flags, 1 << 2);
+    // headless, the bit takes effect
+    let mut k = kernel();
+    assert!(diag_codes(&run(&mut k, &b)).is_empty());
+    assert_eq!(k.debug_flags, MANUAL_CLOCK | 1 << 2);
+}
+
+#[test]
+fn pending_queries_are_limited() {
+    // spec 05.7: 65,536 queries may wait for layout; answers that need none still come
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    b.create(1, nt::BOX);
+    for i in 0..=65_536 {
+        b.rec(opcode::QUERY, 0, 1, query_kind::NODE_RECT, i, [0; 4]);
+    }
+    b.rec(opcode::QUERY, 0, 1, query_kind::NODE_STATE, 7, [0; 4]);
+    let events = run(&mut k, &b);
+    let d: Vec<_> = events
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .collect();
+    assert_eq!(d.len(), 1);
+    assert_eq!((d[0].b, d[0].a), (D::LimitExceeded as u32, 65_537));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.ty == event_type::QUERY_RESULT && e.b == 7)
+    );
+}
+
+#[test]
+fn concurrent_animations_are_limited() {
+    // spec 05.7; unit tests build with a limit of 64 (animation::MAX_RUNNING)
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    let mut spec = Vec::new();
+    for w in [0.5f32.to_bits(), 0, 0, 0, 1000.0f32.to_bits(), 0, 0, 0] {
+        spec.extend(w.to_le_bytes());
+    }
+    spec.extend([0u8; 16]);
+    spec.extend(1.0f32.to_bits().to_le_bytes());
+    spec.extend([0u8; 4]);
+    let [offset, len] = b.data(&spec);
+    for n in 1..=65 {
+        b.create(n, nt::BOX)
+            .rec(opcode::ANIMATE, prop::OPACITY, n, 0, 0, [offset, len, 0, 0]);
+    }
+    // a running animation can always be replaced
+    b.rec(opcode::ANIMATE, prop::OPACITY, 1, 0, 0, [offset, len, 0, 0]);
+    let events = run(&mut k, &b);
+    let limited: Vec<_> = events
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.b, e.node))
+        .collect();
+    assert_eq!(limited, [(D::LimitExceeded as u32, 65)]);
+}
+
+#[test]
+fn open_overlays_are_limited_without_walking_all() {
+    // spec 05.7: 256 overlays with `open` at once; closed ones make room again
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.flags = flags::QUIET;
+    for n in 1..=300 {
+        b.create(n, nt::OVERLAY);
+    }
+    for n in 1..=257 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [1, 0, 0, 0]);
+    }
+    // an overlay that is open may be set again
+    b.rec(opcode::SET, prop::OPEN, 1, 0, 0, [1, 0, 0, 0]);
+    let limited: Vec<_> = run(&mut k, &b)
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.b, e.node))
+        .collect();
+    assert_eq!(limited, [(D::LimitExceeded as u32, 257)]);
+    let mut b = Buf::new(2);
+    b.flags = flags::QUIET;
+    for n in 1..=256 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [0; 4]);
+    }
+    for n in 45..=300 {
+        b.rec(opcode::SET, prop::OPEN, n, 0, 0, [1, 0, 0, 0]);
+    }
+    b.rec(opcode::SET, prop::OPEN, 1, 0, 0, [1, 0, 0, 0]);
+    let limited: Vec<_> = run(&mut k, &b)
+        .iter()
+        .filter(|e| e.ty == event_type::DIAGNOSTIC)
+        .map(|e| (e.b, e.node))
+        .collect();
+    assert_eq!(limited, [(D::LimitExceeded as u32, 1)]);
 }

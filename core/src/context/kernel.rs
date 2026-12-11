@@ -27,6 +27,23 @@ pub(super) const MANUAL_CLOCK: u32 = 1 << 5;
 /// How many diagnostics of one code a batch reports in full before merging (spec 24.2).
 const DIAGNOSTICS_PER_CODE: u32 = 16;
 
+/// Windows at the same time at most (spec 05.7).
+const MAX_WINDOWS: usize = 64;
+
+/// The properties that set a state, with their state bit (spec 07.2).
+const STATE_PROPS: [(u16, u32); 5] = [
+    (prop::SELECTED, enums::state_mask::SELECTED),
+    (prop::CHECKED, enums::state_mask::CHECKED),
+    (prop::EXPANDED, enums::state_mask::EXPANDED),
+    (prop::INVALID, enums::state_mask::INVALID),
+    (prop::READ_ONLY, enums::state_mask::READ_ONLY),
+];
+
+/// Whether property `p` sets a state (spec 07.2).
+fn sets_state(p: u16) -> bool {
+    STATE_PROPS.iter().any(|&(id, _)| id == p)
+}
+
 /// A problem with one command, turned into a `DIAGNOSTIC` event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -127,7 +144,7 @@ fn data_diag(e: DataError, node: u32, what: &str) -> Diagnostic {
             format!("node {node}: {what} is malformed"),
         ),
         DataError::InvalidUtf8 => diag(
-            D::MalformedData,
+            D::InvalidUtf8,
             node,
             format!("node {node}: {what} is not valid UTF-8"),
         ),
@@ -330,6 +347,11 @@ impl Kernel {
         }
     }
 
+    /// spec 02.1 `max_event_coalesce_ms`: 1 delivers every event, 0 coalesces per frame (08.3).
+    pub fn set_event_coalescing(&mut self, max_event_coalesce_ms: u32) {
+        self.events.set_coalescing(max_event_coalesce_ms != 1);
+    }
+
     /// Queues `CAPABILITIES` and `SYSTEM_SETTINGS` (spec 02.2, 08.1).
     pub fn startup_events(&mut self) {
         let mut caps = Event::new(event_type::CAPABILITIES);
@@ -477,6 +499,28 @@ impl Kernel {
             StateMask(own.0 | enums::state_mask::DISABLED)
         } else {
             own
+        }
+    }
+
+    /// The states that properties set (spec 07.2): `selected`, `checked` (`true`, not
+    /// `mixed`), `expanded` (`expanded`), `invalid` and `read_only` (only inputs have it).
+    /// `prop` limits the update to one property; `None` updates all of them.
+    fn property_states(&mut self, slot: Slot, prop: Option<u16>) {
+        use enums::{checked, expanded};
+        for (id, bit) in STATE_PROPS {
+            if prop.is_some_and(|p| p != id) {
+                continue;
+            }
+            let word = match self.store.own(slot, PropertyId(id), StateMask::BASE) {
+                Some(Value::Fixed(w)) => w[0],
+                _ => 0,
+            };
+            let on = match id {
+                prop::CHECKED => word == checked::TRUE,
+                prop::EXPANDED => word == expanded::EXPANDED,
+                _ => word != 0,
+            };
+            self.set_state(slot, bit, on);
         }
     }
 
@@ -712,6 +756,15 @@ impl Kernel {
                 Ok(())
             }
             opcode::DEBUG_SET => {
+                // spec 06.10: the manual clock (bit 5) is for headless contexts only
+                if r.a & MANUAL_CLOCK != 0 && self.info.platform != enums::platform::HEADLESS {
+                    self.debug_set(r.a & !MANUAL_CLOCK);
+                    return Err(diag(
+                        D::UnsupportedOnPlatform,
+                        0,
+                        "DEBUG_SET bit 5 (manual clock) only works headless; the bit is ignored",
+                    ));
+                }
                 self.debug_set(r.a);
                 Ok(())
             }
@@ -719,6 +772,7 @@ impl Kernel {
             opcode::WINDOW_ACTION => self.window_action(r),
             opcode::WINDOW_RESTORE_GEOMETRY => self.window_restore_geometry(batch, r),
             opcode::QUERY => {
+                self.query_room(r)?;
                 self.query(batch, r);
                 Ok(())
             }
@@ -830,6 +884,16 @@ impl Kernel {
                 format!("node {}: id outside the app range (spec 05.2)", r.node),
             ));
         }
+        if node_type == NodeType::Window
+            && self.windows.len() >= MAX_WINDOWS
+            && self.nodes.slot(id).is_none()
+        {
+            return Err(diag(
+                D::LimitExceeded,
+                r.node,
+                format!("node {}: more than {MAX_WINDOWS} windows", r.node),
+            ));
+        }
         let slot = self
             .nodes
             .create(id, node_type)
@@ -869,9 +933,11 @@ impl Kernel {
         if self.nodes.node_type(slot) == Some(NodeType::Overlay) {
             self.overlay_destroying(r.node);
         }
+        let leaving = self.focus_leaving(r.node, false);
         self.layout_rechild(self.nodes.parent(slot));
         let gone = self.nodes.destroy(slot);
         self.forget(&gone);
+        self.focus_hand_on(leaving);
         Ok(())
     }
 
@@ -999,13 +1065,16 @@ impl Kernel {
 
     fn detach(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.not_app(r.node)?;
+        let leaving = self.focus_leaving(r.node, false);
         self.layout_rechild(self.nodes.parent(slot));
         self.nodes.detach(slot);
+        self.focus_hand_on(leaving);
         Ok(())
     }
 
     fn destroy_children(&mut self, r: Record) -> Result<(), Diagnostic> {
         let slot = self.slot(r.node)?;
+        let leaving = self.focus_leaving(r.node, true);
         // the children of a template's slots live in their placeholders; the template's own
         // nodes are not the app's to destroy
         if self.instance_built(r.node) {
@@ -1027,11 +1096,13 @@ impl Kernel {
                     self.forget(&gone);
                 }
             }
+            self.focus_hand_on(leaving);
             return Ok(());
         }
         self.layout_rechild(Some(slot));
         let gone = self.nodes.destroy_children(slot, r.b);
         self.forget(&gone);
+        self.focus_hand_on(leaving);
         Ok(())
     }
 
@@ -1125,6 +1196,9 @@ impl Kernel {
                 ),
             ));
         }
+        if prop_id == prop::OPEN && mask == StateMask::BASE && value[0] != 0 {
+            self.overlay_room(node)?;
+        }
         self.touch(slot, prop_id);
         self.layout_touch(slot, Some(prop_id));
         if prop_id == prop::IMAGE {
@@ -1152,6 +1226,7 @@ impl Kernel {
         if prop_id == prop::INPUT_KIND {
             self.input_kind_set(slot);
         }
+        self.property_states(slot, Some(prop_id));
         Ok(dropped)
     }
 
@@ -1257,11 +1332,17 @@ impl Kernel {
         if prop.is_none_or(|p| p.0 == prop::INPUT_KIND) {
             self.input_kind_set(slot);
         }
+        // a full reset of an instance leaves the states to its behaviors (spec 21.3)
+        if prop.is_some() || !self.is_instance(r.node) {
+            self.property_states(slot, prop.map(|p| p.0));
+        }
         self.touch_changed(slot, before.as_ref());
         self.layout_touch(slot, prop.map(|p| p.0));
-        // the template's value comes back where the app's went
+        // the template's value comes back where the app's went, and the states its behaviors
+        // derive win over the property the reset took away
         if self.is_instance(r.node) {
             self.instance_reset(r.node, prop.map(|p| p.0));
+            self.behavior_states(r.node);
         }
         Ok(())
     }

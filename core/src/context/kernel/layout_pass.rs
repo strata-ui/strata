@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 
-use super::Kernel;
+use super::{D, Diagnostic, Kernel, diag};
 use crate::context::events::{Event, Payload};
 use crate::layout;
 use crate::nodes::{IdMap, IdSet, Slot};
+use crate::parser::Record;
 use crate::schema::enums::{event_mask, query_status};
 use crate::schema::{NodeId, NodeType, PropertyInfo, event_type, prop, query_kind};
 
@@ -91,6 +92,23 @@ impl Dirty {
             *n = 0;
         }
     }
+}
+
+/// Queries waiting for layout at most (spec 05.7).
+const MAX_PENDING_QUERIES: usize = 65_536;
+
+/// Whether a query of `kind` waits for the layout of its frame (spec 09.1).
+fn deferred(kind: u32) -> bool {
+    matches!(
+        kind,
+        query_kind::NODE_RECT
+            | query_kind::HIT_TEST
+            | query_kind::SCROLL_STATE
+            | query_kind::A11Y_SNAPSHOT
+            | query_kind::TEXT_HIT_TEST
+            | query_kind::TEXT_CARET_RECT
+            | query_kind::NODE_CONTENT_SIZE
+    )
 }
 
 /// A `QUERY` waiting for the layout of its frame.
@@ -269,6 +287,22 @@ impl Kernel {
         self.layout_dirty.windows.push(id);
     }
 
+    /// `LIMIT_EXCEEDED` when a query would wait for layout while the limit of spec 05.7 is
+    /// reached; queries answered at once always pass.
+    pub(super) fn query_room(&self, r: Record) -> Result<(), Diagnostic> {
+        if !deferred(r.a) || self.layout_queries.len() < MAX_PENDING_QUERIES {
+            return Ok(());
+        }
+        Err(diag(
+            D::LimitExceeded,
+            r.node,
+            format!(
+                "query {}: more than {MAX_PENDING_QUERIES} pending queries",
+                r.b
+            ),
+        ))
+    }
+
     /// Defers a query that needs the layout of this frame; false if `kind` does not.
     pub(super) fn defer_query(
         &mut self,
@@ -278,16 +312,7 @@ impl Kernel {
         at: [f32; 2],
         arg: u32,
     ) -> bool {
-        if !matches!(
-            kind,
-            query_kind::NODE_RECT
-                | query_kind::HIT_TEST
-                | query_kind::SCROLL_STATE
-                | query_kind::A11Y_SNAPSHOT
-                | query_kind::TEXT_HIT_TEST
-                | query_kind::TEXT_CARET_RECT
-                | query_kind::NODE_CONTENT_SIZE
-        ) {
+        if !deferred(kind) {
             return false;
         }
         if self.nodes.slot(NodeId(node)).is_none() {
