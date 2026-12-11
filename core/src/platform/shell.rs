@@ -72,29 +72,15 @@ pub(super) use windows_impl::{
 };
 
 /// Wakes the frame loop; usable from the thread that shows a tray menu.
+#[cfg(target_os = "windows")]
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// Shows or changes tray icon `tray` (no platform code here).
-#[cfg(not(target_os = "windows"))]
-pub(super) fn set_tray(
-    _tray: u32,
-    _spec: &TraySpec,
-    _results: &super::services::Results,
-    _wake: Wake,
-) {
-}
-
-/// Removes tray icon `tray` (no platform code here).
-#[cfg(not(target_os = "windows"))]
-pub(super) fn remove_tray(_tray: u32) {}
+// Elsewhere `services::run` reports tray, badge and recent documents as unsupported, so only
+// the calls of the window and frame loop need stand-ins.
 
 /// Removes every tray icon of this thread (no platform code here).
 #[cfg(not(target_os = "windows"))]
 pub(super) fn clear() {}
-
-/// Adds documents to the system's recent list (no platform code here).
-#[cfg(not(target_os = "windows"))]
-pub(super) fn recent(_paths: &[String]) {}
 
 /// Watches a window for its taskbar button (no platform code here).
 #[cfg(not(target_os = "windows"))]
