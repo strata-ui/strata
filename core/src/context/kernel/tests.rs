@@ -1427,3 +1427,266 @@ fn monitors_are_unsupported_without_a_report() {
         .unwrap();
     assert_eq!((q.a, q.b), (enums::query_status::UNSUPPORTED, 3));
 }
+
+/// The shell operations among the platform operations of `k` since the last look.
+fn shell_ops(k: &mut Kernel) -> Vec<crate::platform::services::ServiceOp> {
+    use crate::platform::services::ServiceOp;
+    k.take_platform_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            WindowOp::Service(
+                s @ (ServiceOp::Tray(..)
+                | ServiceOp::TrayRemove(_)
+                | ServiceOp::Badge(..)
+                | ServiceOp::RecentDocuments(_)),
+            ) => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn trays_reach_the_platform_when_they_change() {
+    use crate::platform::services::ServiceOp;
+    use enums::menu_item_kind;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    b.create(1, nt::TRAY)
+        .set_text(1, prop::TRAY_TOOLTIP, "Strata")
+        .create(2, nt::MENU)
+        .create(3, nt::MENU_ITEM)
+        .set_text(3, prop::ITEM_LABEL, "&Open")
+        .create(4, nt::MENU_ITEM)
+        .set(4, prop::ITEM_KIND, 0, [menu_item_kind::SEPARATOR, 0, 0, 0])
+        .create(5, nt::MENU_ITEM)
+        .set_text(5, prop::ITEM_LABEL, "Quit")
+        .set(5, prop::ITEM_ENABLED, 0, [0, 0, 0, 0])
+        .append(2, 3)
+        .append(2, 4)
+        .append(2, 5)
+        .set(1, prop::TRAY_MENU, 0, [2, 0, 0, 0]);
+    run(&mut k, &b);
+    let ops = shell_ops(&mut k);
+    let [ServiceOp::Tray(1, spec)] = ops.as_slice() else {
+        panic!("one tray operation, got {ops:?}");
+    };
+    assert_eq!(spec.tooltip, "Strata");
+    assert!(spec.visible && spec.icon.is_none());
+    let items: Vec<(u32, &str, bool)> = spec
+        .menu
+        .iter()
+        .map(|e| (e.item, e.label.as_str(), e.enabled))
+        .collect();
+    assert_eq!(
+        items,
+        [(3, "&Open", true), (4, "", true), (5, "Quit", false)]
+    );
+    // nothing changed: nothing goes out
+    run(&mut k, &Buf::new(2));
+    assert!(shell_ops(&mut k).is_empty());
+    // a menu item's label is part of the tray
+    let mut b = Buf::new(3);
+    b.set_text(3, prop::ITEM_LABEL, "Show");
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Tray(1, _)]
+    ));
+    // a click and a menu choice come back as events; a disabled entry stays silent
+    k.platform_event(crate::platform::PlatformEvent::Tray {
+        tray: 1,
+        kind: enums::tray_event_kind::CONTEXT_CLICK,
+        position: [10.0, 20.0],
+    });
+    k.platform_event(crate::platform::PlatformEvent::TrayMenu { tray: 1, item: 3 });
+    k.platform_event(crate::platform::PlatformEvent::TrayMenu { tray: 1, item: 5 });
+    let events = run(&mut k, &Buf::new(4));
+    let seen: Vec<(u16, u32, u32)> = events
+        .iter()
+        .filter(|e| matches!(e.ty, event_type::TRAY_EVENT | event_type::MENU_ACTIVATED))
+        .map(|e| (e.ty, e.node, e.a))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                event_type::TRAY_EVENT,
+                1,
+                enums::tray_event_kind::CONTEXT_CLICK
+            ),
+            (event_type::MENU_ACTIVATED, 3, 0),
+        ]
+    );
+    // a destroyed tray goes away
+    let mut b = Buf::new(5);
+    b.rec(opcode::DESTROY, 0, 1, 0, 0, [0; 4]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::TrayRemove(1)]
+    ));
+}
+
+#[test]
+fn the_badge_and_recent_documents_reach_the_platform() {
+    use crate::platform::services::ServiceOp;
+    let mut k = kernel();
+    let app = NodeId::APP.0;
+    let mut b = Buf::new(1);
+    b.set(app, prop::APP_BADGE_COUNT, 0, [5, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Badge(5, text)] if text.is_empty()
+    ));
+    // a text goes as it is: the platform shortens it
+    let mut b = Buf::new(2);
+    b.set_text(app, prop::APP_BADGE_TEXT, "new!");
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Badge(5, text)] if text == "new!"
+    ));
+    // the same values again: nothing goes out
+    let mut b = Buf::new(3);
+    b.set_text(app, prop::APP_BADGE_TEXT, "new!");
+    run(&mut k, &b);
+    assert!(shell_ops(&mut k).is_empty());
+    // recent documents: the first is the most recent; only absolute local paths, once each
+    let path = |name: &str| {
+        if cfg!(target_os = "windows") {
+            format!(r"C:\docs\{name}")
+        } else {
+            format!("/docs/{name}")
+        }
+    };
+    let (first, second, third) = (path("a.txt"), path("b.txt"), path("c.txt"));
+    let set_recent = |kernel: &mut Kernel, batch: u32, list: &[&str]| {
+        let list = formats::encode_string_list(list);
+        let mut buf = Buf::new(batch);
+        let [o, l] = buf.data(&list);
+        buf.rec(
+            opcode::SET_DATA,
+            prop::APP_RECENT_DOCUMENTS,
+            app,
+            0,
+            0,
+            [o, l, 0, 0],
+        );
+        run(kernel, &buf);
+        shell_ops(kernel)
+    };
+    let ops = set_recent(&mut k, 4, &[&first, "relative.txt", &second, &first]);
+    // the oldest goes first, so the first ends up on top
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [second.clone(), first.clone()]),
+        "{ops:?}"
+    );
+    // b is reopened: it moves to the front and goes out again; a stays where it was
+    let ops = set_recent(&mut k, 5, &[&second, &first]);
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [second.clone()]),
+        "{ops:?}"
+    );
+    // a new one in front
+    let ops = set_recent(&mut k, 6, &[&third, &second, &first]);
+    assert!(
+        matches!(ops.as_slice(), [ServiceOp::RecentDocuments(p)] if *p == [third.clone()]),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn tray_menus_carry_only_commands_back() {
+    use crate::platform::PlatformEvent;
+    use crate::platform::services::ServiceOp;
+    use enums::menu_item_kind;
+    let mut k = kernel();
+    let mut b = Buf::new(1);
+    // tray 1: menu 2 with a header 3, a command 4 and a submenu 5 -> menu 6 with command 7;
+    // menu 8 belongs to no tray, with command 9
+    b.create(1, nt::TRAY)
+        .create(2, nt::MENU)
+        .create(3, nt::MENU_ITEM)
+        .set(3, prop::ITEM_KIND, 0, [menu_item_kind::HEADER, 0, 0, 0])
+        .create(4, nt::MENU_ITEM)
+        .create(5, nt::MENU_ITEM)
+        .set(5, prop::ITEM_KIND, 0, [menu_item_kind::SUBMENU, 0, 0, 0])
+        .set(5, prop::SUBMENU, 0, [6, 0, 0, 0])
+        .create(6, nt::MENU)
+        .create(7, nt::MENU_ITEM)
+        .create(8, nt::MENU)
+        .create(9, nt::MENU_ITEM)
+        .append(2, 3)
+        .append(2, 4)
+        .append(2, 5)
+        .append(6, 7)
+        .append(8, 9)
+        .set(1, prop::TRAY_MENU, 0, [2, 0, 0, 0]);
+    run(&mut k, &b);
+    let ops = shell_ops(&mut k);
+    let [ServiceOp::Tray(1, spec)] = ops.as_slice() else {
+        panic!("{ops:?}");
+    };
+    let sub: Vec<u32> = spec.menu[2].children.iter().map(|e| e.item).collect();
+    assert_eq!(sub, [7]);
+    for item in [3, 4, 5, 7, 9] {
+        k.platform_event(PlatformEvent::TrayMenu { tray: 1, item });
+    }
+    // a menu choice for a tray that is gone, a click on a node that is no tray
+    k.platform_event(PlatformEvent::TrayMenu { tray: 77, item: 4 });
+    k.platform_event(PlatformEvent::Tray {
+        tray: 4,
+        kind: enums::tray_event_kind::CLICK,
+        position: [0.0; 2],
+    });
+    let events = run(&mut k, &Buf::new(2));
+    let chosen: Vec<u32> = events
+        .iter()
+        .filter(|e| e.ty == event_type::MENU_ACTIVATED)
+        .map(|e| e.node)
+        .collect();
+    assert_eq!(chosen, [4, 7]);
+    assert!(!events.iter().any(|e| e.ty == event_type::TRAY_EVENT));
+    // tray_visible changes the tray; a rolled-back batch changes nothing
+    let mut b = Buf::new(3);
+    b.set(1, prop::TRAY_VISIBLE, 0, [0, 0, 0, 0]);
+    run(&mut k, &b);
+    assert!(matches!(
+        shell_ops(&mut k).as_slice(),
+        [ServiceOp::Tray(1, spec)] if !spec.visible
+    ));
+    let mut b = Buf::new(4);
+    b.set_text(1, prop::TRAY_TOOLTIP, "rolled back")
+        .create(20, nt::TRAY)
+        .rec(opcode::DESTROY, 0, 999_999, 0, 0, [0; 4]);
+    b.flags = flags::STRICT;
+    k.apply(&Batch::new(&b.bytes()).unwrap());
+    assert!(shell_ops(&mut k).is_empty());
+}
+
+#[test]
+fn the_dock_menu_is_reported_as_not_offered() {
+    use crate::platform::PlatformInfo;
+    let mut k = Kernel::new(
+        PlatformInfo {
+            platform: enums::platform::WINDOWS,
+            features: 0,
+            monitors: false,
+        },
+        enums::renderer::SOFTWARE,
+    );
+    let mut b = Buf::new(1);
+    b.create(5, nt::MENU)
+        .set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    let events = run(&mut k, &b);
+    assert_eq!(
+        diag_codes(&events),
+        [DiagnosticCode::UnsupportedOnPlatform as u32]
+    );
+    // once
+    let mut b = Buf::new(2);
+    b.set(NodeId::APP.0, prop::APP_DOCK_MENU, 0, [5, 0, 0, 0]);
+    let events = run(&mut k, &b);
+    assert!(diag_codes(&events).is_empty());
+}

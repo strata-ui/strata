@@ -53,10 +53,9 @@ impl Headless {
     }
 
     pub(super) fn embedded() -> Self {
-        Self {
-            embedded: true,
-            ..Self::new()
-        }
+        let mut backend = Self::new();
+        backend.embedded = true;
+        backend
     }
 
     fn run(&mut self, op: WindowOp, out: &mut Vec<PlatformEvent>) {
@@ -160,6 +159,15 @@ impl Headless {
                     out.push(PlatformEvent::StateChanged(id, new_state));
                 }
             }
+        }
+    }
+}
+
+/// An embedded app's tray icons go with its context (spec 17.5).
+impl Drop for Headless {
+    fn drop(&mut self) {
+        if self.embedded {
+            super::shell::clear();
         }
     }
 }

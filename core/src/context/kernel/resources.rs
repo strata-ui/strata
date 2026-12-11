@@ -320,6 +320,8 @@ impl Kernel {
     /// A load finished (spec 05.6 step 4); results of destroyed or replaced resources are
     /// dropped.
     pub fn finish_load(&mut self, done: LoadResult) {
+        // a tray may show this image (spec 17.5)
+        self.shell_touched();
         let Some(entry) = self.resources.entries.get_mut(&done.id) else {
             return;
         };
@@ -506,6 +508,14 @@ impl Kernel {
     pub(super) fn keyframes_of(&self, id: u32) -> Option<&resource::Keyframes> {
         match &self.resources.entries.get(&id)?.state {
             State::Ready(Loaded::Keyframes(k)) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// The ready image of resource `id`, if it is one.
+    pub(super) fn resource_image(&self, id: u32) -> Option<&Image> {
+        match &self.resources.entries.get(&id)?.state {
+            State::Ready(Loaded::Image(img, _)) => Some(img),
             _ => None,
         }
     }

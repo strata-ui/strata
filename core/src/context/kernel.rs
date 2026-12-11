@@ -197,6 +197,8 @@ pub struct Kernel {
     renderer: u32,
     /// Drag and drop (spec 13.5).
     dnd: dnd::Dnd,
+    /// Trays, badge and recent documents as the platform knows them (spec 17.5).
+    shell: shell::Shell,
     /// The displays the platform reported last (spec 09.3 `monitors`).
     monitors: Option<Vec<crate::platform::monitors::Monitor>>,
     /// `monitors` queries waiting for the platform's first report.
@@ -286,6 +288,7 @@ impl Kernel {
             info,
             renderer,
             dnd: dnd::Dnd::default(),
+            shell: shell::Shell::default(),
             monitors: None,
             monitor_waiting: Vec::new(),
             windows: BTreeMap::new(),
@@ -563,6 +566,10 @@ impl Kernel {
         for (index, record) in batch.records().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let before = self.rec.on && self.record_is_secret(record);
+            // spec 17.5: what the shell shows is looked at again after this batch
+            if self.shell_concerns(record.opcode, record.node) {
+                self.shell_touched();
+            }
             if let Err(d) = self.command(batch, record, &mut st, index) {
                 self.report(&mut st, index, record.opcode, &d);
             } else if lint_pass::changes_node(record.opcode) {
@@ -623,6 +630,7 @@ impl Kernel {
             self.push_diag(&st, 0, 0, &d);
         }
         self.sync_windows();
+        self.sync_shell();
         if header.flags & flags::QUIET == 0 || st.errors > 0 {
             let mut e = Event::new(event_type::BATCH_APPLIED);
             e.a = st.batch_id;
@@ -829,6 +837,9 @@ impl Kernel {
         self.store.clear(slot);
         if let Some(s) = self.states.get_mut(slot.index()) {
             *s = StateMask::BASE;
+        }
+        if node_type == NodeType::Tray {
+            self.shell_tray_created(id.0);
         }
         if node_type == NodeType::Window {
             self.windows.insert(id.0, windows::WindowModel::default());
@@ -1443,6 +1454,7 @@ pub(super) mod resources;
 mod scroll;
 mod scroll_input;
 mod services;
+mod shell;
 mod text_pass;
 mod theme;
 mod titlebar;
