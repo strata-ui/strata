@@ -7,16 +7,17 @@ Scope: organisation-wide.
 
 ## Test kinds
 
-| Kind                   | Where                                                   | Checks                                                     |
-| ---------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
-| Unit                   | next to the code: `#[cfg(test)]`, `tests/`, `*.test.ts` | one module, including its error paths                      |
-| Conformance            | `conformance/<part>/`, parts as in spec 27.1            | language-neutral behavior of the core and of every binding |
-| Layout                 | `conformance/layout/`                                   | node rectangles against the browser reference (spec 27.1)  |
-| Render                 | `conformance/render/`                                   | images: CPU bit-exact, GPU within tolerance (spec 27.1)    |
-| Interaction            | `conformance/interaction/`                              | headless input scripts: focus, keyboard, text input        |
-| Fuzzing                | `fuzz/` per crate                                       | see [security.md](security.md#untrusted-input)             |
-| Benchmarks             | `bench/`                                                | see [performance.md](performance.md#measuring)             |
-| Manual platform checks | checklist in spec 27.3                                  | see [below](#manual-hardware-verification)                 |
+| Kind                   | Where                                                   | Checks                                                              |
+| ---------------------- | ------------------------------------------------------- | ------------------------------------------------------------------- |
+| Unit                   | next to the code: `#[cfg(test)]`, `tests/`, `*.test.ts` | one module, including its error paths                               |
+| Conformance            | `conformance/<part>/`, parts as in spec 27.1            | language-neutral behavior of the core and of every binding          |
+| Layout                 | `conformance/layout/`                                   | node rectangles against the browser reference (spec 27.1)           |
+| Render                 | `conformance/render/`                                   | images: CPU bit-exact, GPU within tolerance (spec 27.1)             |
+| Interaction            | `conformance/interaction/`                              | headless input scripts: focus, keyboard, text input                 |
+| Recording              | `conformance/record/`                                   | `.strec` content, redaction and replay (spec 27.4, 27.5); core only |
+| Fuzzing                | `fuzz/` per crate                                       | see [security.md](security.md#untrusted-input)                      |
+| Benchmarks             | `bench/`                                                | see [performance.md](performance.md#measuring)                      |
+| Manual platform checks | checklist in spec 27.3                                  | see [below](#manual-hardware-verification)                          |
 
 ## Rules
 
