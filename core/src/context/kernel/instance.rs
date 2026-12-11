@@ -55,6 +55,8 @@ pub(super) struct Instance {
     resolved: Option<(usize, String)>,
     /// Parameters the app set before the template was registered, by ID (spec 06).
     pending: Vec<(u16, Value)>,
+    /// The names of the parameters the app set: a hot reload keeps only these (spec 27.4).
+    app_params: Vec<String>,
 }
 
 /// The instances of a kernel.
@@ -315,6 +317,7 @@ impl Kernel {
                 last_state: u32::MAX,
                 resolved: None,
                 pending: Vec::new(),
+                app_params: Vec::new(),
             },
         );
         if let Some(file) = self.template_file(r.a) {
@@ -333,6 +336,134 @@ impl Kernel {
             *s = StateMask::BASE;
         }
         Ok(slot)
+    }
+
+    /// A template resource loaded again (hot reload, spec 27.4): every instance the app
+    /// created from it is built again with its parameters and the app's children.
+    pub(super) fn instances_rebuild(&mut self, resource: u32) {
+        let Some(file) = self.template_file(resource) else {
+            return;
+        };
+        let mut ids: Vec<u32> = self
+            .instances
+            .map
+            .iter()
+            .filter(|(id, i)| i.resource == resource && i.file.is_some() && !is_internal(**id))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        for id in ids {
+            self.instance_unbuild(id, &file);
+            self.build_instance(id, &file);
+        }
+    }
+
+    /// Takes an instance apart for a new build: the app's children go back to the instance
+    /// (with their slot index), the template's nodes and what it set are removed, and the
+    /// parameters wait for the build by ID.
+    fn instance_unbuild(&mut self, id: u32, new_file: &TemplateFile) {
+        let Some(inst) = self.instances.map.get(&id) else {
+            return;
+        };
+        let (Some(file), Some(slot)) = (inst.file.clone(), self.nodes.slot(NodeId(id))) else {
+            return;
+        };
+        let Some(t) = template_of(&file, inst.name.as_deref()) else {
+            return;
+        };
+        let new = template_of(new_file, inst.name.as_deref());
+        // only what the app set comes along, by name and only where the type stayed (the IDs
+        // may shift; a default the file changes takes effect)
+        let pending: Vec<(u16, Value)> = t
+            .params
+            .iter()
+            .zip(&inst.params)
+            .filter(|(p, _)| inst.app_params.contains(&p.name))
+            .filter_map(|(p, v)| {
+                let target = new?
+                    .params
+                    .iter()
+                    .find(|n| n.name == p.name && n.ty == p.ty)?;
+                match v {
+                    Fixed::Words(w) => Some((target.id, Value::Fixed(*w))),
+                    Fixed::Bytes(b) => Some((target.id, Value::Data(Arc::from(b.as_slice())))),
+                    Fixed::Token(_) => None,
+                }
+            })
+            .collect();
+        let new_slots = new.map_or(0, |n| n.slots.len());
+        let slots = inst.slots.clone();
+        // what the template set on the instance, behaviors' defaults included
+        let mut own: Vec<u16> = inst.applied.first().cloned().unwrap_or_default();
+        own.extend([
+            prop::FOCUSABLE,
+            prop::TAB_INDEX,
+            prop::ACTIVATABLE,
+            prop::FOCUS_SCOPE,
+            prop::WINDOW_ROLE,
+        ]);
+        let app_props = inst.app_props.clone();
+        if slots.len() > new_slots {
+            self.instance_diag(
+                D::TemplateError,
+                id,
+                format!(
+                    "node {id}: the reloaded template has {new_slots} slots; children of the \
+                     others stay hidden"
+                ),
+            );
+        }
+        // the app's children come back to the instance, their slot index kept
+        for (k, holder) in slots.iter().enumerate() {
+            let Some(holder) = self.nodes.slot(NodeId(*holder)) else {
+                continue;
+            };
+            let kids: Vec<Slot> = self.nodes.children(holder).collect();
+            for child in kids {
+                if self
+                    .nodes
+                    .append(slot, child, u32::try_from(k).unwrap_or(0))
+                    .is_ok()
+                {
+                    self.layout_touch(child, None);
+                }
+            }
+        }
+        // the template's nodes go, overlays included
+        let internal: Vec<Slot> = self
+            .nodes
+            .children(slot)
+            .filter(|c| is_internal(self.nodes.id(*c).0))
+            .collect();
+        for c in internal {
+            let gone = self.nodes.destroy(c);
+            self.forget(&gone);
+        }
+        for o in self.instances.overlays_of.remove(&id).unwrap_or_default() {
+            self.instances.overlays.remove(&o);
+            if let Some(s) = self.nodes.slot(NodeId(o)) {
+                self.overlay_destroying(o);
+                let gone = self.nodes.destroy(s);
+                self.forget(&gone);
+            }
+        }
+        // what the old template set on the instance itself, unless the app set it
+        for p in own.into_iter().filter(|p| !app_props.contains(p)) {
+            self.store.reset(slot, Some(PropertyId(p)), None);
+        }
+        self.layout_rechild(Some(slot));
+        self.layout_touch(slot, None);
+        if let Some(inst) = self.instances.map.get_mut(&id) {
+            inst.file = None;
+            inst.nodes.clear();
+            inst.slots.clear();
+            inst.params.clear();
+            inst.applied.clear();
+            inst.last_state = u32::MAX;
+            inst.resolved = None;
+            inst.pending = pending;
+            inst.app_params.clear();
+        }
     }
 
     /// A template resource was registered: its waiting instances are built.
@@ -526,6 +657,7 @@ impl Kernel {
                     last_state: u32::MAX,
                     resolved: None,
                     pending: Vec::new(),
+                    app_params: Vec::new(),
                 },
             );
             self.build_instance(node, file);
@@ -797,6 +929,9 @@ impl Kernel {
         };
         if let Some(slot) = inst.params.get_mut(i) {
             *slot = fixed;
+        }
+        if !inst.app_params.contains(&p.name) {
+            inst.app_params.push(p.name.clone());
         }
         // spec 21.5: the app's own focus or selection is where the next Shift range starts
         if matches!(p.name.as_str(), "focused_row" | "selection")

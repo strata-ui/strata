@@ -40,6 +40,8 @@ pub struct LoadJob {
     pub source: Source,
     /// Keep the bytes read for a recording (spec 27.5 entry kind 4).
     pub keep_bytes: bool,
+    /// A hot reload (spec 27.4), which a recording does not keep.
+    pub reload: bool,
 }
 
 /// What the loader reports back.
@@ -72,6 +74,10 @@ pub(super) struct Entry {
     write_format: Option<u32>,
     /// Created without data or from pixel data, so writes are allowed (spec 06.4).
     writable: bool,
+    /// Enum `ResourceKind`.
+    kind: u32,
+    /// The path or URL it was loaded from, for hot reload (spec 27.4).
+    path: Option<Source>,
 }
 
 /// Resource bookkeeping of a kernel.
@@ -83,6 +89,10 @@ pub(super) struct Resources {
     /// Nodes that show a resource in `image`, and the resource each node shows.
     users: HashMap<u32, HashSet<u32>>,
     user_of: HashMap<u32, u32>,
+    /// Hot reload is on (debug mode, spec 27.4).
+    hot: bool,
+    /// Resources loading again after a change on disk: a failure keeps the old content.
+    reloading: HashSet<u32>,
 }
 
 impl Kernel {
@@ -146,6 +156,10 @@ impl Kernel {
         };
         self.resources.next_generation += 1;
         let generation = self.resources.next_generation;
+        let path = match &source {
+            Source::Path(_) | Source::Url(_) => Some(source.clone()),
+            Source::Bytes(_) => None,
+        };
         self.resources.entries.insert(
             r.node,
             Entry {
@@ -153,6 +167,8 @@ impl Kernel {
                 state: State::Loading,
                 write_format: None,
                 writable,
+                kind: r.a,
+                path,
             },
         );
         // an image without data waits for RESOURCE_WRITE
@@ -163,6 +179,7 @@ impl Kernel {
                 kind: r.a,
                 source,
                 keep_bytes: false,
+                reload: false,
             });
         }
         Ok(())
@@ -170,6 +187,8 @@ impl Kernel {
 
     /// `RESOURCE_DESTROY` (spec 05.6 step 5).
     pub(super) fn resource_destroy(&mut self, r: Record) -> Result<(), Diagnostic> {
+        // a reload in flight belongs to this resource, not to one created with its ID later
+        self.resources.reloading.remove(&r.node);
         let Some(entry) = self.resources.entries.remove(&r.node) else {
             return Err(diag(
                 D::UnknownResource,
@@ -346,14 +365,63 @@ impl Kernel {
                     entry.state = State::Ready(loaded);
                 }
                 self.events.push(e);
-                // instances created while it loaded are built now (spec 06)
-                if template {
+                let reloaded = self.resources.reloading.remove(&done.id);
+                // instances created while it loaded are built now (spec 06); after a hot
+                // reload every instance is built again with its parameters (spec 27.4)
+                if template && reloaded {
+                    self.instances_rebuild(done.id);
+                } else if template {
                     self.template_registered(done.id);
                 }
                 self.resource_changed(done.id);
             }
             Err(err) => self.load_failed(done.id, err),
         }
+    }
+
+    /// Turns hot reload on (debug mode, spec 27.4).
+    pub fn set_hot_reload(&mut self, on: bool) {
+        self.resources.hot = on;
+    }
+
+    /// Templates and styles loaded by path or URL, which hot reload watches (spec 27.4).
+    #[must_use]
+    pub fn watched_resources(&self) -> Vec<(u32, Source)> {
+        if !self.resources.hot {
+            return Vec::new();
+        }
+        let mut out: Vec<(u32, Source)> = self
+            .resources
+            .entries
+            .iter()
+            .filter(|(_, e)| matches!(e.kind, resource_kind::TEMPLATE | resource_kind::STYLE))
+            .filter(|(_, e)| matches!(e.state, State::Ready(_)))
+            .filter_map(|(id, e)| Some((*id, e.path.clone()?)))
+            .collect();
+        out.sort_by_key(|(id, _)| *id);
+        out
+    }
+
+    /// The file of a watched resource changed: it loads again (spec 27.4).
+    pub fn reload_resource(&mut self, id: u32) {
+        self.resources.next_generation += 1;
+        let generation = self.resources.next_generation;
+        let Some(entry) = self.resources.entries.get_mut(&id) else {
+            return;
+        };
+        let Some(source) = entry.path.clone() else {
+            return;
+        };
+        entry.generation = generation;
+        self.resources.reloading.insert(id);
+        self.resources.jobs.push(LoadJob {
+            id,
+            generation,
+            kind: entry.kind,
+            source,
+            keep_bytes: false,
+            reload: true,
+        });
     }
 
     /// Whether resource `id` exists.
@@ -387,6 +455,19 @@ impl Kernel {
 
     /// `RESOURCE_FAILED` (spec 05.6 step 4).
     fn load_failed(&mut self, id: u32, err: LoadError) {
+        // spec 27.4: a file saved half-way through an edit keeps what was loaded before
+        if self.resources.reloading.remove(&id) {
+            let message = match err {
+                LoadError::Decode(m) | LoadError::Template(m) | LoadError::Unsupported(m) => m,
+                LoadError::Limit => "resource larger than spec 05.7 allows".to_owned(),
+            };
+            self.push_load_diag(&diag(
+                D::ResourceDecodeFailed,
+                id,
+                format!("resource {id}: reload failed, the previous content stays: {message}"),
+            ));
+            return;
+        }
         if let Some(entry) = self.resources.entries.get_mut(&id) {
             entry.state = State::Failed;
         }

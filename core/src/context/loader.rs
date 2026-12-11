@@ -86,11 +86,15 @@ fn file_url(url: &str) -> Option<PathBuf> {
     }))
 }
 
-/// Reads the data of a resource. Native contexts support files and `file:` URLs; the core
-/// opens no network connection (rule N7), so UNC paths and remote hosts are refused.
-fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
+/// The local file a path or URL source names, relative to `root` unless absolute; network
+/// paths are refused (rule N7).
+///
+/// # Errors
+///
+/// `Unsupported` for URLs other than `file:`, network paths and data sources.
+pub(super) fn file_of(root: Option<&Path>, source: &Source) -> Result<PathBuf, LoadError> {
     let path = match source {
-        Source::Bytes(bytes) => return Ok(Arc::clone(bytes)),
+        Source::Bytes(_) => return Err(LoadError::Unsupported("data has no file".into())),
         Source::Path(p) => PathBuf::from(p),
         Source::Url(url) => file_url(url).ok_or_else(|| {
             LoadError::Unsupported(format!("only local file: URLs are supported, not {url}"))
@@ -106,6 +110,16 @@ fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
             "{text}: network paths are not loaded (rule N7)"
         )));
     }
+    Ok(path)
+}
+
+/// Reads the data of a resource. Native contexts support files and `file:` URLs; the core
+/// opens no network connection (rule N7), so UNC paths and remote hosts are refused.
+fn read(root: Option<&Path>, source: &Source) -> Result<Arc<[u8]>, LoadError> {
+    let path = match source {
+        Source::Bytes(bytes) => return Ok(Arc::clone(bytes)),
+        _ => file_of(root, source)?,
+    };
     let fail = |e: std::io::Error| LoadError::Decode(format!("{}: {e}", path.display()));
     let file = std::fs::File::open(&path).map_err(fail)?;
     // devices and pipes (/dev/zero, CON) never end; only regular files are read
@@ -163,6 +177,18 @@ fn run(root: Option<&Path>, job: &LoadJob) -> LoadResult {
 }
 
 impl Loader {
+    /// The modification time of the file `source` names (hot reload, spec 27.4); `None`
+    /// for data, the core's own resources and files that cannot be read.
+    pub(super) fn modified(&self, source: &Source) -> Option<std::time::SystemTime> {
+        if let Source::Path(p) = source
+            && resource::template::is_native_path(p)
+        {
+            return None;
+        }
+        let path = file_of(self.root.as_deref(), source).ok()?;
+        std::fs::metadata(path).ok()?.modified().ok()
+    }
+
     /// A loader; `threaded` decodes on a background thread.
     pub(super) fn new(root: Option<PathBuf>, threaded: bool, waker: Waker) -> Self {
         let worker = threaded
@@ -298,6 +324,7 @@ mod tests {
                     kind: resource_kind::IMAGE,
                     source: Source::Path("one.png".into()),
                     keep_bytes: false,
+                    reload: false,
                 },
                 LoadJob {
                     id: 2,
@@ -305,6 +332,7 @@ mod tests {
                     kind: resource_kind::IMAGE,
                     source: Source::Url("https://example.invalid/x.png".into()),
                     keep_bytes: false,
+                    reload: false,
                 },
             ],
             &mut now,

@@ -36,6 +36,18 @@ pub mod init_flags {
     pub const WEB_DOM: u32 = 1 << 4;
 }
 
+/// How often hot reload looks at the watched files.
+const WATCH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Hot reload's view of the watched files (spec 27.4).
+#[derive(Debug, Default)]
+struct Watch {
+    /// The next look; `None` before the first.
+    next: Option<Instant>,
+    /// The modification time last seen per resource.
+    seen: std::collections::HashMap<u32, Option<std::time::SystemTime>>,
+}
+
 /// Smallest event buffer `frame` accepts (spec 02.2).
 pub const MIN_EVENT_BUFFER: usize = 4096;
 
@@ -145,6 +157,8 @@ struct Shared {
     timing: AtomicBool,
     /// The time of each stage of the current frame, for the performance overlay.
     stage_times: Mutex<Vec<(String, f32)>>,
+    /// Hot reload (spec 27.4): when to look at the files next, and their last change.
+    watch: Mutex<Watch>,
     /// The agent endpoint while `agent_access` allows it (spec 18.7).
     #[cfg(not(target_family = "wasm"))]
     endpoint: Mutex<Option<platform::agent::Endpoint>>,
@@ -252,6 +266,8 @@ impl Context {
         let mut kernel = Kernel::new(backend.info(), renderer);
         // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
+        // spec 27.4: in debug mode templates and styles loaded by path reload on change
+        kernel.set_hot_reload(config.flags & init_flags::DEBUG != 0);
         // spec 27.4: STRATA_INSPECT=1 opens the Inspector
         // only with windows of its own: headless and embedded contexts show none
         let native = config.flags & (init_flags::HEADLESS | init_flags::EMBEDDED) == 0;
@@ -275,6 +291,7 @@ impl Context {
             tracing: AtomicBool::new(tracer.is_some()),
             timing: AtomicBool::new(false),
             stage_times: Mutex::default(),
+            watch: Mutex::default(),
             #[cfg(not(target_family = "wasm"))]
             endpoint: Mutex::new(None),
             names: (config.app_id.clone(), config.app_name.clone()),
@@ -362,6 +379,8 @@ impl Context {
             }
             #[cfg(not(target_family = "wasm"))]
             self.serve_agents(&mut kernel);
+            #[cfg(not(target_family = "wasm"))]
+            self.poll_reloads(&mut kernel, false);
             let timing = kernel.wants_stage_times();
             if timing && !self.shared.timing.swap(true, Ordering::Relaxed) {
                 // the overlay starts again: no times from an earlier run
@@ -378,7 +397,8 @@ impl Context {
             let mut jobs = kernel.take_load_jobs();
             if self.recording() {
                 for job in &mut jobs {
-                    job.keep_bytes = true;
+                    // a hot reload is a debugging aid, not part of what the app did
+                    job.keep_bytes = !job.reload;
                 }
             }
             self.shared.loader.start(jobs, &mut done);
@@ -387,6 +407,11 @@ impl Context {
             for result in done {
                 self.record_resource(&result);
                 kernel.finish_load(result);
+            }
+            // spec 27.4: a file is watched from the time it was read, not from the next look
+            #[cfg(not(target_family = "wasm"))]
+            if loaded > 0 {
+                self.seed_watch(&kernel);
             }
             drop(kernel);
             // applying and the loads that finished: nothing to show when both were empty
@@ -476,6 +501,12 @@ impl Context {
             } else {
                 wait
             };
+            // spec 27.4: watched files are looked at while the app idles too
+            let wait = if self.watching() {
+                Some(wait.map_or(WATCH_INTERVAL, |w| w.min(WATCH_INTERVAL)))
+            } else {
+                wait
+            };
             backend.pump(wait, &mut reports);
             self.report(&mut reports)?;
         }
@@ -551,6 +582,72 @@ impl Context {
                 endpoint.send(connection, kernel::tree_changed());
             }
         }
+    }
+
+    /// Whether hot reload watches files (the loop then wakes to look at them).
+    fn watching(&self) -> bool {
+        !self
+            .shared
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .seen
+            .is_empty()
+    }
+
+    /// Notes the modification time of watched resources not looked at yet.
+    #[cfg(not(target_family = "wasm"))]
+    fn seed_watch(&self, kernel: &Kernel) {
+        let watched = kernel.watched_resources();
+        if watched.is_empty() {
+            return;
+        }
+        let mut watch = self
+            .shared
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (id, source) in watched {
+            watch
+                .seen
+                .entry(id)
+                .or_insert_with(|| self.shared.loader.modified(&source));
+        }
+    }
+
+    /// Hot reload (spec 27.4): every half second, or now with `force`, the files of the
+    /// watched templates and styles are looked at; a changed one loads again.
+    #[cfg(not(target_family = "wasm"))]
+    fn poll_reloads(&self, kernel: &mut Kernel, force: bool) {
+        let watched = kernel.watched_resources();
+        let mut watch = self
+            .shared
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if watched.is_empty() {
+            watch.seen.clear();
+            return;
+        }
+        let now = Instant::now();
+        if !force && watch.next.is_some_and(|n| now < n) {
+            return;
+        }
+        watch.next = Some(now + WATCH_INTERVAL);
+        let mut seen = std::collections::HashMap::new();
+        for (id, source) in watched {
+            let modified = self.shared.loader.modified(&source);
+            // the first look only notes the time
+            if watch
+                .seen
+                .get(&id)
+                .is_some_and(|before| *before != modified)
+            {
+                kernel.reload_resource(id);
+            }
+            seen.insert(id, modified);
+        }
+        watch.seen = seen;
     }
 
     /// The start of a stage, only while a trace runs or the performance overlay is on: no
