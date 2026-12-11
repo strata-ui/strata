@@ -1,0 +1,17 @@
+[package]
+name = "strata-tokens"
+description = "strata-tokens (spec 27.4): converts Figma variables (JSON export) into style.kdl tokens and back."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# the style parser of the core, so export reads style.kdl exactly as the core does
+strata-core = { path = "../../core" }
+# the Figma variables JSON
+serde_json.workspace = true
+
+[lints]
+workspace = true
