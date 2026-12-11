@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod clipboard;
 mod headless;
+pub mod services;
 mod thread_bound;
 
 // Not under Miri: softbuffer's X11 loader (tiny-xlib) runs a load-time constructor that calls
@@ -171,6 +172,8 @@ pub enum WindowOp {
     Attach(u32, u32, u64, u64),
     /// An embedded window leaves its host surface.
     Detach(u32),
+    /// A platform service (spec 17.5).
+    Service(services::ServiceOp),
 }
 
 /// An action assistive technology requests on a node (spec 18.3).
@@ -211,6 +214,17 @@ pub enum PlatformEvent {
     Ime(u32, ImeReport),
     /// Assistive technology asks for an action on a node of the window.
     A11yAction(u32, u32, A11yRequest),
+    /// A `FILE_DIALOG` or `MESSAGE_BOX` ended (spec 08 `DIALOG_RESULT`).
+    DialogResult {
+        /// The app's request ID.
+        request: u32,
+        /// Enum `QueryStatus`.
+        status: u32,
+        /// The chosen button of a message box.
+        button: u32,
+        /// The chosen paths of a file dialog.
+        paths: Vec<String>,
+    },
 }
 
 /// What the IME reports.

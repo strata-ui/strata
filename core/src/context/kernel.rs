@@ -162,6 +162,8 @@ pub struct Kernel {
     events: EventQueue,
     debug_flags: u32,
     debug: debug_pass::DebugState,
+    /// Request IDs of the dialogs open (spec 06.9).
+    dialogs: Vec<u32>,
     inspector: inspector::Inspector,
     lints: lint_pass::Lints,
     clock_ms: f64,
@@ -245,6 +247,7 @@ impl Kernel {
             events: EventQueue::default(),
             debug_flags: 0,
             debug: debug_pass::DebugState::default(),
+            dialogs: Vec::new(),
             inspector: inspector::Inspector::default(),
             lints: lint_pass::Lints::default(),
             clock_ms: 0.0,
@@ -508,6 +511,7 @@ impl Kernel {
                         self.menus.clone(),
                         self.lints.clone(),
                         self.debug_flags,
+                        self.dialogs.clone(),
                     ),
                 ),
             )
@@ -565,6 +569,7 @@ impl Kernel {
             self.menus = queries.10.2;
             self.lints = queries.10.3;
             self.debug_flags = queries.10.4;
+            self.dialogs = queries.10.5;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -693,6 +698,28 @@ impl Kernel {
             opcode::INPUT_REPLACE => self.input_replace(batch, r),
             opcode::CLIPBOARD_WRITE => self.clipboard_write(batch, r),
             opcode::SHOW_CONTEXT_MENU => self.show_context_menu(r),
+            // spec 06.9, 17.5: platform services
+            opcode::BLUR => self.blur_command(r),
+            opcode::OPEN_URI => self.open_uri(batch, r),
+            opcode::REVEAL_IN_FILE_MANAGER => self.reveal(batch, r),
+            opcode::TASKBAR_PROGRESS | opcode::MESSAGE_BOX | opcode::FILE_DIALOG => {
+                let info = match r.opcode {
+                    opcode::TASKBAR_PROGRESS => self.taskbar_progress(r)?,
+                    opcode::MESSAGE_BOX => self.message_box(batch, r)?,
+                    _ => self.file_dialog(batch, r)?,
+                };
+                // spec 06.9: a service this platform lacks is an info diagnostic
+                if let Some(d) = info {
+                    self.report(st, index, r.opcode, &d);
+                }
+                Ok(())
+            }
+            opcode::NOTIFY | opcode::NOTIFY_WITHDRAW | opcode::HAPTIC => {
+                let name = opcode::name(r.opcode).unwrap_or("service");
+                let d = Self::service_unsupported(&r, name);
+                self.report(st, index, r.opcode, &d);
+                Ok(())
+            }
             op => match opcode::name(op) {
                 Some(name) => {
                     let d = diag(
@@ -1340,6 +1367,7 @@ mod render_pass;
 pub(super) mod resources;
 mod scroll;
 mod scroll_input;
+mod services;
 mod text_pass;
 mod theme;
 mod titlebar;

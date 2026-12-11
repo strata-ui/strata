@@ -1,0 +1,256 @@
+{
+  "id": "kernel/services",
+  "spec": "06-commands.md#69-platform-services",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "FOCUS",
+          "node": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_state",
+          "request": 1
+        },
+        {
+          "op": "RAW",
+          "opcode": 65,
+          "node": 2,
+          "a": 0,
+          "b": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_state",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 101,
+          "node": 1,
+          "a": 0,
+          "b": 77,
+          "data_hex": "28000000050000003000000016000000000000000000000000000000000000000000000000000000536176653f0000004368616e67657320617265206e6f742073617665642e0000"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "68747470733a2f2f7374726174612e646576"
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "433a5c746f6f6c735c72756e2e657865"
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "66696c653a2f2f2f433a2f746f6f6c732f72756e2e657865"
+        },
+        {
+          "op": "RAW",
+          "opcode": 100,
+          "node": 1,
+          "a": 9,
+          "b": 78,
+          "data_hex": "28000000050000003000000016000000000000000000000000000000000000000000000000000000536176653f0000004368616e67657320617265206e6f742073617665642e0000"
+        },
+        {
+          "op": "RAW",
+          "opcode": 97,
+          "node": 5,
+          "a": 0,
+          "b": 0
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "4a6176615363726970743a616c657274283129"
+        },
+        {
+          "op": "RAW",
+          "opcode": 102,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "646174613a746578742f68746d6c2c78"
+        },
+        {
+          "op": "RAW",
+          "opcode": 103,
+          "node": 0,
+          "a": 0,
+          "b": 0,
+          "data_hex": "6e6f7465732f726561646d652e747874"
+        },
+        {
+          "op": "RAW",
+          "opcode": 99,
+          "node": 0,
+          "a": 1,
+          "b": 0
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 1,
+      "v": [
+        {
+          "u32": 1028
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 2,
+      "v": [
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 1,
+      "a": 0,
+      "code": "UNSUPPORTED_ON_PLATFORM"
+    },
+    {
+      "type": "DIALOG_RESULT",
+      "a": 2,
+      "b": 77
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 1,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 3,
+      "node": 1,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 4,
+      "node": 5,
+      "code": "UNSUPPORTED_ON_PLATFORM"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 5,
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 6,
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 7,
+      "code": "INVALID_VALUE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "a": 8,
+      "code": "WRONG_NODE_TYPE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 4,
+      "b": 6
+    }
+  ]
+}

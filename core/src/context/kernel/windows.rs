@@ -397,6 +397,15 @@ impl Kernel {
                 }
                 return;
             }
+            PlatformEvent::DialogResult {
+                request,
+                status,
+                button,
+                paths,
+            } => {
+                self.dialog_result(request, status, button, &paths);
+                return;
+            }
             other => other,
         };
         if let PlatformEvent::Pointer(window, p) = ev {
@@ -455,7 +464,8 @@ impl Kernel {
             | PlatformEvent::Key(..)
             | PlatformEvent::Text(..)
             | PlatformEvent::Ime(..)
-            | PlatformEvent::A11yAction(..) => {
+            | PlatformEvent::A11yAction(..)
+            | PlatformEvent::DialogResult { .. } => {
                 return;
             }
         };
