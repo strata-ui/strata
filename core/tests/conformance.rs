@@ -1139,24 +1139,30 @@ fn record() {
             "{id}: every test names its spec section (spec 27.1)"
         );
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
         let file = std::env::temp_dir().join(format!(
-            "strata-conformance-{}-{stem}.strec",
+            "strata-conformance-{}-{nanos}-{stem}.strec",
             std::process::id()
         ));
+        // a file left by an earlier run must not pass for this one's recording
+        let _ = std::fs::remove_file(&file);
         let child = std::process::Command::new(&exe)
             .args(["record_session", "--exact", "--ignored", "--test-threads=1"])
             .env("STRATA_RECORD", &file)
             .env(RECORD_CASE, &path)
             .output()
             .unwrap();
+        // read and remove before any assert, so no failure leaves the file behind
+        let bytes = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
         assert!(
             child.status.success(),
             "{id}: the recorded session failed: {}{}",
             String::from_utf8_lossy(&child.stdout),
             String::from_utf8_lossy(&child.stderr)
         );
-        let bytes = std::fs::read(&file);
-        let _ = std::fs::remove_file(&file);
         let bytes = bytes.unwrap_or_else(|e| panic!("{id}: no recording at {file:?}: {e}"));
         check_recording(id, &case, &bytes);
     }
@@ -1260,20 +1266,35 @@ fn check_recording(id: &str, case: &Json, bytes: &[u8]) {
             "{id}: {secret:?} is in the recording"
         );
     }
-    // kind 2: every batch as applied, verbatim unless it carries a secret
+    // what must stay (visible contents next to a password)
+    for kept in case["record"]["present"].as_array().into_iter().flatten() {
+        let kept = kept.as_str().unwrap();
+        assert!(
+            contains(bytes, kept.as_bytes()),
+            "{id}: {kept:?} is not in the recording"
+        );
+    }
+    // kind 2: every batch as applied, byte for byte, with only the secrets masked
     let batches = case["batches"].as_array().unwrap();
     let commands = of(2);
     assert_eq!(commands.len(), batches.len(), "{id}: command entries");
     let mut redacted = false;
     for (i, (got, batch)) in commands.iter().zip(batches).enumerate() {
-        let sent = encode(batch);
-        assert_eq!(got.len(), sent.len(), "{id}: command entry {i} length");
-        if secrets.iter().any(|s| contains(&sent, s.as_bytes())) {
-            redacted = true;
-            assert_eq!(got[..32], sent[..32], "{id}: command entry {i} header");
-        } else {
-            assert_eq!(*got, sent, "{id}: command entry {i}");
+        let mut expected = encode(batch);
+        for secret in &secrets {
+            let secret = secret.as_bytes();
+            let mut at = 0;
+            while let Some(found) = expected[at..]
+                .windows(secret.len())
+                .position(|w| w == secret)
+            {
+                redacted = true;
+                let start = at + found;
+                expected[start..start + secret.len()].fill(b'*');
+                at = start + secret.len();
+            }
         }
+        assert_eq!(*got, expected, "{id}: command entry {i}");
     }
     assert_eq!(
         redacted,

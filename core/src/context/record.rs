@@ -46,7 +46,7 @@ pub(super) struct Recorder {
 impl Recorder {
     /// Opens `path` and writes the header; `None` if it cannot be created (the app runs on
     /// without a recording).
-    pub(super) fn create(path: &str) -> Option<Self> {
+    pub(super) fn create(path: &std::path::Path) -> Option<Self> {
         let mut out = BufWriter::new(File::create(path).ok()?);
         let unix_us = SystemTime::now()
             .duration_since(UNIX_EPOCH)

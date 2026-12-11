@@ -548,10 +548,9 @@ mod tests;
 /// Starts a recording when `STRATA_RECORD` names a file (spec 27.4) and writes the
 /// configuration as its first entry.
 fn start_recording(config: &Config) -> Option<record::Recorder> {
-    let path = std::env::var("STRATA_RECORD")
-        .ok()
-        .filter(|p| !p.is_empty())?;
-    let mut recorder = record::Recorder::create(&path)?;
+    // var_os: a path that is not UTF-8 (a non-UTF-8 TMPDIR on Unix) still records
+    let path = std::env::var_os("STRATA_RECORD").filter(|p| !p.is_empty())?;
+    let mut recorder = record::Recorder::create(std::path::Path::new(&path))?;
     let text = |value: Option<&str>| value.map_or_else(|| "null".to_owned(), json_string);
     let json = format!(
         "{{\"app_id\":{},\"app_name\":{},\"app_version\":{},\"resource_root\":{},\"flags\":{},\"renderer\":{}}}",
