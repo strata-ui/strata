@@ -1,0 +1,135 @@
+{
+  "id": "render/background-image-destroyed",
+  "spec": "05-data-model.md#56-resources",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 10,
+          "kind": "image",
+          "data_hex": "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000124944415478da63f8cfc0f01f0c813418000049c809f703d964f10000000049454e44ae426082"
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            30,
+            30
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 5
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 5
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 20
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 2,
+          "prop": 256,
+          "data_hex": "0100000004000000200000000000803f0a00000003000000000000000000000001000000"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RESOURCE_DESTROY",
+          "node": 10
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "background-image-destroyed.png",
+    "pixels": [
+      [
+        10,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        20,
+        20,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ]
+    ]
+  }
+}

@@ -1,0 +1,327 @@
+{
+  "id": "render/inset-shadow",
+  "spec": "14-rendering.md#141-paint-order-of-a-node",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            96,
+            30
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_left",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "inset_top",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_width",
+          "value": [
+            2,
+            2,
+            2,
+            2
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "border_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 2,
+          "prop": 263,
+          "data_hex": "01000000000080400000804000000000000000000000803f00000000000000000000803f0100000000000000"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_left",
+          "value": 32
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "inset_top",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "corner_radius",
+          "value": [
+            6,
+            6,
+            6,
+            6
+          ]
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 3,
+          "prop": 263,
+          "data_hex": "010000000000000000000000000080400000004000000000000000000000803f0000803f0100000000000000"
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_left",
+          "value": 62
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "inset_top",
+          "value": 2
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 24
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "RAW",
+          "opcode": 17,
+          "node": 4,
+          "prop": 263,
+          "data_hex": "020000000000000000000000000000000000a041000000000000803f000000000000803f0100000000000000000040400000404000000000000000000000000000000000000000000000803f0000000000000000"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "image": {
+    "window": 1,
+    "png": "inset-shadow.png",
+    "pixels": [
+      [
+        5,
+        5,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        5,
+        10,
+        [
+          255,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        10,
+        10,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        3,
+        10,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ],
+      [
+        44,
+        14,
+        [
+          255,
+          255,
+          255,
+          255
+        ]
+      ],
+      [
+        70,
+        14,
+        [
+          0,
+          255,
+          0,
+          255
+        ]
+      ],
+      [
+        87,
+        20,
+        [
+          0,
+          0,
+          0,
+          255
+        ]
+      ]
+    ]
+  }
+}
