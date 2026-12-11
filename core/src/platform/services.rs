@@ -172,22 +172,22 @@ pub(super) fn run(
                 .spawn(move || child.wait());
         }
     };
-    match &op {
+    match op {
         ServiceOp::OpenUri(uri) => start(std::process::Command::new(opener).arg(uri)),
         ServiceOp::Reveal(path) => {
             let mut command = std::process::Command::new(opener);
             if cfg!(target_os = "macos") {
-                command.arg("-R").arg(path);
+                command.arg("-R").arg(&path);
             } else {
                 // the folder that holds it (spec 17.5: Linux opens the folder)
-                let folder = std::path::Path::new(path)
+                let folder = std::path::Path::new(&path)
                     .parent()
                     .map_or_else(|| path.clone(), |p| p.to_string_lossy().into_owned());
                 command.arg(folder);
             }
             start(&mut command);
         }
-        _ => unsupported(&op, results),
+        other => unsupported(&other, results),
     }
 }
 
