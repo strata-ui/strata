@@ -1028,6 +1028,31 @@ impl Kernel {
         Ok(())
     }
 
+    /// The agent endpoint's `node.set_text` (spec 18.7): the whole content replaced like
+    /// user input, so `read_only`, the number filter and `max_length` apply and `TEXT_CHANGED`
+    /// follows. `false` for a node that is no input.
+    pub(super) fn agent_replace_text(&mut self, node: u32, text: &str) -> bool {
+        let Some(slot) = self.nodes.slot(NodeId(node)) else {
+            return false;
+        };
+        if !self.is_input(slot) {
+            return false;
+        }
+        self.ime_cancel(node);
+        self.input_ready(slot);
+        let (style, multiline, width) = self.input_params(slot);
+        if let Some(t) = self.text.get() {
+            t.borrow_mut()
+                .edit(node, &style, multiline, width, Edit::Select(0, u32::MAX));
+        }
+        if text.is_empty() {
+            self.input_apply(slot, Edit::DeleteSelection, Kind::Discrete, "");
+        } else {
+            self.input_insert(slot, text, Kind::Discrete, false);
+        }
+        true
+    }
+
     /// `INPUT_REPLACE` (spec 06): an undoable edit with `TEXT_CHANGED`.
     pub(super) fn input_replace(&mut self, batch: &Batch, r: Record) -> Result<(), Diagnostic> {
         let slot = self.input_slot(r)?;

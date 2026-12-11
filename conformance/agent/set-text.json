@@ -1,0 +1,167 @@
+{
+  "id": "agent/set-text",
+  "spec": "18-accessibility-agents.md#187-agent-endpoint",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            100
+          ]
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "input"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "input_kind",
+          "value": "password"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "test_id",
+          "value": "pin"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "value",
+          "value": "hunter2"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "SET",
+          "node": 4294967295,
+          "prop": "agent_access",
+          "value": "true"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        }
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tree.get"
+      },
+      "match": {
+        "/0/id": 1
+      },
+      "absent": [
+        "hunter2"
+      ]
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "node.set_text",
+        "params": {
+          "id": 2,
+          "text": "s3cret"
+        }
+      },
+      "result": true
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tree.find",
+        "params": {
+          "test_id": "pin"
+        }
+      },
+      "match": {
+        "/0/id": 2
+      },
+      "absent": [
+        "s3cret",
+        "hunter2"
+      ]
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "node.set_text",
+        "params": {
+          "id": 3,
+          "text": "x"
+        }
+      },
+      "error": -32000
+    },
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "node.set_text",
+        "params": {
+          "id": 2
+        }
+      },
+      "error": -32602
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        200,
+        100,
+        1,
+        0
+      ]
+    },
+    {
+      "type": "TEXT_CHANGED",
+      "node": 2,
+      "text": "s3cret"
+    },
+    {
+      "type": "SELECTION_CHANGED",
+      "node": 2,
+      "a": 6,
+      "b": 6
+    }
+  ]
+}

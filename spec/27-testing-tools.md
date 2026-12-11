@@ -15,6 +15,7 @@ The suite lives in the directory `conformance/` and is language neutral. It is t
 | `interaction/` | command buffer plus input script | events and states | focus, keyboard, dragging, text input |
 | `templates/` | template files and instances | tree, values, events | templates and behavior |
 | `record/` | command buffer plus `STRATA_RECORD` | `.strec` content (27.5), events, strings that must be absent or kept | recording, redaction and replay (27.4); run by the core only, bindings do not run it |
+| `agent/` | command buffer plus JSON-RPC lines to the agent endpoint (18.7) | answers and events | the agent endpoint over its real transport; run by the core only, bindings do not run it |
 
 **Rules:**
 
