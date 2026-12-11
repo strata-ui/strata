@@ -47,6 +47,13 @@ pub trait Source {
         let _ = (id, width);
         None
     }
+    /// Debug outlines of a node (`DEBUG_SET` bits 0 and 4, spec 06): color and width each,
+    /// drawn after its children within its transform and its parent's clip. `depth` counts
+    /// from the scene's root.
+    fn debug_outlines(&self, id: u32, depth: usize) -> Vec<(Color, f32)> {
+        let _ = (id, depth);
+        Vec::new()
+    }
     /// How far a `scroll` node's content is pulled past its edge (overscroll bounce), in
     /// position px; zero for other nodes.
     fn stretch(&self, id: u32) -> [f32; 2] {
@@ -644,15 +651,15 @@ pub fn fit_image(content: Rect, size: [u32; 2], fit: u32, position: [f32; 2]) ->
 /// Builds the scene of window `root`. Iterative, so the depth limit cannot exhaust the stack.
 pub fn build(src: &impl Source, root: u32) -> Scene {
     enum Step {
-        Node(u32),
+        Node(u32, usize),
         Pop,
         PopTransform,
         Items(Vec<Item>),
     }
     let mut items = Vec::new();
-    let mut stack = vec![Step::Node(root)];
+    let mut stack = vec![Step::Node(root, 0)];
     while let Some(step) = stack.pop() {
-        let id = match step {
+        let (id, depth) = match step {
             Step::Pop => {
                 items.push(Item::Pop);
                 continue;
@@ -665,7 +672,7 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
                 items.extend(more);
                 continue;
             }
-            Step::Node(id) => id,
+            Step::Node(id, depth) => (id, depth),
         };
         // display none and nodes not in a laid-out window have no rectangle (spec 11.2)
         let Some(rect) = src.rect(id) else {
@@ -776,6 +783,21 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
         if layered {
             stack.push(Step::Pop);
         }
+        // debug outlines last of all, so they lie on top of the node's own outline
+        let debug: Vec<Item> = src
+            .debug_outlines(id, depth)
+            .into_iter()
+            .map(|(c, w)| {
+                let plain = Shape {
+                    rect,
+                    radii: [[0.0; 2]; 4],
+                };
+                Item::Border(plain, [w; 4], c)
+            })
+            .collect();
+        if !debug.is_empty() {
+            stack.push(Step::Items(debug));
+        }
         // spec 14.1 step 10: the outline after the children, inside the node's layer
         if let Some(ring) = outline(
             shape,
@@ -841,7 +863,11 @@ pub fn build(src: &impl Source, root: u32) -> Scene {
             })
             .collect();
         kids.sort_by_key(|(z, _)| *z);
-        stack.extend(kids.into_iter().rev().map(|(_, c)| Step::Node(c)));
+        stack.extend(
+            kids.into_iter()
+                .rev()
+                .map(|(_, c)| Step::Node(c, depth + 1)),
+        );
     }
     Scene { items }
 }
