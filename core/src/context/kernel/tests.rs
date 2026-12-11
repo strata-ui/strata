@@ -1297,6 +1297,7 @@ fn agent_access_mixed_asks_the_user_per_connection() {
         PlatformInfo {
             platform: platform::WINDOWS,
             features: 0,
+            monitors: false,
         },
         enums::renderer::SOFTWARE,
     );
@@ -1366,4 +1367,63 @@ fn agent_access_mixed_asks_the_user_per_connection() {
         .filter(|e| e.ty == event_type::DIALOG_RESULT)
         .count();
     assert_eq!(results, 1);
+}
+
+#[test]
+fn monitors_wait_for_the_first_report_and_changes_are_reported() {
+    use crate::platform::{PlatformEvent, monitors};
+    let mut k = kernel();
+    // the headless backend has not pumped yet: the query waits
+    let mut b = Buf::new(1);
+    b.rec(opcode::QUERY, 0, 0, query_kind::MONITORS, 7, [0; 4]);
+    let waiting = run(&mut k, &b);
+    assert!(!waiting.iter().any(|e| e.ty == event_type::QUERY_RESULT));
+    k.platform_event(PlatformEvent::Monitors(monitors::headless()));
+    let mut out = vec![0u8; 1 << 16];
+    let written = k.write_events(&mut out).unwrap();
+    let first = decode(&out[..written.bytes]).1;
+    let answer: Vec<_> = first
+        .iter()
+        .filter(|e| e.ty == event_type::QUERY_RESULT)
+        .map(|e| (e.a, e.b))
+        .collect();
+    assert_eq!(answer, [(enums::query_status::OK, 7)]);
+    // the first report is no change; a second display is
+    assert!(!first.iter().any(|e| e.ty == event_type::MONITORS_CHANGED));
+    let mut two = monitors::headless();
+    two.push(monitors::Monitor {
+        id: 2,
+        primary: false,
+        ..two[0].clone()
+    });
+    k.platform_event(PlatformEvent::Monitors(two.clone()));
+    k.platform_event(PlatformEvent::Monitors(two));
+    let written = k.write_events(&mut out).unwrap();
+    let changed = decode(&out[..written.bytes]).1;
+    let count = changed
+        .iter()
+        .filter(|e| e.ty == event_type::MONITORS_CHANGED)
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn monitors_are_unsupported_without_a_report() {
+    use crate::platform::PlatformInfo;
+    let mut k = Kernel::new(
+        PlatformInfo {
+            platform: enums::platform::WINDOWS,
+            features: 0,
+            monitors: false,
+        },
+        enums::renderer::SOFTWARE,
+    );
+    let mut b = Buf::new(1);
+    b.rec(opcode::QUERY, 0, 0, query_kind::MONITORS, 3, [0; 4]);
+    let events = run(&mut k, &b);
+    let q = events
+        .iter()
+        .find(|e| e.ty == event_type::QUERY_RESULT)
+        .unwrap();
+    assert_eq!((q.a, q.b), (enums::query_status::UNSUPPORTED, 3));
 }

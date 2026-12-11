@@ -172,6 +172,46 @@ impl Kernel {
         })
     }
 
+    /// `text_hit_test` (`index` none) and `text_caret_rect` on a `text` or `input` node
+    /// (spec 09.3); positions are local to the border box (spec 08). The answer as `v`.
+    pub(super) fn text_query(
+        &self,
+        id: u32,
+        local: [f32; 2],
+        index: Option<u32>,
+    ) -> Option<[u32; 4]> {
+        let slot = self.nodes.slot(NodeId(id))?;
+        if self.nodes.node_type(slot)? == NodeType::Input {
+            return self.input_text_query(id, local, index);
+        }
+        let content = self.text_of(slot)?;
+        let style = self.text_style(slot);
+        let layout = self.layout.get().and_then(Option::as_ref)?;
+        let (inner, rect) = (layout.content(id)?, layout.rect(id)?);
+        let shift = [inner.x - rect.x, inner.y - rect.y];
+        let mut engine = self.text.get()?.borrow_mut();
+        Some(match index {
+            None => {
+                let point = [local[0] - shift[0], local[1] - shift[1]];
+                let (at, side) = engine.hit_test(id, &content, &style, inner.width, point);
+                [at, side, 0, 0]
+            }
+            Some(index) => {
+                let mut r = engine.caret_rect(id, &content, &style, inner.width, index);
+                r[0] += shift[0];
+                r[1] += shift[1];
+                r.map(f32::to_bits)
+            }
+        })
+    }
+
+    /// `font_families` (spec 09.3).
+    pub(super) fn font_families(&self) -> Vec<String> {
+        self.text
+            .get()
+            .map_or_else(Vec::new, |engine| engine.borrow_mut().family_names())
+    }
+
     /// `text_measure` query (spec 09.3): `text` measured with the text style of `node`.
     pub(super) fn measure_query(&self, node: u32, content: &str, width: f32) -> Option<Metrics> {
         let slot = self.nodes.slot(NodeId(node))?;

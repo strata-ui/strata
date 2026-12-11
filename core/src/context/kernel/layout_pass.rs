@@ -103,6 +103,8 @@ pub(super) struct PendingQuery {
     cancelled: bool,
     /// Arguments in `v` (`hit_test`: window position).
     at: [f32; 2],
+    /// `v` word 0 as an integer (`text_caret_rect`: code point index).
+    arg: u32,
 }
 
 /// Whether a property feeds layout; inherited ones affect whole subtrees.
@@ -268,14 +270,22 @@ impl Kernel {
     }
 
     /// Defers a query that needs the layout of this frame; false if `kind` does not.
-    pub(super) fn defer_query(&mut self, kind: u32, node: u32, request: u32, at: [f32; 2]) -> bool {
-        // the other layout queries need text and scrolling (steps 10 and later)
+    pub(super) fn defer_query(
+        &mut self,
+        kind: u32,
+        node: u32,
+        request: u32,
+        at: [f32; 2],
+        arg: u32,
+    ) -> bool {
         if !matches!(
             kind,
             query_kind::NODE_RECT
                 | query_kind::HIT_TEST
                 | query_kind::SCROLL_STATE
                 | query_kind::A11Y_SNAPSHOT
+                | query_kind::TEXT_HIT_TEST
+                | query_kind::TEXT_CARET_RECT
         ) {
             return false;
         }
@@ -296,6 +306,7 @@ impl Kernel {
             request,
             cancelled: false,
             at,
+            arg,
         });
         true
     }
@@ -354,6 +365,20 @@ impl Kernel {
                 // spec 09.3: the semantics tree of the subtree as UTF-8 JSON
                 e.data = Some(Payload::plain(self.a11y_snapshot(q.node).as_bytes()));
                 query_status::OK
+            } else if matches!(
+                q.kind,
+                query_kind::TEXT_HIT_TEST | query_kind::TEXT_CARET_RECT
+            ) {
+                // spec 09.3: on the text as laid out
+                let index = (q.kind == query_kind::TEXT_CARET_RECT).then_some(q.arg);
+                match self.text_query(q.node, q.at, index) {
+                    Some(v) => {
+                        e.v = v;
+                        query_status::OK
+                    }
+                    // a node without text, or not laid out
+                    None => query_status::UNSUPPORTED,
+                }
             } else if q.kind == query_kind::HIT_TEST {
                 // spec 09.3: u32[0] topmost interactive node or 0
                 let hit = self.hit_test(q.node, q.at).unwrap_or(0);

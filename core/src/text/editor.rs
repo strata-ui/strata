@@ -358,6 +358,42 @@ impl TextEngine {
         }
     }
 
+    /// `text_hit_test` on an input (spec 09.3): code point and side at `point`, relative to
+    /// the editor's text.
+    pub fn edit_hit(
+        &mut self,
+        node: u32,
+        style: &Style,
+        multiline: bool,
+        width: f32,
+        point: [f32; 2],
+    ) -> Option<(u32, u32)> {
+        let _ = self.editor(node, style, multiline, width);
+        let (fonts, layouts) = (&mut self.fonts, &mut self.layouts);
+        let e = self.editors.get_mut(&node)?;
+        e.inner.refresh_layout(fonts, layouts);
+        let layout = e.inner.try_layout()?;
+        Some(super::hit_of(layout, e.inner.raw_text(), point))
+    }
+
+    /// `text_caret_rect` on an input (spec 09.3): the caret before code point `index`,
+    /// relative to the editor's text.
+    pub fn edit_caret_rect(
+        &mut self,
+        node: u32,
+        style: &Style,
+        multiline: bool,
+        width: f32,
+        index: u32,
+    ) -> Option<[f32; 4]> {
+        let _ = self.editor(node, style, multiline, width);
+        let (fonts, layouts) = (&mut self.fonts, &mut self.layouts);
+        let e = self.editors.get_mut(&node)?;
+        e.inner.refresh_layout(fonts, layouts);
+        let layout = e.inner.try_layout()?;
+        Some(super::caret_of(layout, e.inner.raw_text(), index))
+    }
+
     /// What an input draws (spec 12.7): the text, the caret when `caret` and the selection.
     pub fn edit_view(
         &mut self,

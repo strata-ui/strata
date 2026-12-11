@@ -1,0 +1,448 @@
+{
+  "id": "kernel/window-geometry",
+  "spec": "09-queries.md#93-query-kinds",
+  "note": "Headless windows live on one 1920 x 1080 display with ID 1 (spec 27.1); they get exactly the size and position asked for.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            400,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_position",
+          "value": [
+            100,
+            50
+          ]
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 0,
+          "kind": "monitors",
+          "request": 1
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "5357473100803b45000048c200401c450000fa4300000000630000000000f04400000000000020450000b444"
+        },
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 2,
+          "a": 0,
+          "b": 0,
+          "data_hex": "5357473100002041000020410000c8420000c842000000000100000000000000000000000000f04400008744"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "535747310000484300001643000020440000f043020000000100000000000000000000000000f04400008744"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 4
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "53574731000096430000c8420000484400001644000000000100000000000000000000000000f04400008744"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "RAW",
+          "opcode": 49,
+          "node": 1,
+          "a": 0,
+          "b": 0,
+          "data_hex": "53574731000020410000a0410000fa430000c843000000000100000000000000000000000000f04400008744"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            700,
+            500
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 1,
+          "kind": "window_geometry",
+          "request": 6
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "node": 0,
+      "b": 1,
+      "a": 0,
+      "data_u32": [
+        1,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048,
+        0,
+        0,
+        1156579328,
+        1149698048,
+        1065353216,
+        1114636288,
+        1,
+        null,
+        8
+      ]
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        400,
+        300,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        100,
+        50
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 2,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1120403456,
+        1112014848,
+        1137180672,
+        1133903872,
+        0,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 1,
+      "code": "MALFORMED_DATA"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 2,
+      "code": "WRONG_NODE_TYPE"
+    },
+    {
+      "type": "BATCH_APPLIED",
+      "a": 3,
+      "b": 2
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        1920,
+        500,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        0,
+        0
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 3,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        0,
+        0,
+        1156579328,
+        1140457472,
+        0,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 2
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        640,
+        480,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        200,
+        150
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 4,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1128792064,
+        1125515264,
+        1142947840,
+        1139802112,
+        2,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "WINDOW_STATE_CHANGED",
+      "node": 1,
+      "a": 0
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        800,
+        600,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        300,
+        100
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 5,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1133903872,
+        1120403456,
+        1145569280,
+        1142292480,
+        0,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    },
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1,
+      "v": [
+        700,
+        500,
+        1
+      ]
+    },
+    {
+      "type": "WINDOW_MOVED",
+      "node": 1,
+      "v": [
+        10,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 1,
+      "b": 6,
+      "a": 0,
+      "data_u32": [
+        826758995,
+        1092616192,
+        1101004800,
+        1143930880,
+        1140457472,
+        0,
+        1,
+        0,
+        0,
+        1156579328,
+        1149698048
+      ]
+    }
+  ]
+}

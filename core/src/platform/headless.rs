@@ -32,6 +32,8 @@ pub(super) struct Headless {
     a11y_queue: super::a11y_bridge::Requests,
     /// Results of service dialogs (spec 17.5).
     services: super::services::Results,
+    /// The display was reported (headless only; an embedded app has the host's displays).
+    monitors_sent: bool,
 }
 
 impl Headless {
@@ -46,6 +48,7 @@ impl Headless {
             #[cfg(not(any(target_family = "wasm", miri)))]
             a11y_queue: super::a11y_bridge::Requests::default(),
             services: super::services::Results::default(),
+            monitors_sent: false,
         }
     }
 
@@ -63,11 +66,8 @@ impl Headless {
                     Some((_, state)) => (fields, *state),
                     None => (field::ALL, window_state::NORMAL),
                 };
-                if fields & field::SIZE != 0 {
-                    // headless windows have scale 1 and exactly the requested size
-                    out.push(PlatformEvent::Resized(id, spec.size, 1.0));
-                }
-                // a changed window_state property is applied like the matching action
+                // a changed window_state property is applied like the matching action; the
+                // state comes first, as on the desktop, so a size belongs to the new state
                 let state = if fields & field::STATE != 0 {
                     spec.state
                 } else {
@@ -75,6 +75,14 @@ impl Headless {
                 };
                 if state != old_state {
                     out.push(PlatformEvent::StateChanged(id, state));
+                }
+                if fields & field::SIZE != 0 {
+                    // headless windows have scale 1 and exactly the requested size
+                    out.push(PlatformEvent::Resized(id, spec.size, 1.0));
+                }
+                // and exactly the requested position
+                if fields & field::POSITION != 0 && spec.position.iter().all(|p| p.is_finite()) {
+                    out.push(PlatformEvent::Moved(id, spec.position));
                 }
                 self.windows.insert(id, (spec, state));
             }
@@ -183,12 +191,14 @@ impl Backend for Headless {
             return PlatformInfo {
                 platform: host_platform(),
                 features: 0,
+                monitors: false,
             };
         }
         // feature bits 0 multiple windows, 26 full screen
         PlatformInfo {
             platform: platform::HEADLESS,
             features: 1 | (1 << 26),
+            monitors: true,
         }
     }
 
@@ -215,6 +225,10 @@ impl Backend for Headless {
     }
 
     fn pump(&mut self, timeout: Option<Duration>, out: &mut Vec<PlatformEvent>) {
+        if !self.embedded && !self.monitors_sent {
+            self.monitors_sent = true;
+            out.push(PlatformEvent::Monitors(super::monitors::headless()));
+        }
         for op in std::mem::take(&mut self.queued) {
             self.run(op, out);
         }

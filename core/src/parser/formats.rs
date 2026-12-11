@@ -156,6 +156,19 @@ pub fn string_list<'a>(c: &mut Cursor<'a>) -> Result<Vec<&'a str>, DataError> {
     Ok(out)
 }
 
+/// Encodes a `StringList` (spec 04.4): count, then length, bytes and padding per entry.
+pub fn encode_string_list<S: AsRef<str>>(items: &[S]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(u32::try_from(items.len()).unwrap_or(0).to_le_bytes());
+    for item in items {
+        let bytes = item.as_ref().as_bytes();
+        out.extend(u32::try_from(bytes.len()).unwrap_or(0).to_le_bytes());
+        out.extend(bytes);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
+}
+
 /// One entry of a `ClipboardData` (spec 04.4): format, MIME type (`custom` only), content.
 pub type ClipEntry<'a> = (u32, &'a str, &'a [u8]);
 
@@ -349,6 +362,16 @@ mod tests {
         bytes.extend(words(&[0]));
         let list = string_list(&mut Cursor::new(&bytes)).unwrap();
         assert_eq!(list, ["Inter", ""]);
+    }
+
+    #[test]
+    fn encoded_string_list_decodes() {
+        let bytes = encode_string_list(&["Inter", "Noto Sans"]);
+        assert_eq!(bytes.len() % 4, 0);
+        assert_eq!(
+            string_list(&mut Cursor::new(&bytes)),
+            Ok(vec!["Inter", "Noto Sans"])
+        );
     }
 
     #[test]

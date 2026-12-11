@@ -169,6 +169,10 @@ pub struct Kernel {
     clock_ms: f64,
     info: PlatformInfo,
     renderer: u32,
+    /// The displays the platform reported last (spec 09.3 `monitors`).
+    monitors: Option<Vec<crate::platform::monitors::Monitor>>,
+    /// `monitors` queries waiting for the platform's first report.
+    monitor_waiting: Vec<u32>,
     windows: BTreeMap<u32, windows::WindowModel>,
     ops: Vec<WindowOp>,
     /// Taffy's tree is not `Send`; layout runs only on the UI thread that created the kernel.
@@ -253,6 +257,8 @@ impl Kernel {
             clock_ms: 0.0,
             info,
             renderer,
+            monitors: None,
+            monitor_waiting: Vec::new(),
             windows: BTreeMap::new(),
             ops: Vec::new(),
             layout: ThreadBound::new(Some(Layout::default())),
@@ -512,6 +518,7 @@ impl Kernel {
                         self.lints.clone(),
                         self.debug_flags,
                         self.dialogs.clone(),
+                        self.monitor_waiting.clone(),
                     ),
                 ),
             )
@@ -570,6 +577,7 @@ impl Kernel {
             self.lints = queries.10.3;
             self.debug_flags = queries.10.4;
             self.dialogs = queries.10.5;
+            self.monitor_waiting = queries.10.6;
             self.cursor_dirty = true;
             self.events
                 .retain_after(mark, |e| e.ty == event_type::DIAGNOSTIC);
@@ -670,6 +678,7 @@ impl Kernel {
             }
             opcode::DEBUG_ADVANCE_TIME => self.advance_time(r),
             opcode::WINDOW_ACTION => self.window_action(r),
+            opcode::WINDOW_RESTORE_GEOMETRY => self.window_restore_geometry(batch, r),
             opcode::QUERY => {
                 self.query(batch, r);
                 Ok(())
@@ -1279,7 +1288,7 @@ impl Kernel {
     }
 
     fn query(&mut self, batch: &Batch, r: Record) {
-        if self.defer_query(r.a, r.node, r.b, [r.v_f32(0), r.v_f32(1)]) {
+        if self.defer_query(r.a, r.node, r.b, [r.v_f32(0), r.v_f32(1)], r.v_u32(0)) {
             return;
         }
         let mut e = Event::new(event_type::QUERY_RESULT);
@@ -1315,6 +1324,13 @@ impl Kernel {
             query_kind::SYSTEM_SETTINGS => e.data = Some(platform_info::system_settings()),
             query_kind::CLIPBOARD_READ => self.clipboard_read_query(batch, r, &mut e),
             query_kind::CLIPBOARD_FORMATS => self.clipboard_formats_query(&mut e),
+            // spec 09.1: platform queries may take frames; this one waits for the first report
+            query_kind::MONITORS => {
+                if !self.monitors_query(&mut e) {
+                    return;
+                }
+            }
+            query_kind::WINDOW_GEOMETRY => self.window_geometry_query(r.node, &mut e),
             // spec 09.3: f32[0] maximum width, u32[2..3] DataRef to the UTF-8 text
             query_kind::TEXT_MEASURE => {
                 let text = batch
@@ -1337,6 +1353,16 @@ impl Kernel {
                     None => e.a = enums::query_status::NOT_FOUND,
                 }
             }
+            // spec 09.3: the ParamList of a registered template
+            query_kind::TEMPLATE_INFO => match self.template_file(r.node) {
+                Some(file) => e.data = resources::template_info(r.node, &file),
+                None => e.a = enums::query_status::NOT_FOUND,
+            },
+            // spec 09.3: the families the text engine finds, as a StringList
+            query_kind::FONT_FAMILIES => {
+                let list = formats::encode_string_list(&self.font_families());
+                e.data = Some(Payload::plain(&list));
+            }
             _ => e.a = enums::query_status::UNSUPPORTED,
         }
         self.events.push(e);
@@ -1352,6 +1378,7 @@ mod clipboard;
 mod datagrid;
 mod datagrid_input;
 mod debug_pass;
+mod displays;
 mod edit;
 mod embed;
 mod focus;

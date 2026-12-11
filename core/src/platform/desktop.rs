@@ -143,6 +143,8 @@ struct State {
     proxy: Option<Arc<Mutex<EventLoopProxy<()>>>>,
     /// Results of dialogs running on their own threads (spec 17.5).
     services: super::services::Results,
+    /// The displays reported last, and when they were looked at.
+    monitors: Option<(Vec<super::monitors::Monitor>, std::time::Instant)>,
 }
 
 /// Native windows on winit.
@@ -200,6 +202,7 @@ impl Backend for Desktop {
         PlatformInfo {
             platform,
             features: 1 | position | (1 << 26) | (1 << 27) | (1 << 28),
+            monitors: true,
         }
     }
 
@@ -730,13 +733,14 @@ impl State {
                 )
             });
             window.set_visible(spec.visible);
-            let (size, scale) = logical_size(&window);
-            self.events.push(PlatformEvent::Resized(id, size, scale));
-            self.ids.insert(window.id(), id);
+            // the state first: a maximized size is not the window's normal size
             let state = current_state(&window);
             if state != window_state::NORMAL {
                 self.events.push(PlatformEvent::StateChanged(id, state));
             }
+            let (size, scale) = logical_size(&window);
+            self.events.push(PlatformEvent::Resized(id, size, scale));
+            self.ids.insert(window.id(), id);
             let mut native = Native::new(window, state);
             native.a11y = adapter;
             native.a11y_latest = latest;
@@ -859,6 +863,68 @@ impl State {
         }
     }
 
+    /// Reports the displays on the first pass and when they changed; looked at again at
+    /// most once a second, since winit has no event for it.
+    fn check_monitors(&mut self, el: &ActiveEventLoop) {
+        let now = std::time::Instant::now();
+        if let Some((_, at)) = &self.monitors
+            && now.duration_since(*at) < Duration::from_secs(1)
+        {
+            return;
+        }
+        let primary = el.primary_monitor();
+        let mut list: Vec<super::monitors::Monitor> = Vec::new();
+        for handle in el.available_monitors() {
+            let scale = handle.scale_factor();
+            let (p, s) = (handle.position(), handle.size());
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "desktop coordinates fit f32"
+            )]
+            let logical = |x: f64| (x / scale) as f32;
+            let bounds = [
+                logical(f64::from(p.x)),
+                logical(f64::from(p.y)),
+                logical(f64::from(s.width)),
+                logical(f64::from(s.height)),
+            ];
+            #[cfg(target_os = "windows")]
+            let work_area = {
+                use winit::platform::windows::MonitorHandleExtWindows;
+                super::monitors::work_area(handle.hmonitor())
+                    .map_or(bounds, |r| r.map(|v| logical(f64::from(v))))
+            };
+            #[cfg(not(target_os = "windows"))]
+            let work_area = bounds;
+            let name = handle.name().unwrap_or_default();
+            let taken: Vec<u32> = list.iter().map(|m| m.id).collect();
+            #[expect(clippy::cast_possible_truncation, reason = "scale factors are small")]
+            let monitor = super::monitors::Monitor {
+                id: super::monitors::id_for(&name, &taken),
+                bounds,
+                work_area,
+                scale: scale as f32,
+                refresh_hz: handle
+                    .refresh_rate_millihertz()
+                    .map_or(0.0, |mhz| (f64::from(mhz) / 1000.0) as f32),
+                primary: primary.as_ref() == Some(&handle),
+                name,
+            };
+            list.push(monitor);
+        }
+        // Wayland names no primary display: the first one is
+        if !list.iter().any(|m| m.primary)
+            && let Some(first) = list.first_mut()
+        {
+            first.primary = true;
+        }
+        let changed = self.monitors.as_ref().is_none_or(|(old, _)| *old != list);
+        if changed {
+            self.events.push(PlatformEvent::Monitors(list.clone()));
+        }
+        self.monitors = Some((list, now));
+    }
+
     /// A platform service (spec 17.5), owned by the window it names.
     fn service(&mut self, op: super::services::ServiceOp) {
         use super::services::ServiceOp;
@@ -940,10 +1006,15 @@ impl ApplicationHandler for State {
             WindowEvent::CloseRequested => self.events.push(PlatformEvent::CloseRequested(id)),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 let (size, scale) = logical_size(&native.window);
-                self.events.push(PlatformEvent::Resized(id, size, scale));
+                // the state first: a maximized size is not the window's normal size
                 self.track_state(id);
+                self.events.push(PlatformEvent::Resized(id, size, scale));
             }
             WindowEvent::Moved(p) => {
+                self.track_state(id);
+                let Some(native) = self.windows.get(&id) else {
+                    return;
+                };
                 let l = p.to_logical::<f64>(native.window.scale_factor());
                 #[expect(
                     clippy::cast_possible_truncation,
@@ -1059,5 +1130,6 @@ impl ApplicationHandler for State {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_queued(el);
+        self.check_monitors(el);
     }
 }
