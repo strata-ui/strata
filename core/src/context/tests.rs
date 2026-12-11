@@ -703,8 +703,18 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
         [path[0], path[1], 0, 0],
     );
     b.create(1, nt::WINDOW);
-    b.set(1, prop::WINDOW_SIZE, 0, [200f32.to_bits(), 100f32.to_bits(), 0, 0]);
-    b.set(1, prop::ALIGN_ITEMS, 0, [crate::schema::enums::align_items::START, 0, 0, 0]);
+    b.set(
+        1,
+        prop::WINDOW_SIZE,
+        0,
+        [200f32.to_bits(), 100f32.to_bits(), 0, 0],
+    );
+    b.set(
+        1,
+        prop::ALIGN_ITEMS,
+        0,
+        [crate::schema::enums::align_items::START, 0, 0, 0],
+    );
     run(&ctx, &b);
     let mut b = Buf::new(2);
     b.rec(opcode::TEMPLATE_INSTANTIATE, 0, 10, 50, 0, [0; 4]);
@@ -745,10 +755,16 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
     b.rec(opcode::QUERY, 0, 10, query_kind::NODE_RECT, 3, [0; 4]);
     let events = run(&ctx, &b);
     assert!(
-        events.iter().any(|e| e.ty == event_type::TEMPLATE_REGISTERED && e.node == 50),
+        events
+            .iter()
+            .any(|e| e.ty == event_type::TEMPLATE_REGISTERED && e.node == 50),
         "{events:?}"
     );
-    assert_eq!(x_of(&events, 2), Some(15.0), "the child stays in the slot: {events:?}");
+    assert_eq!(
+        x_of(&events, 2),
+        Some(15.0),
+        "the child stays in the slot: {events:?}"
+    );
     let width = events
         .iter()
         .find(|e| e.ty == event_type::QUERY_RESULT && e.b == 3)
@@ -770,7 +786,9 @@ fn hot_reload_rebuilds_instances_with_their_parameters() {
     b.rec(opcode::QUERY, 0, 11, query_kind::NODE_RECT, 4, [0; 4]);
     let events = run(&ctx, &b);
     assert!(
-        events.iter().any(|e| e.ty == event_type::DIAGNOSTIC && e.node == 50),
+        events
+            .iter()
+            .any(|e| e.ty == event_type::DIAGNOSTIC && e.node == 50),
         "{events:?}"
     );
     assert!(!events.iter().any(|e| e.ty == event_type::RESOURCE_FAILED));
