@@ -24,10 +24,31 @@ const INVALID_PARAMS: i32 = -32602;
 /// An application error: no such node, not allowed, nothing to do.
 const REFUSED: i32 = -32000;
 
+/// Questions of `agent_access mixed` open at the same time at most (spec 18.7): each is a
+/// native box and a thread, so a client that connects again and again cannot pile them up.
+const MAX_QUESTIONS: usize = 2;
+
+/// Bidirectional control characters, which could turn a shown program name around.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect()
+}
+
 /// Per context: which connections listen for `tree.changed`, and the change count they saw.
 #[derive(Clone, Debug, Default)]
 pub(super) struct AgentState {
     subscribed: HashSet<u64>,
+    /// `agent_access mixed`: the questions on screen, by request ID, with their connection
+    /// while it is still there.
+    asked: Vec<(u32, Option<u64>)>,
+    /// The next request ID of a question.
+    next_question: u32,
+    /// The user's answers since the last look: connection and whether it may stay.
+    answers: Vec<(u64, bool)>,
     /// Bumped whenever a window's semantics tree changed.
     pub(super) version: u64,
     notified: u64,
@@ -158,9 +179,82 @@ impl Kernel {
             .map_or(checked::FALSE, |s| self.words(s, prop::AGENT_ACCESS)[0])
     }
 
-    /// A connection went away: it no longer listens.
+    /// A connection went away: it no longer listens, and is no longer asked about.
     pub fn agent_closed(&mut self, connection: u64) {
         self.agent.subscribed.remove(&connection);
+        // its box stays on screen until answered; the answer then counts for nobody
+        for entry in &mut self.agent.asked {
+            if entry.1 == Some(connection) {
+                entry.1 = None;
+            }
+        }
+    }
+
+    /// The endpoint went away or changed its mode: no connection, subscription or
+    /// pending answer of the old one counts for a new one (spec 18.7).
+    pub fn agent_reset(&mut self) {
+        self.agent.subscribed.clear();
+        self.agent.answers.clear();
+        for entry in &mut self.agent.asked {
+            entry.1 = None;
+        }
+    }
+
+    /// `agent_access mixed` (spec 18.7): asks the user whether `program` may control the
+    /// app, as a native message box owned by the active window. `false` when this platform
+    /// cannot ask; the connection is then refused.
+    pub fn agent_ask(&mut self, connection: u64, program: Option<&str>, app_name: &str) -> bool {
+        if self.info.platform != crate::schema::enums::platform::WINDOWS
+            || self.agent.asked.len() >= MAX_QUESTIONS
+        {
+            return false;
+        }
+        // the box is marked as the core's, so request IDs do not mix with the app's
+        self.agent.next_question = self.agent.next_question.wrapping_add(1);
+        let request = self.agent.next_question;
+        self.agent.asked.push((request, Some(connection)));
+        let program = program.map_or_else(|| "An unknown program".to_owned(), shown_name);
+        let spec = crate::platform::services::MessageBoxSpec {
+            title: app_name.to_owned(),
+            message: format!("{program} wants to control this app."),
+            detail: "It can read everything the app shows and operate it until it disconnects."
+                .to_owned(),
+            buttons: vec!["Allow".to_owned(), "Deny".to_owned()],
+            default_button: 1,
+            cancel_button: 1,
+            core: true,
+        };
+        // over the app's active window, not the Inspector's
+        let owner = self
+            .active_window()
+            .filter(|w| *w != self.inspector.window)
+            .unwrap_or(0);
+        self.ops.push(crate::platform::WindowOp::Service(
+            crate::platform::services::ServiceOp::MessageBox(
+                request,
+                owner,
+                crate::schema::enums::message_box_kind::QUESTION,
+                spec,
+            ),
+        ));
+        true
+    }
+
+    /// One of the core's agent questions was answered.
+    pub(super) fn agent_answered(&mut self, request: u32, status: u32, button: u32) {
+        if let Some(i) = self.agent.asked.iter().position(|(r, _)| *r == request) {
+            let (_, connection) = self.agent.asked.remove(i);
+            // Allow is the first button; anything else, a failure included, denies
+            let allowed = status == crate::schema::enums::query_status::OK && button == 0;
+            if let Some(connection) = connection {
+                self.agent.answers.push((connection, allowed));
+            }
+        }
+    }
+
+    /// The user's answers since the last call (spec 18.7 `mixed`).
+    pub fn take_agent_answers(&mut self) -> Vec<(u64, bool)> {
+        std::mem::take(&mut self.agent.answers)
     }
 
     /// Whether `tree.changed` is due for the listening connections (once per change).

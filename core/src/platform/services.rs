@@ -25,6 +25,9 @@ pub struct MessageBoxSpec {
     pub default_button: u32,
     /// The button Escape picks.
     pub cancel_button: u32,
+    /// Asked by the core itself (spec 18.7 `mixed`), never by the app: its answer goes to
+    /// the core, not to the app. Never set from the app's data.
+    pub core: bool,
 }
 
 /// What a file dialog asks (spec 04.4 `FileDialogSpec`).
@@ -72,20 +75,40 @@ impl Results {
     }
 }
 
-/// A dialog's answer: status, button and paths.
+/// A dialog's answer: status, button and paths; `core` for the core's own questions.
 fn answer(request: u32, status: u32, button: u32, paths: Vec<String>) -> PlatformEvent {
     PlatformEvent::DialogResult {
         request,
         status,
         button,
         paths,
+        core: false,
+    }
+}
+
+/// The answer to a message box, marked as the core's when it asked.
+fn box_answer(request: u32, status: u32, button: u32, core: bool) -> PlatformEvent {
+    PlatformEvent::DialogResult {
+        request,
+        status,
+        button,
+        paths: Vec::new(),
+        core,
     }
 }
 
 /// Runs `op` where no platform code exists: dialogs answer `unsupported` at once.
 pub(super) fn unsupported(op: &ServiceOp, results: &Results) {
     match op {
-        ServiceOp::MessageBox(request, ..) | ServiceOp::FileDialog(request, ..) => {
+        ServiceOp::MessageBox(request, _, _, spec) => {
+            results.push(box_answer(
+                *request,
+                query_status::UNSUPPORTED,
+                0,
+                spec.core,
+            ));
+        }
+        ServiceOp::FileDialog(request, ..) => {
             results.push(answer(*request, query_status::UNSUPPORTED, 0, Vec::new()));
         }
         _ => {}
@@ -116,18 +139,19 @@ pub(super) fn run(
         }
         ServiceOp::MessageBox(request, _, kind, spec) => {
             let worker = results.clone();
+            let core = spec.core;
             let spawned = std::thread::Builder::new()
                 .name("strata-message-box".into())
                 .spawn(move || {
                     let event = match windows_impl::message_box(hwnd, kind, &spec) {
-                        Some(button) => answer(request, query_status::OK, button, Vec::new()),
-                        None => answer(request, query_status::FAILED, 0, Vec::new()),
+                        Some(button) => box_answer(request, query_status::OK, button, core),
+                        None => box_answer(request, query_status::FAILED, 0, core),
                     };
                     worker.push(event);
                     wake();
                 });
             if spawned.is_err() {
-                results.push(answer(request, query_status::FAILED, 0, Vec::new()));
+                results.push(box_answer(request, query_status::FAILED, 0, core));
             }
         }
         ServiceOp::FileDialog(request, _, kind, spec) => {
