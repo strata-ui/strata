@@ -63,6 +63,7 @@ fn f(v: &Json) -> u32 {
     let x = match v {
         Json::String(s) if s == "NaN" => f32::NAN,
         Json::String(s) if s == "inf" => f32::INFINITY,
+        Json::String(s) if s == "-inf" => f32::NEG_INFINITY,
         _ => v.as_f64().unwrap() as f32,
     };
     x.to_bits()

@@ -286,6 +286,7 @@ impl Kernel {
                 | query_kind::A11Y_SNAPSHOT
                 | query_kind::TEXT_HIT_TEST
                 | query_kind::TEXT_CARET_RECT
+                | query_kind::NODE_CONTENT_SIZE
         ) {
             return false;
         }
@@ -377,6 +378,25 @@ impl Kernel {
                         query_status::OK
                     }
                     // a node without text, or not laid out
+                    None => query_status::UNSUPPORTED,
+                }
+            } else if q.kind == query_kind::NODE_CONTENT_SIZE {
+                // spec 09.3: f32[0] available width, infinity allowed; below zero counts as 0
+                let width = q.at[0];
+                let size = self
+                    .layout
+                    .get()
+                    .and_then(Option::as_ref)
+                    .filter(|_| !width.is_nan() && width != f32::NEG_INFINITY)
+                    .and_then(|l| l.content_size(&Source(self), q.node, width));
+                match size {
+                    Some(s) => {
+                        e.v = [s[0].to_bits(), s[1].to_bits(), s[2].to_bits(), 0];
+                        query_status::OK
+                    }
+                    // no width to measure at
+                    None if width.is_nan() || width == f32::NEG_INFINITY => query_status::FAILED,
+                    // not laid out: not under a shown window, or not displayed
                     None => query_status::UNSUPPORTED,
                 }
             } else if q.kind == query_kind::HIT_TEST {

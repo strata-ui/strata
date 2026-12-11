@@ -120,6 +120,33 @@ struct Window {
     overlay: Option<overlay::OverlayRoot>,
 }
 
+/// spec 11.3: leaves with content (text) get their size from it.
+fn measure_leaf(
+    src: &impl Source,
+    inputs: tf::LayoutInput,
+    id: Option<&mut u32>,
+    style: &tf::Style,
+) -> tf::LayoutOutput {
+    let id = id.map(|id| *id);
+    tf::compute_leaf_layout(
+        inputs,
+        style,
+        |_, _| 0.0,
+        |known, available| {
+            let width = known.width.or(match available.width {
+                tf::AvailableSpace::Definite(w) => Some(w),
+                tf::AvailableSpace::MinContent => Some(0.0),
+                tf::AvailableSpace::MaxContent => None,
+            });
+            let size = id.and_then(|id| src.measure(id, width)).unwrap_or([0.0; 2]);
+            tf::Size {
+                width: known.width.unwrap_or(size[0]),
+                height: known.height.unwrap_or(size[1]),
+            }
+        },
+    )
+}
+
 /// The depth limit of spec 05.7, assumed for a window not laid out before.
 const MAX_DEPTH: usize = 512;
 
@@ -571,27 +598,9 @@ impl Layout {
             .max(path_depth);
         let red_zone = ((depth + 32) * STACK_PER_LEVEL).min(LAYOUT_STACK);
         let tree = &mut self.tree;
-        // spec 11.3: leaves with content (text) get their size from it
         let measure =
             |inputs: tf::LayoutInput, _: tf::NodeId, id: Option<&mut u32>, style: &tf::Style| {
-                let id = id.map(|id| *id);
-                tf::compute_leaf_layout(
-                    inputs,
-                    style,
-                    |_, _| 0.0,
-                    |known, available| {
-                        let width = known.width.or(match available.width {
-                            tf::AvailableSpace::Definite(w) => Some(w),
-                            tf::AvailableSpace::MinContent => Some(0.0),
-                            tf::AvailableSpace::MaxContent => None,
-                        });
-                        let size = id.and_then(|id| src.measure(id, width)).unwrap_or([0.0; 2]);
-                        tf::Size {
-                            width: known.width.unwrap_or(size[0]),
-                            height: known.height.unwrap_or(size[1]),
-                        }
-                    },
-                )
+                measure_leaf(src, inputs, id, style)
             };
         if stacker::maybe_grow(red_zone, 2 * LAYOUT_STACK, || {
             tree.compute_layout_with_measure(top, available, measure)
@@ -785,6 +794,87 @@ impl Layout {
     /// coordinates; text is laid out in it.
     pub fn content(&self, id: u32) -> Option<Rect> {
         self.placed.get(&id).map(|p| p.content)
+    }
+
+    /// spec 09.3 `node_content_size`: min-content width, max-content width and the height
+    /// at `width` (infinite: no limit) of a node that was laid out. It is measured on a copy
+    /// of its subtree, so the layout of this frame and Taffy's caches stay as they are; the
+    /// node's own position and margins do not count.
+    pub fn content_size(&self, src: &impl Source, id: u32, width: f32) -> Option<[f32; 3]> {
+        let &node = self.map.get(&id)?;
+        self.placed.get(&id)?;
+        // the subtree in breadth-first order: node, depth, and where its children start
+        let mut order: Vec<(tf::NodeId, usize, std::ops::Range<usize>)> = vec![(node, 0, 0..0)];
+        let mut i = 0;
+        while let Some(&(n, level, _)) = order.get(i) {
+            let kids = self.tree.children(n).unwrap_or_default();
+            let start = order.len();
+            order.extend(kids.into_iter().map(|k| (k, level + 1, 0..0)));
+            let end = order.len();
+            if let Some(entry) = order.get_mut(i) {
+                entry.2 = start..end;
+            }
+            i += 1;
+        }
+        let depth = order.last().map_or(0, |(_, level, _)| *level);
+        let mut scratch: tf::TaffyTree<u32> = tf::TaffyTree::with_capacity(order.len());
+        scratch.disable_rounding();
+        // the copy of each entry of `order`, made children first
+        let mut copies: Vec<Option<tf::NodeId>> = vec![None; order.len()];
+        for (index, (n, _, kids)) in order.iter().enumerate().rev() {
+            // the node itself as its properties say, not as its parent or window sized it
+            let style = if *n == node {
+                style::of(src, id)
+            } else {
+                self.tree.style(*n).ok()?.clone()
+            };
+            let kids: Vec<tf::NodeId> = copies
+                .get(kids.clone())?
+                .iter()
+                .flatten()
+                .copied()
+                .collect();
+            let copy = scratch.new_with_children(style, &kids).ok()?;
+            if let Some(&context) = self.tree.get_node_context(*n) {
+                scratch.set_node_context(copy, Some(context)).ok()?;
+            }
+            *copies.get_mut(index)? = Some(copy);
+        }
+        let root = copies.first().copied().flatten()?;
+        let red_zone = ((depth + 32) * STACK_PER_LEVEL).min(LAYOUT_STACK);
+        let size_at = |scratch: &mut tf::TaffyTree<u32>,
+                       space: tf::AvailableSpace|
+         -> Option<tf::Size<f32>> {
+            let available = tf::Size {
+                width: space,
+                height: tf::AvailableSpace::MaxContent,
+            };
+            let measure =
+                |inputs: tf::LayoutInput,
+                 _: tf::NodeId,
+                 id: Option<&mut u32>,
+                 style: &tf::Style| measure_leaf(src, inputs, id, style);
+            stacker::maybe_grow(red_zone, 2 * LAYOUT_STACK, || {
+                scratch.compute_layout_with_measure(root, available, measure)
+            })
+            .ok()?;
+            scratch.layout(root).ok().map(|l| l.size)
+        };
+        let min = size_at(&mut scratch, tf::AvailableSpace::MinContent)?.width;
+        let max = size_at(&mut scratch, tf::AvailableSpace::MaxContent)?.width;
+        let height = if width < f32::INFINITY {
+            // a node without a width of its own fills the width it is given
+            let width = width.max(0.0);
+            let mut style = scratch.style(root).ok()?.clone();
+            if style.size.width.is_auto() {
+                style.size.width = tf::Dimension::length(width);
+                scratch.set_style(root, style).ok()?;
+            }
+            size_at(&mut scratch, tf::AvailableSpace::Definite(width))?.height
+        } else {
+            size_at(&mut scratch, tf::AvailableSpace::MaxContent)?.height
+        };
+        Some([min, max, height])
     }
 
     /// The nodes that have a scroll position.

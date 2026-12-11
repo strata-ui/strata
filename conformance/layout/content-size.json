@@ -1,0 +1,342 @@
+{
+  "id": "layout/content-size",
+  "spec": "09-queries.md#93-query-kinds",
+  "note": "core/fonts/NotoSans-Regular.ttf at 20 px: H advances 14.82, a line is 27.24 high. The box has 10 px padding left and right; its text 'HH HH' breaks between the words.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            400,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "padding_left",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "padding_right",
+          "value": 10
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "text",
+          "value": "HH HH"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "font_size",
+          "value": 20
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "width",
+          "value": 120
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "height",
+          "value": 30
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 1,
+          "width": 40
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 2,
+          "width": "inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "node_content_size",
+          "request": 3,
+          "width": "inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_content_size",
+          "request": 4,
+          "width": 10
+        },
+        {
+          "op": "QUERY",
+          "node": 5,
+          "kind": "node_content_size",
+          "request": 5,
+          "width": "inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 6,
+          "width": "NaN"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_rect",
+          "request": 7
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "display",
+          "value": "none"
+        },
+        {
+          "op": "SET",
+          "node": 6,
+          "prop": "width",
+          "value": 500
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 6
+        },
+        {
+          "op": "CREATE",
+          "node": 7,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "position",
+          "value": "absolute"
+        },
+        {
+          "op": "SET",
+          "node": 7,
+          "prop": "width",
+          "value": 600
+        },
+        {
+          "op": "APPEND",
+          "node": 2,
+          "child": 7
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 8,
+          "width": "inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 9,
+          "width": -10
+        },
+        {
+          "op": "QUERY",
+          "node": 2,
+          "kind": "node_content_size",
+          "request": 10,
+          "width": "-inf"
+        },
+        {
+          "op": "QUERY",
+          "node": 4,
+          "kind": "node_content_size",
+          "request": 11,
+          "width": "inf"
+        },
+        {
+          "op": "DESTROY",
+          "node": 4
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 1,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        54.48
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 2,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        27.24
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 3,
+      "b": 3,
+      "a": 0,
+      "v": [
+        29.64,
+        64.48,
+        27.24
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 4,
+      "b": 4,
+      "a": 0,
+      "v": [
+        120,
+        120,
+        30
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 5,
+      "b": 5,
+      "a": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 6,
+      "a": 4
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 7,
+      "a": 0,
+      "rect": [
+        0,
+        0,
+        84,
+        27
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 8,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        27.24
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 9,
+      "a": 0,
+      "v": [
+        49.64,
+        84.48,
+        54.48
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 2,
+      "b": 10,
+      "a": 4
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 4,
+      "b": 11,
+      "a": 5
+    }
+  ]
+}
