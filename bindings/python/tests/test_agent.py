@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import unittest
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from strata import Batch, ids
 from strata.app import Context
@@ -46,7 +46,8 @@ def _connect(address: str, ctx: Context) -> IO[bytes]:
 
             client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             client.connect(address)
-            return client.makefile("rwb", buffering=0)
+            # a SocketIO is a binary stream, which the stubs do not say
+            return cast("IO[bytes]", client.makefile("rwb", buffering=0))
         except OSError:
             if time.monotonic() > deadline:
                 raise

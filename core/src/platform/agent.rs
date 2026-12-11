@@ -105,7 +105,7 @@ impl Endpoint {
         &self.address
     }
 
-    /// What arrived, at most [`LINES_PER_FRAME`] lines; more wakes the loop again.
+    /// What arrived, at most `LINES_PER_FRAME` lines; more wakes the loop again.
     pub fn take(&self) -> Vec<AgentEvent> {
         let mut events = self
             .shared
