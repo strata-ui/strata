@@ -246,6 +246,8 @@ impl Context {
             .filter(|p| !p.is_empty())
             .and_then(|p| trace::Tracer::create(&p));
         let mut kernel = Kernel::new(backend.info(), renderer);
+        // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
+        kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
         if recorder.is_some() {
             kernel.start_recording();
         }

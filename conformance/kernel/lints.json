@@ -1,0 +1,486 @@
+{
+  "id": "kernel/lints",
+  "spec": "18-accessibility-agents.md#186-lint-checks",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 4
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            200,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "activatable",
+          "value": true
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "label",
+          "value": "Go"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 4,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 4,
+          "prop": "text",
+          "value": "faint"
+        },
+        {
+          "op": "SET",
+          "node": 4,
+          "prop": "color",
+          "value": [
+            0.8,
+            0.8,
+            0.8,
+            1
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 4
+        },
+        {
+          "op": "CREATE",
+          "node": 5,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "width",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "height",
+          "value": 40
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 5,
+          "prop": "label",
+          "value": "Hidden"
+        },
+        {
+          "op": "SET",
+          "node": 5,
+          "prop": "visible",
+          "value": false
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 5
+        },
+        {
+          "op": "CREATE",
+          "node": 6,
+          "type": "box"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "label",
+          "value": "Tiny"
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 1,
+          "prop": "title",
+          "value": "Lints"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "input"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 10
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 16
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "focusable",
+          "value": "tab"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "role",
+          "value": "button"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 11,
+          "prop": "label",
+          "value": "S"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "hit_slop",
+          "value": [
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 11
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "tray"
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 13,
+          "prop": "text",
+          "value": "dim"
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "opacity",
+          "value": 0.1
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 13
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "width",
+          "value": 60
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "height",
+          "value": 20
+        },
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 15,
+          "prop": "text",
+          "value": "ink"
+        },
+        {
+          "op": "APPEND",
+          "node": 14,
+          "child": 15
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 14
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            1,
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "background_color",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "DIAGNOSTIC",
+      "node": 2,
+      "code": "LINT_MISSING_ROLE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 3,
+      "code": "LINT_MISSING_LABEL"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 3,
+      "code": "LINT_SMALL_TARGET"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 4,
+      "code": "LINT_LOW_CONTRAST"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 5,
+      "code": "LINT_FOCUS_UNREACHABLE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 6,
+      "code": "LINT_ORPHAN_NODE"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 3,
+      "code": "LINT_SMALL_TARGET"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 10,
+      "code": "LINT_MISSING_LABEL"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 10,
+      "code": "LINT_SMALL_TARGET"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 13,
+      "code": "LINT_LOW_CONTRAST"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 15,
+      "code": "LINT_LOW_CONTRAST"
+    },
+    {
+      "type": "DIAGNOSTIC",
+      "node": 15,
+      "code": "LINT_LOW_CONTRAST"
+    }
+  ]
+}

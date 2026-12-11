@@ -76,6 +76,11 @@ impl a11y::Source for Source<'_> {
         self.kernel.can_focus(id)
     }
 
+    fn focus_mode(&self, id: u32) -> u32 {
+        let k = self.kernel;
+        k.nodes.slot(NodeId(id)).map_or(0, |s| k.focus_mode(s))
+    }
+
     fn live_set(&self, id: u32) -> bool {
         self.kernel.overlay_live_set(id)
     }
@@ -101,6 +106,23 @@ impl Kernel {
             },
             node,
             focused,
+        )
+    }
+
+    /// The lint findings below `root` (spec 18.6).
+    pub(super) fn lint_findings(
+        &self,
+        root: u32,
+        backdrop: Option<[f32; 4]>,
+    ) -> Vec<a11y::lint::Finding> {
+        let layout = self.layout.get().and_then(Option::as_ref);
+        a11y::lint::check(
+            &Source {
+                kernel: self,
+                layout,
+            },
+            root,
+            backdrop,
         )
     }
 

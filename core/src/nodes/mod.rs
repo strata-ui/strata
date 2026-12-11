@@ -121,6 +121,11 @@ impl NodeTable {
         self.index.is_empty()
     }
 
+    /// The IDs of all live nodes, in no particular order.
+    pub fn live_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.index.keys().copied()
+    }
+
     /// Slot of a live node.
     pub fn slot(&self, id: NodeId) -> Option<Slot> {
         self.index.get(&id.0).copied()
