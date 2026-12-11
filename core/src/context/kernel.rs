@@ -162,6 +162,7 @@ pub struct Kernel {
     events: EventQueue,
     debug_flags: u32,
     debug: debug_pass::DebugState,
+    inspector: inspector::Inspector,
     lints: lint_pass::Lints,
     clock_ms: f64,
     info: PlatformInfo,
@@ -244,6 +245,7 @@ impl Kernel {
             events: EventQueue::default(),
             debug_flags: 0,
             debug: debug_pass::DebugState::default(),
+            inspector: inspector::Inspector::default(),
             lints: lint_pass::Lints::default(),
             clock_ms: 0.0,
             info,
@@ -335,9 +337,16 @@ impl Kernel {
             recorded.truncate(written.map_or(0, |w| w.bytes));
             self.rec.events = recorded;
         }
+        // spec 27.4: the Inspector logs what the app gets, as it gets it
+        let lines = self.inspector_lines_of_queue();
         let nodes = &self.nodes;
-        self.events
-            .write(out, |id| nodes.slot(NodeId(id)).is_some())
+        let written = self
+            .events
+            .write(out, |id| nodes.slot(NodeId(id)).is_some());
+        if let (Some(lines), Some(w)) = (lines, written.as_ref()) {
+            self.inspector_log(lines, w.count as usize);
+        }
+        written
     }
 
     /// The last event buffer as a recording keeps it (spec 27.4).
@@ -348,6 +357,18 @@ impl Kernel {
     /// Events of a template's internal nodes name the instance instead (spec 05.2: the app
     /// cannot address internal nodes).
     fn retarget_events(&mut self) {
+        // spec 27.4: the Inspector's own events stay in the core
+        if self.inspector.window != 0 {
+            let own: std::collections::HashSet<u32> = self
+                .events
+                .iter()
+                .map(|e| e.node)
+                .filter(|n| self.in_inspector(*n))
+                .collect();
+            if !own.is_empty() {
+                self.events.retain_after(0, |e| !own.contains(&e.node));
+            }
+        }
         let nodes = &self.nodes;
         let overlays = self.instances.overlay_map();
         let recording = self.rec.on;
@@ -463,6 +484,7 @@ impl Kernel {
             self.lints.once = true;
         }
         self.lints.dirty = true;
+        self.inspector.dirty = true;
         let snapshot = strict.then(|| {
             let tree = (self.nodes.clone(), self.store.clone(), self.states.clone());
             (
@@ -797,6 +819,7 @@ impl Kernel {
 
     fn forget(&mut self, gone: &[crate::nodes::Destroyed]) {
         for d in gone {
+            self.inspector_forget(d.id.0);
             self.lints_forget(d.id.0);
             if d.node_type == NodeType::Overlay {
                 self.overlay_destroyed(d.id.0);
@@ -1306,6 +1329,8 @@ mod edit;
 mod embed;
 mod focus;
 mod input;
+mod inspector;
+mod inspector_view;
 mod instance;
 mod layout_pass;
 mod lint_pass;

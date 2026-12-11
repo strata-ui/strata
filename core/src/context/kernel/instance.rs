@@ -896,6 +896,14 @@ impl Kernel {
             .is_some_and(|i| i.file.is_some())
     }
 
+    /// Whether the template, not the app, set property `p` on instance `id`.
+    pub(super) fn instance_owns(&self, id: u32, p: u16) -> bool {
+        self.instances
+            .map
+            .get(&id)
+            .is_some_and(|i| !i.app_props.contains(&p))
+    }
+
     /// Whether `id` names an instance's parameter (dynamic property range).
     pub(super) fn is_instance(&self, id: u32) -> bool {
         self.instances.map.contains_key(&id)

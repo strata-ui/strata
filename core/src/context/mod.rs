@@ -252,6 +252,10 @@ impl Context {
         let mut kernel = Kernel::new(backend.info(), renderer);
         // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
+        // spec 27.4: STRATA_INSPECT=1 opens the Inspector
+        // only with windows of its own: headless and embedded contexts show none
+        let native = config.flags & (init_flags::HEADLESS | init_flags::EMBEDDED) == 0;
+        kernel.set_inspect(native && std::env::var("STRATA_INSPECT").is_ok_and(|v| v == "1"));
         if recorder.is_some() {
             kernel.start_recording();
         }
