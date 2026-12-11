@@ -94,6 +94,16 @@ impl Store {
         }
     }
 
+    /// The value stored for exactly this property and variant (no selection rule).
+    pub fn exact(&self, slot: Slot, prop: PropertyId, mask: StateMask) -> Option<&Value> {
+        let entries = self.values(slot);
+        entries
+            .binary_search_by_key(&(prop, mask.0), |e| (e.prop, e.mask.0))
+            .ok()
+            .and_then(|i| entries.get(i))
+            .map(|e| &e.value)
+    }
+
     /// `RESET` (spec 06.2). `prop = None` affects every property; `mask = None` every variant.
     pub fn reset(&mut self, slot: Slot, prop: Option<PropertyId>, mask: Option<StateMask>) {
         let entries = &mut self.values_mut(slot).entries;

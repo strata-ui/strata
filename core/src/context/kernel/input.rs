@@ -541,6 +541,8 @@ impl Kernel {
         }
         // `drag_value` tracks follow the pointer (spec 21.3)
         self.behavior_pointer(&input, id, &path);
+        // DataGrid rows and headers (spec 21.5)
+        self.grid_pointer(&input, id, &path);
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {
             Some(c) => k.nodes.slot(NodeId(c)).map(|s| (c, s)),

@@ -306,6 +306,8 @@ impl Kernel {
         // first, so that instances in an overlay resolve their tokens in the owner window's mode
         self.destroy_closed_menus();
         self.tick_tooltips();
+        // spec 21.5: DataGrids write their header and the app's rows
+        self.grids_sync();
         // stage 3: instances whose states changed evaluate their `when` and `bind` again
         self.instances_after_states();
         // the tree lives on the UI thread; elsewhere everything waits for the next pass there

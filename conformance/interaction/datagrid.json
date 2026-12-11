@@ -1,0 +1,864 @@
+{
+  "id": "interaction/datagrid",
+  "spec": "21-templates-widgets.md#215-native-component-datagrid",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            300,
+            200
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "RESOURCE_CREATE",
+          "node": 50,
+          "kind": "template",
+          "path": "strata:DataGrid"
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "TEMPLATE_INSTANTIATE",
+          "node": 10,
+          "resource": 50
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 10
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 160
+        },
+        {
+          "op": "SET_PARAM_COLUMNS",
+          "node": 10,
+          "id": 32768,
+          "columns": [
+            {
+              "title": "Name",
+              "width": 100,
+              "min_width": 40,
+              "flags": [
+                "sortable",
+                "resizable"
+              ],
+              "id": 7
+            },
+            {
+              "title": "Size",
+              "width": 60,
+              "align": 2,
+              "flags": [
+                "sortable",
+                "reorderable"
+              ],
+              "id": 8
+            }
+          ]
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 32769,
+          "value": 50
+        },
+        {
+          "op": "SET_PARAM",
+          "node": 10,
+          "id": 32771,
+          "value": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "CREATE",
+          "node": 100,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 200,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 201,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 300,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 300,
+          "prop": "text",
+          "value": "Apple"
+        },
+        {
+          "op": "CREATE",
+          "node": 301,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 301,
+          "prop": "text",
+          "value": "0"
+        },
+        {
+          "op": "APPEND",
+          "node": 200,
+          "child": 300
+        },
+        {
+          "op": "APPEND",
+          "node": 201,
+          "child": 301
+        },
+        {
+          "op": "APPEND",
+          "node": 100,
+          "child": 200
+        },
+        {
+          "op": "APPEND",
+          "node": 100,
+          "child": 201
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 100,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 101,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 202,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 203,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 302,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 302,
+          "prop": "text",
+          "value": "Banana"
+        },
+        {
+          "op": "CREATE",
+          "node": 303,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 303,
+          "prop": "text",
+          "value": "1"
+        },
+        {
+          "op": "APPEND",
+          "node": 202,
+          "child": 302
+        },
+        {
+          "op": "APPEND",
+          "node": 203,
+          "child": 303
+        },
+        {
+          "op": "APPEND",
+          "node": 101,
+          "child": 202
+        },
+        {
+          "op": "APPEND",
+          "node": 101,
+          "child": 203
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 101,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 102,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 204,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 205,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 304,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 304,
+          "prop": "text",
+          "value": "Cherry"
+        },
+        {
+          "op": "CREATE",
+          "node": 305,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 305,
+          "prop": "text",
+          "value": "2"
+        },
+        {
+          "op": "APPEND",
+          "node": 204,
+          "child": 304
+        },
+        {
+          "op": "APPEND",
+          "node": 205,
+          "child": 305
+        },
+        {
+          "op": "APPEND",
+          "node": 102,
+          "child": 204
+        },
+        {
+          "op": "APPEND",
+          "node": 102,
+          "child": 205
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 102,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 103,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 206,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 207,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 306,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 306,
+          "prop": "text",
+          "value": "Date"
+        },
+        {
+          "op": "CREATE",
+          "node": 307,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 307,
+          "prop": "text",
+          "value": "3"
+        },
+        {
+          "op": "APPEND",
+          "node": 206,
+          "child": 306
+        },
+        {
+          "op": "APPEND",
+          "node": 207,
+          "child": 307
+        },
+        {
+          "op": "APPEND",
+          "node": 103,
+          "child": 206
+        },
+        {
+          "op": "APPEND",
+          "node": 103,
+          "child": 207
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 103,
+          "slot": 0
+        },
+        {
+          "op": "CREATE",
+          "node": 104,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 208,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 209,
+          "type": "box"
+        },
+        {
+          "op": "CREATE",
+          "node": 308,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 308,
+          "prop": "text",
+          "value": "Elder"
+        },
+        {
+          "op": "CREATE",
+          "node": 309,
+          "type": "text"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 309,
+          "prop": "text",
+          "value": "4"
+        },
+        {
+          "op": "APPEND",
+          "node": 208,
+          "child": 308
+        },
+        {
+          "op": "APPEND",
+          "node": 209,
+          "child": 309
+        },
+        {
+          "op": "APPEND",
+          "node": 104,
+          "child": 208
+        },
+        {
+          "op": "APPEND",
+          "node": 104,
+          "child": 209
+        },
+        {
+          "op": "APPEND",
+          "node": 10,
+          "child": 104,
+          "slot": 0
+        },
+        {
+          "op": "QUERY",
+          "node": 200,
+          "kind": "node_rect",
+          "request": 1
+        },
+        {
+          "op": "QUERY",
+          "node": 201,
+          "kind": "node_rect",
+          "request": 2
+        },
+        {
+          "op": "QUERY",
+          "node": 202,
+          "kind": "node_state",
+          "request": 3
+        },
+        {
+          "op": "QUERY",
+          "node": 100,
+          "kind": "node_rect",
+          "request": 5
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 50,
+          "y": 96
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 50,
+          "y": 96
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 50,
+          "y": 152,
+          "modifiers": "shift"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 50,
+          "y": 152,
+          "modifiers": "shift"
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "ArrowDown",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "a",
+          "pressed": true,
+          "modifiers": "ctrl"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_KEY",
+          "node": 1,
+          "key": "Enter",
+          "pressed": true
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 50,
+          "y": 15
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 50,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 99,
+          "y": 15
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "button": "primary",
+          "x": 129,
+          "y": 15
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 129,
+          "y": 15
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_TEXT",
+          "node": 1,
+          "text": "c"
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 50,
+          "y": 68
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 50,
+          "y": 68
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "button": "primary",
+          "x": 50,
+          "y": 68
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "button": "primary",
+          "x": 50,
+          "y": 68
+        }
+      ]
+    },
+    {
+      "batch_id": 13,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 102,
+          "kind": "node_state",
+          "request": 4
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "TEMPLATE_REGISTERED",
+      "node": 50
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 10,
+      "a": 0,
+      "b": 8
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 202,
+      "b": 3,
+      "v": [
+        {
+          "u32": 0
+        }
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 200,
+      "b": 1,
+      "v": [
+        1,
+        34,
+        100,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 201,
+      "b": 2,
+      "v": [
+        101,
+        34,
+        60,
+        20
+      ]
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 100,
+      "b": 5,
+      "v": [
+        1,
+        30,
+        298,
+        28
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32772,
+      "data_u32": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32773,
+      "v": [
+        {
+          "u32": 2
+        }
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32772,
+      "data_u32": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32773,
+      "v": [
+        {
+          "u32": 4
+        }
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32772,
+      "data_u32": [
+        1,
+        5,
+        6
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32773,
+      "v": [
+        {
+          "u32": 5
+        }
+      ]
+    },
+    {
+      "type": "VISIBLE_RANGE",
+      "node": 10,
+      "a": 0,
+      "b": 9
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32772,
+      "data_u32": [
+        1,
+        0,
+        50
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10,
+      "a": 1,
+      "b": 5
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32774,
+      "v": [
+        0,
+        1
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32768,
+      "data_u32": [
+        2,
+        null,
+        4,
+        1124204544,
+        1109393408,
+        0,
+        3,
+        0,
+        7
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32772,
+      "data_u32": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "type": "VALUE_CHANGED",
+      "node": 10,
+      "a": 32773,
+      "v": [
+        {
+          "u32": 2
+        }
+      ]
+    },
+    {
+      "type": "ACTIVATE",
+      "node": 10,
+      "a": 0,
+      "b": 2
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 102,
+      "b": 4,
+      "v": [
+        {
+          "u32": 1057
+        }
+      ]
+    }
+  ]
+}

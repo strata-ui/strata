@@ -1,0 +1,33 @@
+strata-template version=1
+
+// The native component DataGrid (spec 21.5): the core provides it as the template resource
+// with the path `strata:DataGrid`. The parameters keep these IDs; the kernel module
+// `datagrid` drives the header cells, the rows of the slot `rows` (a virtual scroll node)
+// and the keyboard, pointer and events.
+template "strata:DataGrid" {
+    role "grid"
+    param "columns" type="data:ColumnList" id=0x8000
+    param "row_count" type="u32" default=0 id=0x8001
+    param "row_height" type="f32" default=28 id=0x8002
+    param "selection_mode" type="enum:SelectionMode" default="single" id=0x8003
+    param "selection" type="data:IndexRanges" id=0x8004
+    param "focused_row" type="u32" default=0 id=0x8005
+    param "sort" type="vec2" id=0x8006
+    param "tree" type="bool" default=#false id=0x8007
+    param "row_levels" type="data:U32Array" id=0x8008
+    param "row_expandable" type="data:IndexRanges" id=0x8009
+    param "row_expanded" type="data:IndexRanges" id=0x800A
+    param "first_index" type="u32" default=0 id=0x800B
+    behavior "focusable"
+    slot "rows"
+
+    root {
+        set flex_direction="column" overflow="clip" background_color="token(bg/surface)" border_color="token(border/default)" border_width="1px" corner_radius="token(radius/sm)"
+        node "box" part="header" {
+            set flex_direction="row" flex_shrink=0 background_color="token(bg/subtle)" border_color="token(border/default)" border_width="0 0 1px 0"
+        }
+        node "slot" name="rows" {
+            set flex_grow=1 flex_shrink=1 min_height="0px"
+        }
+    }
+}

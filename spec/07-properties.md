@@ -456,6 +456,7 @@ All enums and flag enums with their numeric values:
 - **ScrollBehavior**, enum (u32): `instant` = 0, `smooth` = 1
 - **ScrollSnap**, enum (u32): `none` = 0, `start` = 1, `center` = 2, `end` = 3
 - **Scrollbar**, enum (u32): `auto` = 0, `always` = 1, `never` = 2, `overlay` = 3
+- **SelectionMode**, enum (u32): Selection mode of the native component DataGrid (spec 21.5). `none` = 0, `single` = 1, `multiple` = 2
 - **Severity**, enum (u32): `info` = 0, `warning` = 1, `error` = 2
 - **StateMask**, flags (u32 bit mask): States for property state variants (field b of SET, SET_DATA, RESET). `hover` = 0x1, `pressed` = 0x2, `focus` = 0x4, `focus_visible` = 0x8, `disabled` = 0x10, `selected` = 0x20, `checked` = 0x40, `expanded` = 0x80, `invalid` = 0x100, `drag_over` = 0x200, `focus_within` = 0x400, `read_only` = 0x800
 - **Sticky**, enum (u32): `none` = 0, `top` = 1, `bottom` = 2, `left` = 3, `right` = 4

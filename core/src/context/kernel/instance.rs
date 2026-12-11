@@ -73,6 +73,8 @@ pub(super) struct Instances {
     grabs: Vec<(u32, f32)>,
     /// Template overlays whose instance was destroyed, to destroy after it.
     doomed: Vec<u32>,
+    /// The instances of the native component DataGrid (spec 21.5).
+    pub(super) grids: IdMap<u32, super::datagrid::Grid>,
 }
 
 impl Instances {
@@ -393,6 +395,10 @@ impl Kernel {
             let parent_node = nodes[*parent];
             let node_type = match &e.kind {
                 Kind::Node(nt) => Some(*nt),
+                // spec 21.5: the DataGrid's rows lie in a virtual scroll node
+                Kind::Slot(_) if t.name == crate::resource::template::DATA_GRID => {
+                    Some(NodeType::Scroll)
+                }
                 Kind::Slot(_) => Some(NodeType::Box),
                 Kind::Use(_) => Some(NodeType::TemplateInstance),
                 Kind::Overlay { .. } => Some(NodeType::Overlay),
@@ -526,6 +532,9 @@ impl Kernel {
         }
         self.evaluate(id);
         self.behaviors_built(id);
+        if t.name == crate::resource::template::DATA_GRID {
+            self.grid_built(id);
+        }
     }
 
     /// Applies `set` and `bind` of an instance for its current parameters and states.
@@ -789,6 +798,12 @@ impl Kernel {
         if let Some(slot) = inst.params.get_mut(i) {
             *slot = fixed;
         }
+        // spec 21.5: the app's own focus or selection is where the next Shift range starts
+        if matches!(p.name.as_str(), "focused_row" | "selection")
+            && let Some(g) = self.instances.grids.get_mut(&node)
+        {
+            g.anchor = None;
+        }
         self.evaluate(node);
         self.behavior_param_changed(node);
         Ok(true)
@@ -889,6 +904,7 @@ impl Kernel {
     /// Forgets a destroyed node.
     pub(super) fn instance_removed(&mut self, id: u32) {
         self.instances.map.remove(&id);
+        self.grid_removed(id);
         self.instances.drags.retain(|(_, i)| *i != id);
         // its overlays are roots of their own: they go after it
         for o in self.instances.overlays_of.remove(&id).unwrap_or_default() {
@@ -1106,6 +1122,17 @@ impl Kernel {
     /// A behavior changed parameter `name`: the instance follows and the app hears of it
     /// with `VALUE_CHANGED` (spec 21.2); no event when the value stays the same.
     pub(super) fn behavior_set(&mut self, id: u32, name: &str, value: Fixed) {
+        self.behavior_set_with(id, name, value, None);
+    }
+
+    /// [`Kernel::behavior_set`] with the event's data given (a value with `DataRef`s).
+    pub(super) fn behavior_set_with(
+        &mut self,
+        id: u32,
+        name: &str,
+        value: Fixed,
+        payload: Option<crate::context::events::Payload>,
+    ) {
         let Some(inst) = self.instances.map.get_mut(&id) else {
             return;
         };
@@ -1135,10 +1162,13 @@ impl Kernel {
         e.node = id;
         e.node_bound = true;
         e.a = u32::from(prop_id);
-        match value {
-            Fixed::Words(w) => e.v = w,
-            Fixed::Bytes(b) => e.data = Some(crate::context::events::Payload::plain(&b)),
-            Fixed::Token(_) => {}
+        match (value, payload) {
+            (_, Some(payload)) => e.data = Some(payload),
+            (Fixed::Words(w), None) => e.v = w,
+            (Fixed::Bytes(b), None) => {
+                e.data = Some(crate::context::events::Payload::plain(&b));
+            }
+            (Fixed::Token(_), None) => {}
         }
         self.events.push(e);
         self.evaluate(id);

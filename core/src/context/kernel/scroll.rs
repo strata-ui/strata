@@ -541,7 +541,8 @@ impl Kernel {
         for (id, range) in ranges {
             if self.scroll.ranges.insert(id, range) != Some(range) {
                 let mut e = Event::new(event_type::VISIBLE_RANGE);
-                e.node = id;
+                // spec 21.5: a DataGrid reports the rows of its body itself
+                e.node = self.grid_of_body(id).unwrap_or(id);
                 e.node_bound = true;
                 e.a = range.0;
                 e.b = range.1;
