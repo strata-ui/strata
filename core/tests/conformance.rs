@@ -7,7 +7,8 @@
 
 //! Conformance runner of the Rust core (spec 27.1): `conformance/writer` checks the neutral
 //! operation encoding used here against the expected bytes, `conformance/kernel` runs command
-//! buffers through a headless context and compares the events.
+//! buffers through a headless context and compares the events, `conformance/record` checks the
+//! recording that `STRATA_RECORD` writes of such a session (spec 27.4, 27.5).
 
 use std::path::{Path, PathBuf};
 
@@ -805,6 +806,7 @@ fn writer() {
 
 // --- Kernel ----------------------------------------------------------------------------------
 
+#[derive(Debug, PartialEq)]
 struct Event {
     ty: u16,
     sub: u16,
@@ -958,16 +960,70 @@ fn interaction() {
     run("interaction");
 }
 
-/// Runs every case of `conformance/<part>` headless, one frame per batch.
-fn run(part: &str) {
-    let config = Config {
+/// The configuration of every conformance context: headless, paths relative to the
+/// conformance directory.
+fn config() -> Config {
+    Config {
         flags: init_flags::HEADLESS,
         app_id: "dev.strata.conformance".into(),
         app_name: "Conformance".into(),
         // paths in cases are relative to the conformance directory
         resource_root: Some(root().to_string_lossy().into_owned()),
         ..Config::default()
-    };
+    }
+}
+
+/// A headless context past its startup frame.
+fn start(id: &str) -> Context {
+    let ctx = Context::new(&config()).unwrap();
+    let mut out = vec![0u8; 1 << 20];
+    let startup = ctx.frame(0, &mut out).unwrap();
+    assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
+    ctx
+}
+
+/// Submits one buffer and runs frames until one delivers no events; the return code of
+/// `strata_submit`.
+fn step(ctx: &Context, bytes: &[u8], events: &mut Vec<Event>) -> i64 {
+    let mut out = vec![0u8; 1 << 20];
+    let result = ctx.submit(bytes).map_err(strata::Error::code);
+    loop {
+        let r = ctx.frame(0, &mut out).unwrap();
+        if r.events == 0 {
+            break;
+        }
+        events.extend(decode(&out[..r.written]));
+    }
+    result.err().map_or(0, i64::from)
+}
+
+/// Applies the batches of a case, each in its own frame so platform reports follow their
+/// batch, and checks their return codes.
+fn play(ctx: &Context, id: &str, case: &Json) -> Vec<Event> {
+    let mut events = Vec::new();
+    for batch in case["batches"].as_array().unwrap() {
+        let bytes = match batch.get("hex") {
+            Some(h) => hex(h.as_str().unwrap()),
+            None => encode(batch),
+        };
+        let want = batch.get("submit").and_then(Json::as_i64).unwrap_or(0);
+        let code = step(ctx, &bytes, &mut events);
+        assert_eq!(code, want, "{id}: return code of strata_submit");
+    }
+    events
+}
+
+fn check_events(id: &str, events: &[Event], case: &Json) {
+    if let Some(want) = case.get("expect").and_then(Json::as_array) {
+        assert_eq!(events.len(), want.len(), "{id}: number of events");
+        for (i, (got, w)) in events.iter().zip(want).enumerate() {
+            check_event(id, i, got, w);
+        }
+    }
+}
+
+/// Runs every case of `conformance/<part>` headless, one frame per batch.
+fn run(part: &str) {
     let cases = cases(part);
     assert!(!cases.is_empty());
     for (_, case) in cases {
@@ -976,38 +1032,9 @@ fn run(part: &str) {
             case["spec"].is_string(),
             "{id}: every test names its spec section (spec 27.1)"
         );
-        let ctx = Context::new(&config).unwrap();
-        let mut out = vec![0u8; 1 << 20];
-        let startup = ctx.frame(0, &mut out).unwrap();
-        assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
-        // every batch is applied in its own frame, so platform reports follow their batch
-        let mut events = Vec::new();
-        for batch in case["batches"].as_array().unwrap() {
-            let bytes = match batch.get("hex") {
-                Some(h) => hex(h.as_str().unwrap()),
-                None => encode(batch),
-            };
-            let result = ctx.submit(&bytes).map_err(strata::Error::code);
-            let want = batch.get("submit").and_then(Json::as_i64).unwrap_or(0);
-            assert_eq!(
-                result.err().map_or(0, i64::from),
-                want,
-                "{id}: return code of strata_submit"
-            );
-            loop {
-                let r = ctx.frame(0, &mut out).unwrap();
-                if r.events == 0 {
-                    break;
-                }
-                events.extend(decode(&out[..r.written]));
-            }
-        }
-        if let Some(want) = case.get("expect").and_then(Json::as_array) {
-            assert_eq!(events.len(), want.len(), "{id}: number of events");
-            for (i, (got, w)) in events.iter().zip(want).enumerate() {
-                check_event(id, i, got, w);
-            }
-        }
+        let ctx = start(id);
+        let events = play(&ctx, id, &case);
+        check_events(id, &events, &case);
         if let Some(image) = case.get("image") {
             check_image(&ctx, id, image);
         }
@@ -1090,6 +1117,203 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
+// --- Recording -------------------------------------------------------------------------------
+
+/// Names the case `record_session` plays; set only for the child process of `record`.
+const RECORD_CASE: &str = "STRATA_CONFORMANCE_RECORD_CASE";
+
+/// spec 27.4, 27.5: each case of `conformance/record` is played in a child process of this
+/// test binary with `STRATA_RECORD` set (the core reads it at `Context::new`, and changing the
+/// environment of this process would race the other tests), then the file is checked: the
+/// format, one command entry per batch, the events, the resources, what must not appear in
+/// it, and that the recorded commands replay to the recorded events.
+#[test]
+fn record() {
+    let cases = cases("record");
+    assert!(!cases.is_empty());
+    let exe = std::env::current_exe().unwrap();
+    for (path, case) in cases {
+        let id = case["id"].as_str().unwrap();
+        assert!(
+            case["spec"].is_string(),
+            "{id}: every test names its spec section (spec 27.1)"
+        );
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let file = std::env::temp_dir().join(format!(
+            "strata-conformance-{}-{stem}.strec",
+            std::process::id()
+        ));
+        let child = std::process::Command::new(&exe)
+            .args(["record_session", "--exact", "--ignored", "--test-threads=1"])
+            .env("STRATA_RECORD", &file)
+            .env(RECORD_CASE, &path)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{id}: the recorded session failed: {}{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let bytes = std::fs::read(&file);
+        let _ = std::fs::remove_file(&file);
+        let bytes = bytes.unwrap_or_else(|e| panic!("{id}: no recording at {file:?}: {e}"));
+        check_recording(id, &case, &bytes);
+    }
+}
+
+/// The session `record` records: the batches of the case named by [`RECORD_CASE`].
+#[test]
+#[ignore = "the child process of `record`, which sets STRATA_RECORD for it"]
+fn record_session() {
+    let Ok(path) = std::env::var(RECORD_CASE) else {
+        return;
+    };
+    let case: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let id = case["id"].as_str().unwrap();
+    let ctx = start(id);
+    play(&ctx, id, &case);
+    ctx.shutdown().unwrap();
+}
+
+/// One entry of a recording (spec 27.5).
+struct Entry<'a> {
+    kind: u8,
+    data: &'a [u8],
+}
+
+/// Splits a recording into its entries, checking the header and the entry layout.
+fn entries<'a>(id: &str, bytes: &'a [u8]) -> Vec<Entry<'a>> {
+    assert!(bytes.len() >= 16, "{id}: a header of 16 bytes");
+    assert_eq!(&bytes[..4], b"STRR", "{id}: magic");
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 1, "{id}: version");
+    assert_eq!(&bytes[6..8], [0, 0], "{id}: reserved header bytes");
+    let mut out = Vec::new();
+    let (mut at, mut last_time) = (16, 0);
+    while at < bytes.len() {
+        assert!(at + 16 <= bytes.len(), "{id}: entry {} cut off", out.len());
+        let time = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        assert!(
+            time >= last_time,
+            "{id}: entry {} goes back in time",
+            out.len()
+        );
+        last_time = time;
+        let kind = bytes[at + 8];
+        assert!(
+            (1..=4).contains(&kind),
+            "{id}: entry {} kind {kind}",
+            out.len()
+        );
+        assert_eq!(
+            &bytes[at + 9..at + 12],
+            [0, 0, 0],
+            "{id}: reserved entry bytes"
+        );
+        let length = word(bytes, at + 12) as usize;
+        let data = bytes
+            .get(at + 16..at + 16 + length)
+            .unwrap_or_else(|| panic!("{id}: entry {} longer than the file", out.len()));
+        out.push(Entry { kind, data });
+        at += 16 + length;
+    }
+    out
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn check_recording(id: &str, case: &Json, bytes: &[u8]) {
+    let entries = entries(id, bytes);
+    let of = |kind: u8| -> Vec<&[u8]> {
+        entries
+            .iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| e.data)
+            .collect()
+    };
+    // kind 1 first: the configuration the context was created with
+    assert_eq!(
+        entries.first().map(|e| e.kind),
+        Some(1),
+        "{id}: configuration first"
+    );
+    let json: Json = serde_json::from_slice(entries[0].data).unwrap();
+    assert_eq!(
+        json["app_id"], "dev.strata.conformance",
+        "{id}: configuration"
+    );
+    assert_eq!(
+        json["flags"],
+        u64::from(init_flags::HEADLESS),
+        "{id}: configuration"
+    );
+    // what must never reach the file (password contents), but was submitted
+    let secrets: Vec<&str> = case["record"]["absent"]
+        .as_array()
+        .map(|a| a.iter().map(|s| s.as_str().unwrap()).collect())
+        .unwrap_or_default();
+    for secret in &secrets {
+        assert!(
+            !contains(bytes, secret.as_bytes()),
+            "{id}: {secret:?} is in the recording"
+        );
+    }
+    // kind 2: every batch as applied, verbatim unless it carries a secret
+    let batches = case["batches"].as_array().unwrap();
+    let commands = of(2);
+    assert_eq!(commands.len(), batches.len(), "{id}: command entries");
+    let mut redacted = false;
+    for (i, (got, batch)) in commands.iter().zip(batches).enumerate() {
+        let sent = encode(batch);
+        assert_eq!(got.len(), sent.len(), "{id}: command entry {i} length");
+        if secrets.iter().any(|s| contains(&sent, s.as_bytes())) {
+            redacted = true;
+            assert_eq!(got[..32], sent[..32], "{id}: command entry {i} header");
+        } else {
+            assert_eq!(*got, sent, "{id}: command entry {i}");
+        }
+    }
+    assert_eq!(
+        redacted,
+        !secrets.is_empty(),
+        "{id}: the secrets are submitted"
+    );
+    // kind 3: the startup frame, then what the session delivered
+    let buffers = of(3);
+    let startup = buffers.first().map(|b| decode(b)).unwrap_or_default();
+    assert_eq!(
+        startup.len(),
+        2,
+        "{id}: CAPABILITIES and SYSTEM_SETTINGS recorded"
+    );
+    let events: Vec<Event> = buffers[1..].iter().flat_map(|b| decode(b)).collect();
+    check_events(id, &events, case);
+    // kind 4: the content of path resources, as read
+    for want in case["record"]["resources"].as_array().into_iter().flatten() {
+        let path = want["path"].as_str().unwrap();
+        let content = std::fs::read(root().join(path)).unwrap();
+        let mut entry = u(want, "node").to_le_bytes().to_vec();
+        entry.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
+        entry.extend(path.as_bytes());
+        entry.extend(content);
+        assert!(
+            of(4).contains(&entry.as_slice()),
+            "{id}: resource {path} not recorded"
+        );
+    }
+    // the recorded commands alone reproduce the recorded events (spec 27.4 replay)
+    let ctx = start(id);
+    let mut replayed = Vec::new();
+    for (i, command) in commands.iter().enumerate() {
+        let want = batches[i].get("submit").and_then(Json::as_i64).unwrap_or(0);
+        let code = step(&ctx, command, &mut replayed);
+        assert_eq!(code, want, "{id}: replayed return code of batch {i}");
+    }
+    assert_eq!(replayed, events, "{id}: replayed events");
+}
+
 // --- Fuzz seeds ------------------------------------------------------------------------------
 
 /// Writes the seed corpus of the cargo-fuzz targets into `core/fuzz/seeds/<target>`: the
@@ -1106,7 +1330,7 @@ fn fuzz_seeds() {
         d
     };
     let (buffer, resource, font) = (dir("buffer"), dir("resource"), dir("font"));
-    for part in ["kernel", "layout", "render", "interaction"] {
+    for part in ["kernel", "layout", "render", "interaction", "record"] {
         for (path, case) in cases(part) {
             let mut bytes = Vec::new();
             for batch in case["batches"].as_array().unwrap() {
