@@ -65,7 +65,7 @@ template "Checkbox" {
 | `behavior "name" ...` | behavior building block (21.3) |
 | `root { ... }` | content of the instance itself (the instance behaves like a `box`) |
 | `node "type" part="name" { ... }` | internal node; `part` makes it addressable for styles and behavior |
-| `node "slot" name="default"` | placeholder: the slot's children are attached here (behaves like a `box`) |
+| `node "slot" name="default" type="box"` | placeholder: the slot's children are attached here. `type` is `box` (default) or `scroll`; the placeholder behaves like a node of that type and takes its properties ([RFC 0002](rfcs/0002-slot-type-widget-aliases.md)) |
 | `node "template" use="Name"` | nested instance of another template |
 | `overlay part="name" kind="menu" anchor="part"` | overlay belonging to the template (for menus, popups) |
 | `set prop=value ... when="expression"` | fixed values; with `when` only under the condition |
@@ -165,7 +165,7 @@ Every official style ([22](22-styles-themes.md)) MUST provide these templates wi
 | `Toolbar`, `StatusBar` | template | slots | none |
 | `TitleBar` | template | `title`, `icon`, slots `leading`, `center`, `trailing`; sets window roles and uses insets | none |
 | `NavigationList` / `Sidebar` | template | `value`, slot `items` | `VALUE_CHANGED` |
-| `VirtualList` | template on `scroll` | `count`, `estimated_size` | `VISIBLE_RANGE` |
+| `VirtualList` | template on `scroll` | `count`, `estimated_size`, `first_index` (row shown by the first child of slot `items`, like `virtual_first_index`) | `VISIBLE_RANGE` |
 | `DataGrid` | native component | see 21.5 | see 21.5 |
 | `Link` | template | `label`, `href` | `ACTIVATE` |
 | `Avatar` | template | `image`, `initials` | none |
@@ -173,7 +173,7 @@ Every official style ([22](22-styles-themes.md)) MUST provide these templates wi
 | `FileDropZone` | template | `formats`, `label` | `DROP` |
 | `Breadcrumb` | template | `items` (data:StringList) | `ACTIVATE` with index |
 
-The fixed parameter IDs of the standard widgets are in the manifest `widgets.kdl` of the standard style; the IDs are the same across all official styles.
+The fixed parameter IDs of the standard widgets are in the manifest `widgets.kdl` of the standard style; the IDs are the same across all official styles. A widget with two names in the table (`Collapsible` / `Accordion`) is one template; the manifest gives the second name as `alias` (`widget "Collapsible" file="templates/collapsible.kdl" alias="Accordion"`). Every name and alias names exactly one widget of the manifest.
 
 ## 21.5 Native component `DataGrid`
 

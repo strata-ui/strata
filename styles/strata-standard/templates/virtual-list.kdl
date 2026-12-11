@@ -1,0 +1,20 @@
+strata-template version=1
+
+// VirtualList (spec 21.4, RFC 0002): a virtual `scroll` (spec 11.9) of `count` rows,
+// `estimated_size` px each until measured. The instance reports VISIBLE_RANGE; the app puts one
+// node per needed row into slot `items` and sets `first_index` to the row its first child shows.
+template "VirtualList" {
+    role "list"
+    param "count" type="u32" default=0 id=0x84C0
+    param "estimated_size" type="f32" default=32 id=0x84C1
+    param "first_index" type="u32" default=0 id=0x84C2
+    slot "items"
+
+    root {
+        set flex_direction="column" overflow="clip"
+        node "slot" name="items" type="scroll" {
+            set flex_grow=1 flex_shrink=1 min_height="0px"
+            bind virtual_count="count" virtual_estimated_size="estimated_size" virtual_first_index="first_index"
+        }
+    }
+}

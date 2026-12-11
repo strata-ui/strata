@@ -525,12 +525,8 @@ impl Kernel {
         for (i, (e, parent)) in order.iter().enumerate().skip(1) {
             let parent_node = nodes[*parent];
             let node_type = match &e.kind {
-                Kind::Node(nt) => Some(*nt),
-                // spec 21.5: the DataGrid's rows lie in a virtual scroll node
-                Kind::Slot(_) if t.name == crate::resource::template::DATA_GRID => {
-                    Some(NodeType::Scroll)
-                }
-                Kind::Slot(_) => Some(NodeType::Box),
+                // a DataGrid's slot compiles as a `scroll` (spec 21.5)
+                Kind::Node(nt) | Kind::Slot(_, nt) => Some(*nt),
                 Kind::Use(_) => Some(NodeType::TemplateInstance),
                 Kind::Overlay { .. } => Some(NodeType::Overlay),
                 Kind::Root => None,
@@ -569,7 +565,7 @@ impl Kernel {
             self.layout_rechild(Some(parent_slot));
             nodes[i] = node;
             match &e.kind {
-                Kind::Slot(k) => {
+                Kind::Slot(k, _) => {
                     if let Some(s) = slots.get_mut(*k) {
                         *s = node;
                     }

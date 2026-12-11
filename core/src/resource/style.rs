@@ -538,15 +538,20 @@ pub struct Widget {
     pub name: String,
     /// The template file, e.g. `templates/button.kdl`.
     pub file: String,
+    /// The second name spec 21.4 gives the widget, e.g. `Accordion` for `Collapsible`
+    /// (`alias="Accordion"`). Metadata only: nothing reads it yet (a generator would emit
+    /// the widget under both names); unique across the manifest's names and aliases.
+    pub alias: Option<String>,
 }
 
 /// Parses a manifest `widgets.kdl`: `strata-widgets version=1`, then
-/// `widget "Name" file="templates/name.kdl"` per widget.
+/// `widget "Name" file="templates/name.kdl"` per widget, optionally with `alias="Other"`.
 ///
 /// # Errors
 ///
 /// A message for KDL errors, a missing header, a widget without a file, a path that leaves
-/// the style (`..`, absolute) or more than [`MAX_TOKENS`] widgets.
+/// the style (`..`, absolute), an `alias` that is no string, a name or alias used twice
+/// (an alias may not repeat any widget's name) or more than [`MAX_TOKENS`] widgets.
 pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "widgets.kdl is not UTF-8".to_owned())?;
     let nodes = kdl::parse(text).map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?;
@@ -558,6 +563,8 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
         return Err("unknown manifest format version".into());
     }
     let mut out = Vec::new();
+    // every name and alias names one widget (bounded: at most MAX_TOKENS widgets)
+    let mut seen = std::collections::BTreeSet::new();
     for n in nodes.iter().filter(|n| n.name == "widget") {
         if out.len() >= MAX_TOKENS {
             return Err(format!("more than {MAX_TOKENS} widgets"));
@@ -575,9 +582,20 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Vec<Widget>, String> {
         {
             return Err(format!("{at}: {name}: `{file}` leaves the style"));
         }
+        let alias = match n.prop("alias") {
+            None => None,
+            Some(Value::String(a)) => Some(a.clone()),
+            Some(_) => return Err(format!("{at}: {name}: `alias` must be a string")),
+        };
+        for n in std::iter::once(&name).chain(&alias) {
+            if !seen.insert(n.clone()) {
+                return Err(format!("{at}: `{n}` names more than one widget"));
+            }
+        }
         out.push(Widget {
             name,
             file: file.to_owned(),
+            alias,
         });
     }
     Ok(out)
@@ -975,14 +993,36 @@ tokens {
         let ok = parse_manifest(b"strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\"")
             .unwrap();
         assert_eq!(ok[0].file, "templates/a.kdl");
+        assert_eq!(ok[0].alias, None);
+        let aliased = parse_manifest(
+            b"strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\" alias=\"B\"",
+        )
+        .unwrap();
+        assert_eq!(aliased[0].alias.as_deref(), Some("B"));
         for bad in [
             "widget \"A\" file=\"a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"../a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"/a.kdl\"",
             "strata-widgets version=1\nwidget \"A\" file=\"C:/a.kdl\"",
             "strata-widgets version=1\nwidget \"A\"",
+            "strata-widgets version=1\nwidget \"A\" file=\"templates/a.kdl\" alias=1",
         ] {
             assert!(parse_manifest(bad.as_bytes()).is_err(), "{bad}");
+        }
+        // an alias repeats no widget's name or alias, before or after it
+        for bad in [
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"A\"",
+            "widget \"A\" file=\"templates/a.kdl\"\nwidget \"B\" file=\"templates/b.kdl\" alias=\"A\"",
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"B\"\nwidget \"B\" file=\"templates/b.kdl\"",
+            "widget \"A\" file=\"templates/a.kdl\" alias=\"C\"\nwidget \"B\" file=\"templates/b.kdl\" alias=\"C\"",
+            "widget \"A\" file=\"templates/a.kdl\"\nwidget \"A\" file=\"templates/b.kdl\"",
+        ] {
+            let bad = format!("strata-widgets version=1\n{bad}");
+            let e = parse_manifest(bad.as_bytes()).unwrap_err();
+            assert!(e.contains("names more than one widget"), "{bad}: {e}");
+            // the position is that of the widget line repeating the name
+            let line = format!("{}:", bad.lines().count());
+            assert!(e.starts_with(&line), "{bad}: {e}");
         }
     }
 
@@ -998,6 +1038,19 @@ tokens {
         ))
         .unwrap();
         let mut ids = BTreeMap::new();
+        // spec 21.4 gives these widgets a second name
+        let aliases: Vec<(&str, Option<&str>)> = manifest
+            .iter()
+            .map(|w| (w.name.as_str(), w.alias.as_deref()))
+            .filter(|(_, a)| a.is_some())
+            .collect();
+        assert_eq!(
+            aliases,
+            [
+                ("Collapsible", Some("Accordion")),
+                ("NavigationList", Some("Sidebar"))
+            ]
+        );
         for w in &manifest {
             let bytes = std::fs::read(dir.join(&w.file)).unwrap();
             let file = super::super::template::compile(&bytes)
@@ -1040,6 +1093,9 @@ tokens {
                 "Image" => &["source", "fit", "alt"],
                 "Splitter" => &["ratio", "orientation", "min", "max"],
                 "Spinner" => &["size"],
+                "IconButton" => &["icon", "label", "variant", "toggled"],
+                // `first_index`: RFC 0002
+                "VirtualList" => &["count", "estimated_size", "first_index"],
                 _ => &[],
             };
             for m in main {

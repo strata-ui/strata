@@ -1,5 +1,6 @@
-// The standard widgets of Strata Standard (spec 21.4): template name and file. Parameters,
-// their fixed IDs, slots and events are declared in the templates themselves.
+// The standard widgets of Strata Standard (spec 21.4): template name and file, and `alias` for
+// the second name spec 21.4 gives a widget. Parameters, their fixed IDs, slots and events are
+// declared in the templates themselves.
 strata-widgets version=1
 
 widget "Button" file="templates/button.kdl"
@@ -16,7 +17,7 @@ widget "Tag" file="templates/tag.kdl"
 widget "Card" file="templates/card.kdl"
 widget "Divider" file="templates/divider.kdl"
 widget "Link" file="templates/link.kdl"
-widget "Collapsible" file="templates/collapsible.kdl"
+widget "Collapsible" file="templates/collapsible.kdl" alias="Accordion"
 widget "Popover" file="templates/popover.kdl"
 widget "Dialog" file="templates/dialog.kdl"
 widget "Tooltip" file="templates/tooltip.kdl"
@@ -31,5 +32,7 @@ widget "Tab" file="templates/tab.kdl"
 widget "Avatar" file="templates/avatar.kdl"
 widget "Image" file="templates/image.kdl"
 widget "Splitter" file="templates/splitter.kdl"
-widget "NavigationList" file="templates/navigation-list.kdl"
+widget "NavigationList" file="templates/navigation-list.kdl" alias="Sidebar"
 widget "Spinner" file="templates/spinner.kdl"
+widget "IconButton" file="templates/icon-button.kdl"
+widget "VirtualList" file="templates/virtual-list.kdl"
