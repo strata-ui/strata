@@ -1,0 +1,17 @@
+[package]
+name = "strata-replay"
+description = "strata-replay (spec 27.4): plays back a .strec recording, with a window or headless."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# the core, fed the recorded buffers like the app fed them; its library is called `strata`
+strata-core = { path = "../../core" }
+# the configuration entry of a recording (spec 27.5)
+serde_json.workspace = true
+
+[lints]
+workspace = true

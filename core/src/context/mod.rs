@@ -5,6 +5,7 @@ pub mod events;
 mod kernel;
 mod loader;
 mod platform_info;
+pub mod record;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -133,6 +134,8 @@ struct Shared {
     loader: loader::Loader,
     /// Images converted for the renderer.
     images: Mutex<crate::render::ImageCache>,
+    /// `STRATA_RECORD` (spec 27.4); `None` without one or after a write failed.
+    recorder: Mutex<Option<record::Recorder>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -227,7 +230,11 @@ impl Context {
             !headless,
             backend.waker(),
         );
+        let recorder = start_recording(config);
         let mut kernel = Kernel::new(backend.info(), renderer);
+        if recorder.is_some() {
+            kernel.start_recording();
+        }
         kernel.set_clipboard(platform::clipboard::for_context(headless));
         let shared = Shared {
             pending: Mutex::new(Pending::default()),
@@ -240,6 +247,7 @@ impl Context {
             started: AtomicBool::new(false),
             loader,
             images: Mutex::default(),
+            recorder: Mutex::new(recorder),
         };
         Ok(Self {
             shared: Arc::new(shared),
@@ -318,12 +326,20 @@ impl Context {
             let mut kernel = self.kernel()?;
             for batch in &batches {
                 kernel.apply(batch);
+                self.record_commands(&kernel, batch);
             }
             // spec 05.6: loads start now, results arrive in this or a later frame
             let mut done = Vec::new();
-            self.shared.loader.start(kernel.take_load_jobs(), &mut done);
+            let mut jobs = kernel.take_load_jobs();
+            if self.recording() {
+                for job in &mut jobs {
+                    job.keep_bytes = true;
+                }
+            }
+            self.shared.loader.start(jobs, &mut done);
             done.extend(self.shared.loader.finished());
             for result in done {
+                self.record_resource(&result);
                 kernel.finish_load(result);
             }
             drop(kernel);
@@ -368,6 +384,7 @@ impl Context {
             }
             if kernel.has_events() || timeout_ms == 0 || timed_out {
                 let written = kernel.write_events(events).ok_or(Error::InvalidArgument)?;
+                self.record_events(&kernel);
                 return Ok(FrameOutput {
                     events: written.count,
                     written: written.bytes,
@@ -392,6 +409,48 @@ impl Context {
             backend.pump(wait, &mut reports);
             self.report(&mut reports)?;
         }
+    }
+
+    /// Runs `write` on the recorder, if there is one; a failed write ends the recording.
+    fn with_recorder(&self, write: impl FnOnce(&mut record::Recorder) -> bool) {
+        let mut slot = self
+            .shared
+            .recorder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(recorder) = slot.as_mut()
+            && !write(recorder)
+        {
+            *slot = None;
+        }
+    }
+
+    fn recording(&self) -> bool {
+        self.shared.recorder.lock().is_ok_and(|slot| slot.is_some())
+    }
+
+    fn record_commands(&self, kernel: &Kernel, batch: &Batch) {
+        self.with_recorder(|r| {
+            let bytes = record::redact_commands(batch, kernel.secret_records());
+            r.entry(record::kind::COMMANDS, &bytes)
+        });
+    }
+
+    /// The bytes the loader read for a path resource, in load order (spec 27.5 kind 4).
+    fn record_resource(&self, result: &kernel::resources::LoadResult) {
+        let Some((path, bytes)) = &result.read else {
+            return;
+        };
+        self.with_recorder(|r| {
+            let entry = record::resource_entry(result.id, bytes.as_deref(), path);
+            r.entry(record::kind::RESOURCE, &entry)
+        });
+    }
+
+    fn record_events(&self, kernel: &Kernel) {
+        self.with_recorder(|r| {
+            r.entry(record::kind::EVENTS, kernel.recorded_events()) && r.flush()
+        });
     }
 
     /// Hands window operations to the platform until none are left; a report can cause new
@@ -458,6 +517,8 @@ impl Context {
     /// [`Error::NotUiThread`].
     pub fn shutdown(&self) -> Result<(), Error> {
         self.check_ui_thread()?;
+        // a recording keeps what came after the last frame (spec 27.4)
+        self.with_recorder(record::Recorder::flush);
         // both locks guard plain data, so a panic elsewhere must not stop the shutdown: a
         // backend left behind would keep native windows open and the event loop taken
         let mut pending = self
@@ -483,3 +544,43 @@ impl Context {
 
 #[cfg(test)]
 mod tests;
+
+/// Starts a recording when `STRATA_RECORD` names a file (spec 27.4) and writes the
+/// configuration as its first entry.
+fn start_recording(config: &Config) -> Option<record::Recorder> {
+    // var_os: a path that is not UTF-8 (a non-UTF-8 TMPDIR on Unix) still records
+    let path = std::env::var_os("STRATA_RECORD").filter(|p| !p.is_empty())?;
+    let mut recorder = record::Recorder::create(std::path::Path::new(&path))?;
+    let text = |value: Option<&str>| value.map_or_else(|| "null".to_owned(), json_string);
+    let json = format!(
+        "{{\"app_id\":{},\"app_name\":{},\"app_version\":{},\"resource_root\":{},\"flags\":{},\"renderer\":{}}}",
+        json_string(&config.app_id),
+        json_string(&config.app_name),
+        text(config.app_version.as_deref()),
+        text(config.resource_root.as_deref()),
+        config.flags,
+        config.renderer,
+    );
+    recorder
+        .entry(record::kind::CONFIG, json.as_bytes())
+        .then_some(recorder)
+}
+
+/// A JSON string literal.
+fn json_string(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}

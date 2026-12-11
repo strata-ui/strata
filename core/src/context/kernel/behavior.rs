@@ -743,6 +743,10 @@ impl Kernel {
                 continue;
             };
             if self.part_node(id, part) == Some(input) {
+                // spec 27.4: the instance now carries password text too
+                if self.rec.on && self.secret_node(input) {
+                    self.rec.nodes.insert(id);
+                }
                 self.behavior_set(id, name, Fixed::Bytes(text.as_bytes().to_vec()));
             }
         }

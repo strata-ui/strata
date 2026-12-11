@@ -138,6 +138,21 @@ struct BatchState {
     per_code: HashMap<(D, bool), (u32, usize, u16)>,
 }
 
+/// What the kernel keeps for a recording (spec 27.4).
+#[derive(Debug, Default)]
+struct RecordState {
+    /// Recording is on.
+    on: bool,
+    /// Per record of the last applied batch: whether it carries password content, decided
+    /// while the record was applied.
+    records: Vec<bool>,
+    /// Nodes whose text is password content, for the whole session: password inputs and the
+    /// template instances their password parts report through.
+    nodes: std::collections::HashSet<u32>,
+    /// The last event buffer with password content masked.
+    events: Vec<u8>,
+}
+
 /// UI-thread state of a context.
 #[derive(Debug)]
 pub struct Kernel {
@@ -186,6 +201,8 @@ pub struct Kernel {
     cursor_at: crate::nodes::IdMap<u32, [f32; 2]>,
     /// Layout, the tree or a `cursor` changed since the cursor was found.
     cursor_dirty: bool,
+    /// What a recording needs (spec 27.4).
+    rec: RecordState,
     /// Undo history, password text and selection reports of `input` nodes (spec 12.7).
     inputs: edit::Inputs,
     /// Menus shown as overlays (spec 17.4).
@@ -248,6 +265,7 @@ impl Kernel {
             transformed: crate::nodes::IdSet::default(),
             cursor_at: crate::nodes::IdMap::default(),
             cursor_dirty: false,
+            rec: RecordState::default(),
             inputs: edit::Inputs::default(),
             menus: menu::Menus::default(),
             draining_overlays: false,
@@ -280,12 +298,44 @@ impl Kernel {
         !self.events.is_empty()
     }
 
+    /// Whether the focused node of `window` is a password input: what a host forwards to
+    /// that window is typed into it (spec 19.2, 27.4).
+    fn typing_into_password(&self, window: u32) -> bool {
+        self.focused_now()
+            .is_some_and(|(w, node, _)| w == window && self.is_password(node))
+    }
+
     /// Writes queued events into `out`, dropping those of destroyed nodes (spec 08.1).
     pub fn write_events(&mut self, out: &mut [u8]) -> Option<super::events::Written> {
         self.retarget_events();
+        if self.rec.on {
+            // the same events as delivered, with password text and keys masked (spec 27.4)
+            let mut copy = self.events.redacted(|e| {
+                matches!(
+                    e.ty,
+                    event_type::TEXT_CHANGED
+                        | event_type::COMPOSITION
+                        | event_type::TEXT_INPUT
+                        | event_type::VALUE_CHANGED
+                        | event_type::QUERY_RESULT
+                        | event_type::KEY_DOWN
+                        | event_type::KEY_UP
+                ) && self.secret_node(e.node)
+            });
+            let mut recorded = vec![0; out.len()];
+            let nodes = &self.nodes;
+            let written = copy.write(&mut recorded, |id| nodes.slot(NodeId(id)).is_some());
+            recorded.truncate(written.map_or(0, |w| w.bytes));
+            self.rec.events = recorded;
+        }
         let nodes = &self.nodes;
         self.events
             .write(out, |id| nodes.slot(NodeId(id)).is_some())
+    }
+
+    /// The last event buffer as a recording keeps it (spec 27.4).
+    pub fn recorded_events(&self) -> &[u8] {
+        &self.rec.events
     }
 
     /// Events of a template's internal nodes name the instance instead (spec 05.2: the app
@@ -293,8 +343,45 @@ impl Kernel {
     fn retarget_events(&mut self) {
         let nodes = &self.nodes;
         let overlays = self.instances.overlay_map();
-        self.events
-            .map_nodes(|id| instance::public_node(nodes, overlays, id));
+        let recording = self.rec.on;
+        let secret = &self.rec.nodes;
+        let mut found = Vec::new();
+        self.events.map_nodes(|id| {
+            let public = instance::public_node(nodes, overlays, id);
+            // the instance an internal password input reports through is secret too
+            if recording && public != id && secret.contains(&id) {
+                found.push(public);
+            }
+            public
+        });
+        self.rec.nodes.extend(found);
+    }
+
+    /// Turns on what recording needs (spec 27.4).
+    pub fn start_recording(&mut self) {
+        self.rec.on = true;
+    }
+
+    /// Per record of the last applied batch: whether it carries password content.
+    pub fn secret_records(&self) -> &[bool] {
+        &self.rec.records
+    }
+
+    /// Whether events of node `id` carry password content (spec 27.4).
+    pub fn secret_node(&self, id: u32) -> bool {
+        self.rec.nodes.contains(&id) || self.is_password(id)
+    }
+
+    /// Whether `record` writes or forwards password text in the current state.
+    fn record_is_secret(&self, record: Record) -> bool {
+        match record.opcode {
+            opcode::SET_DATA => record.prop == prop::VALUE && self.is_password(record.node),
+            opcode::INPUT_REPLACE => self.is_password(record.node),
+            opcode::HOST_TEXT | opcode::HOST_IME | opcode::HOST_KEY => {
+                self.typing_into_password(record.node)
+            }
+            _ => false,
+        }
     }
 
     /// The node table.
@@ -395,10 +482,20 @@ impl Kernel {
             errors: 0,
             per_code: HashMap::new(),
         };
+        self.rec.records.clear();
         for (index, record) in batch.records().enumerate() {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
+            let before = self.rec.on && self.record_is_secret(record);
             if let Err(d) = self.command(batch, record, &mut st, index) {
                 self.report(&mut st, index, record.opcode, &d);
+            }
+            if self.rec.on {
+                // a node that becomes a password input in this record counts too
+                let secret = before || self.record_is_secret(record);
+                if secret {
+                    self.rec.nodes.insert(record.node);
+                }
+                self.rec.records.push(secret);
             }
         }
         self.flush_merged(&mut st);
