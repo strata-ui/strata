@@ -1,0 +1,66 @@
+{
+  "id": "agent/click",
+  "spec": "18-accessibility-agents.md#187-agent-endpoint",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "CREATE", "node": 2, "type": "box" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET", "node": 2, "prop": "role", "value": "button" },
+        { "op": "SET_DATA", "node": 2, "prop": "label", "value": "Save" },
+        { "op": "SET_DATA", "node": 2, "prop": "test_id", "value": "save" },
+        { "op": "SET", "node": 2, "prop": "activatable", "value": true },
+        { "op": "SET", "node": 2, "prop": "width", "value": 60 },
+        { "op": "SET", "node": 2, "prop": "height", "value": 30 },
+        { "op": "SET", "node": 4294967295, "prop": "agent_access", "value": "true" },
+        { "op": "WINDOW_ACTION", "node": 1, "action": "show" }
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "strata.hello",
+        "params": { "client": "conformance", "version": "1" }
+      },
+      "match": {
+        "/app_id": "dev.strata.conformance.agent",
+        "/app_name": "Conformance",
+        "/protocol": 1,
+        "/windows": [1]
+      }
+    },
+    {
+      "request": { "jsonrpc": "2.0", "id": 2, "method": "tree.find", "params": { "test_id": "save" } },
+      "match": { "/0/id": 2, "/0/name": "Save", "/0/test_id": "save" }
+    },
+    {
+      "request": { "jsonrpc": "2.0", "id": 3, "method": "node.action", "params": { "id": 2, "action": "click" } },
+      "result": true
+    },
+    {
+      "request": { "jsonrpc": "2.0", "id": 4, "method": "node.action", "params": { "id": 99, "action": "click" } },
+      "error": -32000
+    },
+    {
+      "request": { "jsonrpc": "2.0", "id": 5, "method": "no.such.method" },
+      "error": -32601
+    },
+    { "request": "{not json", "error": -32700 },
+    { "request": { "jsonrpc": "2.0", "method": "tree.subscribe" }, "silent": true },
+    {
+      "request": { "jsonrpc": "2.0", "id": "six", "method": "tree.get", "params": { "depth": 0 } },
+      "match": { "/0/id": 1, "/0/children": [] }
+    }
+  ],
+  "expect": [
+    { "type": "WINDOW_RESIZED", "node": 1, "v": [200, 100, 1, 0] },
+    { "type": "ACTIVATE", "node": 2, "a": 4 }
+  ]
+}

@@ -9,7 +9,8 @@
 //! operation encoding used here against the expected bytes, `conformance/kernel` runs command
 //! buffers through a headless context and compares the events, `conformance/record` checks the
 //! recording that `STRATA_RECORD` writes of such a session (spec 27.4, 27.5) and
-//! `conformance/trace` the timeline that `STRATA_TRACE` writes of one (spec 27.4).
+//! `conformance/trace` the timeline that `STRATA_TRACE` writes of one (spec 27.4) and
+//! `conformance/agent` the agent endpoint's answers over its real transport (spec 18.7).
 
 use std::path::{Path, PathBuf};
 
@@ -1536,4 +1537,212 @@ fn fuzz_seeds() {
     }
     let noto = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/NotoSans-Regular.ttf");
     std::fs::copy(noto, font.join("noto-sans.ttf")).unwrap();
+}
+
+// --- Agent endpoint --------------------------------------------------------------------------
+
+/// Names the case `agent_session` plays; set only for the child process of `agent`.
+const AGENT_CASE: &str = "STRATA_CONFORMANCE_AGENT_CASE";
+
+/// The app ID of the agent sessions; the endpoint's address is built from it (spec 18.7).
+const AGENT_APP_ID: &str = "dev.strata.conformance.agent";
+
+/// spec 18.7: each case of `conformance/agent` is played in a child process of this test
+/// binary, so the endpoint's address (app ID and process ID) belongs to that session alone and
+/// `XDG_RUNTIME_DIR` can point at a private directory on Linux. The child sets `agent_access`
+/// through the case's batches, connects to the real socket or named pipe, sends the case's
+/// JSON-RPC lines while it runs frames and checks the answers and the events.
+#[test]
+fn agent() {
+    let cases = cases("agent");
+    assert!(!cases.is_empty());
+    let exe = std::env::current_exe().unwrap();
+    for (path, case) in cases {
+        let id = case["id"].as_str().unwrap();
+        assert!(
+            case["spec"].is_string(),
+            "{id}: every test names its spec section (spec 27.1)"
+        );
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        // short: a Unix socket path has a length limit
+        let runtime = std::env::temp_dir().join(format!("sca-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&runtime).unwrap();
+        let mut command = std::process::Command::new(&exe);
+        command
+            .args(["agent_session", "--exact", "--ignored", "--test-threads=1"])
+            .env(AGENT_CASE, &path);
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            command.env("XDG_RUNTIME_DIR", &runtime);
+        }
+        let child = command.output().unwrap();
+        let _ = std::fs::remove_dir_all(&runtime);
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success(),
+            "{id} ({stem}): the agent session failed: {stdout}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        // the filtered run of an ignored test that found nothing would pass as well
+        assert!(
+            stdout.contains("1 passed"),
+            "{id}: no agent session ran: {stdout}"
+        );
+    }
+}
+
+/// The address of this process's endpoint for [`AGENT_APP_ID`] (spec 18.7 transport).
+fn agent_address() -> PathBuf {
+    let name = format!("{AGENT_APP_ID}-{}", std::process::id());
+    if cfg!(windows) {
+        return PathBuf::from(format!(r"\\.\pipe\strata-{name}"));
+    }
+    let base = if cfg!(target_os = "macos") {
+        PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Caches")
+    } else {
+        PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap())
+    };
+    base.join("strata").join(format!("{name}.sock"))
+}
+
+#[cfg(windows)]
+type AgentStream = std::fs::File;
+#[cfg(unix)]
+type AgentStream = std::os::unix::net::UnixStream;
+
+#[cfg(windows)]
+fn agent_connect(address: &Path) -> std::io::Result<AgentStream> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(address)
+}
+
+#[cfg(unix)]
+fn agent_connect(address: &Path) -> std::io::Result<AgentStream> {
+    std::os::unix::net::UnixStream::connect(address)
+}
+
+/// Runs one frame and keeps its events.
+fn agent_frame(ctx: &Context, events: &mut Vec<Event>) {
+    let mut out = vec![0u8; 1 << 20];
+    let r = ctx.frame(0, &mut out).unwrap();
+    events.extend(decode(&out[..r.written]));
+}
+
+/// The session `agent` runs: the case named by [`AGENT_CASE`] against the real endpoint.
+#[test]
+#[ignore = "the child process of `agent`, which gives it its own endpoint address"]
+fn agent_session() {
+    use std::io::{BufRead, Write};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let Ok(path) = std::env::var(AGENT_CASE) else {
+        return;
+    };
+    let case: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let id = case["id"].as_str().unwrap();
+    let ctx = Context::new(&Config {
+        app_id: AGENT_APP_ID.into(),
+        ..config()
+    })
+    .unwrap();
+    let mut out = vec![0u8; 1 << 20];
+    let startup = ctx.frame(0, &mut out).unwrap();
+    assert_eq!(startup.events, 2, "{id}: CAPABILITIES and SYSTEM_SETTINGS");
+    let mut events = play(&ctx, id, &case);
+
+    // the endpoint opens in a frame that sees `agent_access true`
+    let address = agent_address();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stream = loop {
+        agent_frame(&ctx, &mut events);
+        match agent_connect(&address) {
+            Ok(stream) => break stream,
+            Err(e) if Instant::now() > deadline => panic!("{id}: no endpoint at {address:?}: {e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    // one request, then its answer if one is due: a pipe without overlapped I/O holds a write
+    // behind a pending read, so the client never does both at once
+    let (requests, todo) = mpsc::channel::<(String, bool)>();
+    let (answered, answers) = mpsc::channel::<String>();
+    let client = std::thread::spawn(move || {
+        let mut stream = std::io::BufReader::new(stream);
+        while let Ok((line, wait)) = todo.recv() {
+            stream.get_mut().write_all(line.as_bytes()).unwrap();
+            stream.get_mut().flush().unwrap();
+            if wait {
+                let mut answer = String::new();
+                stream.read_line(&mut answer).unwrap();
+                let _ = answered.send(answer);
+            }
+        }
+    });
+
+    for (i, call) in case["calls"].as_array().unwrap().iter().enumerate() {
+        let request = &call["request"];
+        let line = match request {
+            Json::String(raw) => raw.clone(),
+            other => serde_json::to_string(other).unwrap(),
+        };
+        let wait = !call["silent"].as_bool().unwrap_or(false);
+        requests.send((format!("{line}\n"), wait)).unwrap();
+        if !wait {
+            // a notification: no answer; the next call's answer would show a stray one
+            for _ in 0..5 {
+                agent_frame(&ctx, &mut events);
+            }
+            continue;
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let answer = loop {
+            // the app keeps running its frames, which answer the endpoint
+            agent_frame(&ctx, &mut events);
+            if let Ok(answer) = answers.recv_timeout(Duration::from_millis(10)) {
+                break answer;
+            }
+            assert!(Instant::now() < deadline, "{id}: call {i}: no answer");
+        };
+        let answer: Json = serde_json::from_str(&answer)
+            .unwrap_or_else(|e| panic!("{id}: call {i}: answer {answer:?} is no JSON: {e}"));
+        assert_eq!(answer["jsonrpc"], "2.0", "{id}: call {i}: {answer}");
+        assert_eq!(
+            answer["id"],
+            request.get("id").cloned().unwrap_or(Json::Null),
+            "{id}: call {i}: {answer}"
+        );
+        if let Some(code) = call.get("error") {
+            assert_eq!(&answer["error"]["code"], code, "{id}: call {i}: {answer}");
+        }
+        if let Some(result) = call.get("result") {
+            assert_eq!(&answer["result"], result, "{id}: call {i}: {answer}");
+        }
+        // JSON pointers into the result and the values they must have
+        for (pointer, want) in call["match"].as_object().into_iter().flatten() {
+            assert_eq!(
+                answer["result"].pointer(pointer),
+                Some(want),
+                "{id}: call {i}: {pointer} in {answer}"
+            );
+        }
+        for absent in call["absent"].as_array().into_iter().flatten() {
+            let text = absent.as_str().unwrap();
+            assert!(
+                !answer.to_string().contains(text),
+                "{id}: call {i}: {text:?} is in {answer}"
+            );
+        }
+    }
+    drop(requests);
+    // the events the actions caused arrive in the next frames
+    for _ in 0..5 {
+        agent_frame(&ctx, &mut events);
+    }
+    check_events(id, &events, &case);
+    client.join().unwrap();
+    ctx.shutdown().unwrap();
 }
