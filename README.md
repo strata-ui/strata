@@ -25,4 +25,4 @@ Requires Python 3.11 or newer, no further packages.
 
 ## License
 
-MIT ([LICENSE-MIT](LICENSE-MIT)) or Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Security reports: [SECURITY.md](SECURITY.md).
+MIT ([LICENSE-MIT](LICENSE-MIT)) or Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Security reports: follow the `SECURITY.md` of the `strata-ui` organisation (private vulnerability reporting).
