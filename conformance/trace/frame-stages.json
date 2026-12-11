@@ -1,0 +1,26 @@
+{
+  "id": "trace/frame-stages",
+  "spec": "27-testing-tools.md#274-tools",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "CREATE", "node": 2, "type": "input" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "value", "value": "visible" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [{ "op": "SET", "node": 1, "prop": "window_size", "value": [300, 150] }]
+    }
+  ],
+  "trace": {
+    "stages": ["apply", "platform and animation", "layout", "scene"],
+    "counters": ["events"]
+  }
+}

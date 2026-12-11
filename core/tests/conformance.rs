@@ -8,7 +8,8 @@
 //! Conformance runner of the Rust core (spec 27.1): `conformance/writer` checks the neutral
 //! operation encoding used here against the expected bytes, `conformance/kernel` runs command
 //! buffers through a headless context and compares the events, `conformance/record` checks the
-//! recording that `STRATA_RECORD` writes of such a session (spec 27.4, 27.5).
+//! recording that `STRATA_RECORD` writes of such a session (spec 27.4, 27.5) and
+//! `conformance/trace` the timeline that `STRATA_TRACE` writes of one (spec 27.4).
 
 use std::path::{Path, PathBuf};
 
@@ -1335,6 +1336,112 @@ fn check_recording(id: &str, case: &Json, bytes: &[u8]) {
     assert_eq!(replayed, events, "{id}: replayed events");
 }
 
+// --- Trace -----------------------------------------------------------------------------------
+
+/// Names the case `trace_session` plays; set only for the child process of `trace`.
+const TRACE_CASE: &str = "STRATA_CONFORMANCE_TRACE_CASE";
+
+/// spec 27.4 `STRATA_TRACE`: each case of `conformance/trace` is played in a child process of
+/// this test binary with `STRATA_TRACE` set (read at `Context::new`, like `STRATA_RECORD`), then
+/// the file is checked: Chrome's trace event format in the JSON array form, which may stay
+/// open, a complete event (`ph: X`) for every stage the case names and the counters it names.
+#[test]
+fn trace() {
+    let cases = cases("trace");
+    assert!(!cases.is_empty());
+    let exe = std::env::current_exe().unwrap();
+    for (path, case) in cases {
+        let id = case["id"].as_str().unwrap();
+        assert!(
+            case["spec"].is_string(),
+            "{id}: every test names its spec section (spec 27.1)"
+        );
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let file = std::env::temp_dir().join(format!(
+            "strata-conformance-{}-{nanos}-{stem}.json",
+            std::process::id()
+        ));
+        // a file left by an earlier run must not pass for this one's trace
+        let _ = std::fs::remove_file(&file);
+        let child = std::process::Command::new(&exe)
+            .args(["trace_session", "--exact", "--ignored", "--test-threads=1"])
+            .env("STRATA_TRACE", &file)
+            .env(TRACE_CASE, &path)
+            .output()
+            .unwrap();
+        // read and remove before any assert, so no failure leaves the file behind
+        let text = std::fs::read_to_string(&file);
+        let _ = std::fs::remove_file(&file);
+        assert!(
+            child.status.success(),
+            "{id}: the traced session failed: {}{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        let text = text.unwrap_or_else(|e| panic!("{id}: no trace at {file:?}: {e}"));
+        check_trace(id, &case, &text);
+    }
+}
+
+/// The session `trace` traces: the batches of the case named by [`TRACE_CASE`].
+#[test]
+#[ignore = "the child process of `trace`, which sets STRATA_TRACE for it"]
+fn trace_session() {
+    let Ok(path) = std::env::var(TRACE_CASE) else {
+        return;
+    };
+    let case: Json = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let id = case["id"].as_str().unwrap();
+    let ctx = start(id);
+    play(&ctx, id, &case);
+    ctx.shutdown().unwrap();
+}
+
+fn check_trace(id: &str, case: &Json, text: &str) {
+    let body = text.trim_end();
+    assert!(body.starts_with('['), "{id}: the trace is a JSON array");
+    // the array form may end without the closing bracket (Chrome's trace event format)
+    let closed = if body.ends_with(']') {
+        body.to_owned()
+    } else {
+        format!("{}]", body.trim_end_matches(','))
+    };
+    let events: Json = serde_json::from_str(&closed)
+        .unwrap_or_else(|e| panic!("{id}: the trace is no JSON array: {e}"));
+    let events = events.as_array().unwrap();
+    for event in events {
+        assert!(event["name"].is_string(), "{id}: every event has a name");
+        assert!(event["ts"].is_u64(), "{id}: every event has a time stamp");
+        assert!(event["pid"].is_u64(), "{id}: every event has a process");
+        match event["ph"].as_str() {
+            Some("X") => assert!(
+                event["dur"].is_u64(),
+                "{id}: a complete event has a duration"
+            ),
+            Some("C") => assert!(
+                event["args"].as_object().is_some_and(|a| !a.is_empty()),
+                "{id}: a counter has values"
+            ),
+            other => panic!("{id}: unexpected event phase {other:?}"),
+        }
+    }
+    let has = |ph: &str, name: &str| events.iter().any(|e| e["ph"] == ph && e["name"] == name);
+    for stage in case["trace"]["stages"].as_array().unwrap() {
+        let stage = stage.as_str().unwrap();
+        assert!(
+            has("X", stage),
+            "{id}: no complete event for stage {stage:?}"
+        );
+    }
+    for counter in case["trace"]["counters"].as_array().unwrap() {
+        let counter = counter.as_str().unwrap();
+        assert!(has("C", counter), "{id}: no counter {counter:?}");
+    }
+}
+
 // --- Fuzz seeds ------------------------------------------------------------------------------
 
 /// Writes the seed corpus of the cargo-fuzz targets into `core/fuzz/seeds/<target>`: the
@@ -1351,7 +1458,14 @@ fn fuzz_seeds() {
         d
     };
     let (buffer, resource, font) = (dir("buffer"), dir("resource"), dir("font"));
-    for part in ["kernel", "layout", "render", "interaction", "record"] {
+    for part in [
+        "kernel",
+        "layout",
+        "render",
+        "interaction",
+        "record",
+        "trace",
+    ] {
         for (path, case) in cases(part) {
             let mut bytes = Vec::new();
             for batch in case["batches"].as_array().unwrap() {
