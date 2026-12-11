@@ -628,6 +628,11 @@ impl Kernel {
     }
 
     /// Forgets a destroyed node.
+    /// A touch became a drag (spec 13.5): it pans no more.
+    pub(super) fn scroll_pan_forget(&mut self, pointer: u32) {
+        self.scroll_input.pans.remove(&pointer);
+    }
+
     pub(super) fn scroll_input_removed(&mut self, id: u32) {
         let si = &mut self.scroll_input;
         si.flings.remove(&id);

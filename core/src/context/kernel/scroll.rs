@@ -403,6 +403,8 @@ impl Kernel {
     /// Advances smooth scrolls to the time of this frame.
     pub fn tick_scroll(&mut self) {
         self.tick_scroll_input();
+        // spec 13.5: scroll nodes scroll at their edges during a drag
+        self.tick_drag();
         if self.scroll.smooth.is_empty() {
             return;
         }

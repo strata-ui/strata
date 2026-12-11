@@ -1,0 +1,556 @@
+{
+  "id": "interaction/drag-drop-edges",
+  "spec": "13-input-focus.md#135-drag-and-drop",
+  "note": "Box 2 (draggable, text) at y 0..50, the target 3 (text, copy) at 50..100.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            400,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 2,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 2,
+          "prop": "draggable",
+          "value": true
+        },
+        {
+          "op": "SET_DATA",
+          "node": 2,
+          "prop": "drag_data",
+          "value": [
+            {
+              "format": "text",
+              "text": "x"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 2
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "drop_effect",
+          "value": "copy"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 20,
+          "y": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 3,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 300,
+          "y": 250,
+          "button": "primary",
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 300,
+          "y": 250,
+          "button": "primary",
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 20,
+          "y": 60,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 20,
+          "y": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "png"
+            }
+          ]
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 20,
+          "y": 60,
+          "button": "primary"
+        },
+        {
+          "op": "SET_DATA",
+          "node": 3,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 20,
+          "y": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "leave",
+          "x": 20,
+          "y": 60
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 500,
+          "y": 500,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 20,
+          "y": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 20,
+          "y": 200,
+          "button": "primary"
+        }
+      ]
+    },
+    {
+      "batch_id": 10,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 10,
+          "y": 10
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 10,
+          "y": 10,
+          "button": "primary"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 20,
+          "y": 60
+        }
+      ]
+    },
+    {
+      "batch_id": 11,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DESTROY",
+          "node": 2
+        }
+      ]
+    },
+    {
+      "batch_id": 12,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 25,
+          "y": 65
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 25,
+          "y": 65,
+          "button": "primary"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 3
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 3,
+      "v": [
+        20,
+        10
+      ]
+    },
+    {
+      "type": "DROP",
+      "node": 3,
+      "a": 1,
+      "data_u32": [
+        1,
+        0,
+        null,
+        0,
+        null,
+        1
+      ]
+    },
+    {
+      "type": "DRAG_END",
+      "node": 2,
+      "a": 1
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 3
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 3,
+      "v": [
+        20,
+        10
+      ]
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 3
+    },
+    {
+      "type": "DRAG_END",
+      "node": 2,
+      "a": 0
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 3
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 3,
+      "v": [
+        20,
+        10
+      ]
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 3
+    },
+    {
+      "type": "DRAG_END",
+      "node": 2,
+      "a": 0
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 3
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 3,
+      "v": [
+        20,
+        10
+      ]
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 3
+    },
+    {
+      "type": "DRAG_END",
+      "node": 2,
+      "a": 0
+    },
+    {
+      "type": "DRAG_START",
+      "node": 2
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 3
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 3,
+      "v": [
+        20,
+        10
+      ]
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 3
+    }
+  ]
+}

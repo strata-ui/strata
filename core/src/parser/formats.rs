@@ -200,6 +200,109 @@ pub fn clipboard_data<'a>(
     Ok(out)
 }
 
+/// Decodes a `FormatList` (spec 04.4): format and MIME type (`custom` only) per entry.
+///
+/// # Errors
+///
+/// [`DataError`] as for [`clipboard_data`].
+pub fn format_list<'a>(entry: &'a [u8], area: &'a [u8]) -> Result<Vec<(u32, &'a str)>, DataError> {
+    let mut c = Cursor::new(entry);
+    let count = c.count(12)?;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let format = c.u32()?;
+        let mime_ref = c.data_ref()?;
+        let mime = if format == crate::schema::enums::clipboard_format::CUSTOM {
+            utf8(resolve(area, mime_ref)?)?
+        } else {
+            ""
+        };
+        out.push((format, mime));
+    }
+    c.finish()?;
+    Ok(out)
+}
+
+/// The size of one entry of a list whose entries hold `DataRef`s after a u32 (spec 04.4
+/// `ClipboardData`, `FormatList`); `None` for other formats.
+pub fn ref_entry_size(format: DataFormat) -> Option<usize> {
+    match format {
+        DataFormat::ClipboardData => Some(20),
+        DataFormat::FormatList => Some(12),
+        _ => None,
+    }
+}
+
+/// The list part of a self-contained value of [`self_contained`]: count and entries,
+/// without the bytes after them.
+///
+/// # Errors
+///
+/// [`DataError`] when the count does not fit the bytes.
+pub fn list_part(bytes: &[u8], size: usize) -> Result<&[u8], DataError> {
+    let mut c = Cursor::new(bytes);
+    let count = usize::try_from(c.count(size)?).map_err(|_| DataError::Malformed)?;
+    bytes.get(..4 + count * size).ok_or(DataError::Malformed)
+}
+
+/// A list of `size`-byte entries with `DataRef`s into `area`, made self-contained: the bytes
+/// they point to follow the list (each padded to 4) and the offsets count from the list's
+/// start, as in event payloads. Also returns the byte positions of those offsets.
+///
+/// # Errors
+///
+/// [`DataError`] for a malformed list or a reference outside `area`.
+pub fn self_contained(
+    entry: &[u8],
+    area: &[u8],
+    size: usize,
+) -> Result<(Vec<u8>, Vec<u32>), DataError> {
+    let mut c = Cursor::new(entry);
+    let count = usize::try_from(c.count(size)?).map_err(|_| DataError::Malformed)?;
+    let fixed = count
+        .checked_mul(size)
+        .and_then(|n| n.checked_add(4))
+        .ok_or(DataError::Malformed)?;
+    let mut out = entry.get(..fixed).ok_or(DataError::Malformed)?.to_vec();
+    let mut relocs = Vec::new();
+    // spec 26.2: entries may point at the same bytes; the copy never outgrows what the
+    // command sent (the list and its whole data area)
+    let limit = entry.len().saturating_add(area.len());
+    for i in 0..count {
+        let mut at = 4 + i * size + 4;
+        while at + 8 <= 4 + (i + 1) * size {
+            let word = |k: usize| {
+                out.get(k..k + 4)
+                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .ok_or(DataError::Malformed)
+            };
+            let r = DataRef {
+                offset: word(at)?,
+                length: word(at + 4)?,
+            };
+            let bytes = resolve(area, r)?;
+            let offset = if bytes.is_empty() {
+                0
+            } else {
+                u32::try_from(out.len()).map_err(|_| DataError::Limit)?
+            };
+            if out.len().saturating_add(bytes.len()) > limit {
+                return Err(DataError::Limit);
+            }
+            out.extend_from_slice(bytes);
+            out.resize(out.len().next_multiple_of(4), 0);
+            out.get_mut(at..at + 4)
+                .ok_or(DataError::Malformed)?
+                .copy_from_slice(&offset.to_le_bytes());
+            relocs.push(u32::try_from(at).map_err(|_| DataError::Limit)?);
+            at += 8;
+        }
+    }
+    c.take(count * size)?;
+    c.finish()?;
+    Ok((out, relocs))
+}
+
 fn fixed_list(c: &mut Cursor<'_>, size: usize, max: u32) -> Result<(), DataError> {
     let count = c.count(size)?;
     if count > max {
@@ -371,6 +474,31 @@ mod tests {
         assert_eq!(
             string_list(&mut Cursor::new(&bytes)),
             Ok(vec!["Inter", "Noto Sans"])
+        );
+    }
+
+    #[test]
+    fn ref_lists_become_self_contained() {
+        // a FormatList entry for custom "a/b" whose MIME type lies at 16 in the area
+        let mut area = vec![0u8; 16];
+        area.extend_from_slice(b"a/b\0");
+        let entry = words(&[1, 6, 16, 3]);
+        let (bytes, relocs) = self_contained(&entry, &area, 12).unwrap();
+        assert_eq!(relocs, [8]);
+        let list = list_part(&bytes, 12).unwrap();
+        assert_eq!(format_list(list, &bytes).unwrap(), [(6, "a/b")]);
+        // a reference outside the area is refused
+        assert!(self_contained(&words(&[1, 6, 64, 3]), &area, 12).is_err());
+        assert!(self_contained(&words(&[2, 6, 16, 3]), &area, 12).is_err());
+        // many entries on the same large bytes would copy them each time: refused
+        let big = vec![0u8; 4096];
+        let mut many = words(&[64]);
+        for _ in 0..64 {
+            many.extend(words(&[6, 0, 4096]));
+        }
+        assert_eq!(
+            self_contained(&many, &big, 12).map(|_| ()),
+            Err(DataError::Limit)
         );
     }
 

@@ -65,7 +65,7 @@ pub(super) struct PointerState {
     pub(super) pressed: Vec<u32>,
     down: Option<Down>,
     last_click: Option<LastClick>,
-    capture: Option<u32>,
+    pub(super) capture: Option<u32>,
 }
 
 impl PointerState {
@@ -268,7 +268,7 @@ impl Kernel {
 
     /// Spec 13.6: the cursor of the deepest node on `path` that sets one (`text` over an
     /// `input`); the platform hears only of changes.
-    fn update_cursor(&mut self, window: u32, path: &[u32]) {
+    pub(super) fn update_cursor(&mut self, window: u32, path: &[u32]) {
         let wanted = path
             .iter()
             .find_map(|&n| {
@@ -323,13 +323,17 @@ impl Kernel {
         let mut at: Vec<(u32, [f32; 2])> = self.cursor_at.iter().map(|(w, p)| (*w, *p)).collect();
         at.sort_unstable_by_key(|(w, _)| *w);
         for (window, p) in at {
+            // a running drag shows its own cursor (spec 13.5)
+            if self.dnd_window() == Some(window) {
+                continue;
+            }
             let path = self.path(self.hit_test(window, p));
             self.update_cursor(window, &path);
         }
     }
 
     /// The path from `node` to the root.
-    fn path(&self, node: Option<u32>) -> Vec<u32> {
+    pub(super) fn path(&self, node: Option<u32>) -> Vec<u32> {
         let mut out = Vec::new();
         let mut cur = node.and_then(|n| self.nodes.slot(NodeId(n)));
         while let Some(slot) = cur {
@@ -489,7 +493,9 @@ impl Kernel {
             .pointers
             .get(&id)
             .is_some_and(|s| s.down.is_some() || s.capture.is_some())
-            || self.scroll_held(id);
+            || self.scroll_held(id)
+            // a running drag keeps its pointer, also over the window buttons (spec 13.5)
+            || self.dnd_window().is_some();
         // spec 16.5: an overlay the app closed takes no more input; overlays lie above the
         // title bar buttons the core draws, and a press outside them closes those asking for it
         self.overlays_sync();
@@ -531,12 +537,24 @@ impl Kernel {
             } else {
                 self.cursor_at.insert(input.window, input.position);
             }
-            self.update_cursor(input.window, &path);
+            // a running drag shows its own cursor (spec 13.5)
+            if self.dnd_window() != Some(input.window) {
+                self.update_cursor(input.window, &path);
+            }
+        }
+        // spec 13.5: a running drag takes its pointer before the scroll nodes, and so does a
+        // touch that held long enough to drag
+        if self.dnd_early(&input, id, &path) {
+            return;
         }
         // scrollbars and touch pans come before the content (spec 13.2)
         // a disabled node under the pointer neither starts nor ends them: the scroll node
         // itself decides
         if self.scroll_pointer(&input, id, &path) {
+            return;
+        }
+        // spec 13.5: a mouse or pen that moved far enough starts its drag
+        if self.dnd_pointer(&input, id, &path) {
             return;
         }
         // `drag_value` tracks follow the pointer (spec 21.3)
@@ -545,6 +563,10 @@ impl Kernel {
         self.grid_pointer(&input, id, &path);
         // spec 27.4: a press on an Inspector tree line selects its node
         self.inspector_pointer(input.kind, input.button, &path);
+        // spec 13.5: a press a behavior did not take may become a drag
+        if input.kind == host_pointer_kind::DOWN {
+            self.dnd_arm(&input, id, &path, blocked);
+        }
         let capture = self.pointers.get(&id).and_then(|s| s.capture);
         let target = |k: &Self, bit: u32| match capture {
             Some(c) => k.nodes.slot(NodeId(c)).map(|s| (c, s)),

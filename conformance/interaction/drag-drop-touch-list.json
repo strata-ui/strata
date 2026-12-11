@@ -1,0 +1,579 @@
+{
+  "id": "interaction/drag-drop-touch-list",
+  "spec": "13-input-focus.md#135-drag-and-drop",
+  "note": "A scroll node 100 px high with rows of 50 px: row 10 is draggable, the others take text. A held touch drags; resting 5 px above the bottom edge scrolls the list, and the target follows the rows that pass under it.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_SET",
+          "flags": 32
+        },
+        {
+          "op": "CREATE",
+          "node": 1,
+          "type": "window"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "window_size",
+          "value": [
+            400,
+            300
+          ]
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "SET",
+          "node": 1,
+          "prop": "align_items",
+          "value": "start"
+        },
+        {
+          "op": "WINDOW_ACTION",
+          "node": 1,
+          "action": "show"
+        },
+        {
+          "op": "CREATE",
+          "node": 3,
+          "type": "scroll"
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "height",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 3,
+          "prop": "flex_direction",
+          "value": "column"
+        },
+        {
+          "op": "APPEND",
+          "node": 1,
+          "child": 3
+        },
+        {
+          "op": "CREATE",
+          "node": 10,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET",
+          "node": 10,
+          "prop": "draggable",
+          "value": true
+        },
+        {
+          "op": "SET_DATA",
+          "node": 10,
+          "prop": "drag_data",
+          "value": [
+            {
+              "format": "text",
+              "text": "row"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 10
+        },
+        {
+          "op": "CREATE",
+          "node": 11,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 11,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 11,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 11
+        },
+        {
+          "op": "CREATE",
+          "node": 12,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 12,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 12,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 12
+        },
+        {
+          "op": "CREATE",
+          "node": 13,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 13,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 13,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 13
+        },
+        {
+          "op": "CREATE",
+          "node": 14,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 14,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 14,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 14
+        },
+        {
+          "op": "CREATE",
+          "node": 15,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 15,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 15,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 15
+        },
+        {
+          "op": "CREATE",
+          "node": 16,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 16,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 16,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 16
+        },
+        {
+          "op": "CREATE",
+          "node": 17,
+          "type": "box"
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "width",
+          "value": 100
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "height",
+          "value": 50
+        },
+        {
+          "op": "SET",
+          "node": 17,
+          "prop": "flex_shrink",
+          "value": 0
+        },
+        {
+          "op": "SET_DATA",
+          "node": 17,
+          "prop": "drop_target",
+          "value": [
+            {
+              "format": "text"
+            }
+          ]
+        },
+        {
+          "op": "APPEND",
+          "node": 3,
+          "child": 17
+        }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 50,
+          "y": 20,
+          "button": "primary",
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 5,
+          "pointer": "touch"
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 50,
+          "y": 5,
+          "button": "primary",
+          "pointer": "touch"
+        }
+      ]
+    },
+    {
+      "batch_id": 4,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "down",
+          "x": 50,
+          "y": 20,
+          "button": "primary",
+          "pointer": "touch"
+        }
+      ]
+    },
+    {
+      "batch_id": 5,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 300
+        }
+      ]
+    },
+    {
+      "batch_id": 6,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "move",
+          "x": 50,
+          "y": 95,
+          "pointer": "touch"
+        }
+      ]
+    },
+    {
+      "batch_id": 7,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 8,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "DEBUG_ADVANCE_TIME",
+          "ms": 100
+        }
+      ]
+    },
+    {
+      "batch_id": 9,
+      "flags": [
+        "QUIET"
+      ],
+      "ops": [
+        {
+          "op": "QUERY",
+          "node": 3,
+          "kind": "scroll_state",
+          "request": 1
+        },
+        {
+          "op": "HOST_POINTER",
+          "node": 1,
+          "kind": "up",
+          "x": 50,
+          "y": 95,
+          "button": "primary",
+          "pointer": "touch"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "type": "WINDOW_RESIZED",
+      "node": 1
+    },
+    {
+      "type": "DRAG_START",
+      "node": 10
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 12
+    },
+    {
+      "type": "DRAG_OVER",
+      "node": 12,
+      "v": [
+        50,
+        10
+      ]
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 12
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 14
+    },
+    {
+      "type": "DRAG_LEAVE",
+      "node": 14
+    },
+    {
+      "type": "DRAG_ENTER",
+      "node": 16
+    },
+    {
+      "type": "DROP",
+      "node": 16,
+      "a": 1,
+      "v": [
+        50,
+        20
+      ]
+    },
+    {
+      "type": "DRAG_END",
+      "node": 10,
+      "a": 1
+    },
+    {
+      "type": "QUERY_RESULT",
+      "node": 3,
+      "b": 1,
+      "a": 0,
+      "v": [
+        0,
+        225,
+        0,
+        300
+      ]
+    }
+  ]
+}
