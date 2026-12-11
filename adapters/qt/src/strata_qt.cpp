@@ -767,7 +767,13 @@ void strata_qt_host_destroy(StrataQtHost* host) {
     if (!host) return;
     if (host->host) {
         host->host->shutdown();
-        host->host->deleteLater();
+        // inside a pump (a slot destroys its host) the object must outlive the emit; without
+        // a running event loop (after exec() returned) a deferred delete would never run
+        if (host->host->pumping() || QThread::currentThread()->loopLevel() > 0) {
+            host->host->deleteLater();
+        } else {
+            delete host->host.data();
+        }
     }
     delete host;
 }

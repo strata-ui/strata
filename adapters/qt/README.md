@@ -8,6 +8,24 @@ passes the functions of the core it has already loaded.
 This directory moves to its own repository at 1.0
 ([planned split](../../docs/rules/repositories.md#planned-split-at-10)).
 
+## C++
+
+C++ apps include `include/strata_qt.hpp`, link `strata_qt` and the Strata core, and fill the
+core's functions in with `strata::qt::coreApi()` (spec 19.8 "C++"):
+
+```cpp
+strata::qt::QtHost host(context, strata::qt::coreApi()); // context: STRATA_INIT_EMBEDDED
+QObject::connect(host.events(), &strata::qt::EventSource::eventsReady, receiver,
+                 [](const QByteArray& buffer) { /* read the events */ });
+QWidget* view = host.createSurface(parent, windowNode);
+```
+
+Do not list `strata_qt.hpp` in the app's own moc input (CMake AUTOMOC sources, qmake
+`HEADERS`): the meta-object of `EventSource` lives in `strata_qt` once. `QtHost` is move-only and
+destroys the host with it, also after the event loop has ended; errors are `strata::qt::Error` with the
+return code. `tests/cpp_api.cpp` checks the API against a built core (configure with
+`-DSTRATA_QT_TESTS=ON -DSTRATA_CORE_LIBRARY=<path to strata.dll.lib or libstrata.so>`).
+
 ## Lifetimes and threads
 
 - Create the host on the thread of the `QApplication` (`strata_qt_host_create` refuses on any

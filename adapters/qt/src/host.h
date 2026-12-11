@@ -14,7 +14,7 @@
 #include <memory>
 #include <vector>
 
-#include "strata_qt.h"
+#include "strata_qt.hpp"
 
 namespace strata::qt {
 
@@ -37,7 +37,7 @@ private:
 
 /// One per Strata context: the frame pump (spec 19.1), the adapter events and the delivery
 /// of the event buffers (spec 19.8).
-class Host : public QObject {
+class Host : public EventSource {
     Q_OBJECT
 
 public:
@@ -53,10 +53,6 @@ public:
     void addSurface(uint32_t window, Surface* surface);
     void removeSurface(uint32_t window, Surface* surface);
 
-signals:
-    /// One event buffer, in order, on the UI thread (spec 19.8).
-    void eventsReady(QByteArray buffer);
-
 private slots:
     void pump();
 
@@ -64,6 +60,8 @@ public:
     /// strata_qt_host_destroy: no core call after this; the object goes with deleteLater,
     /// so a destroy from inside an eventsReady slot is safe.
     void shutdown();
+    /// A pump is running (an eventsReady slot is on the stack).
+    bool pumping() const { return pumping_; }
 
 private:
     void runFrames();
