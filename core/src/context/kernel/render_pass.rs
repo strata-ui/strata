@@ -83,6 +83,10 @@ impl scene::Source for Source<'_> {
         self.kernel.glyphs_of(id, width)
     }
 
+    fn decorations(&self, id: u32, width: f32) -> Vec<crate::text::Decoration> {
+        self.kernel.decorations_of(id, width)
+    }
+
     fn may_transform(&self, id: u32) -> bool {
         self.kernel.may_transform(id)
     }

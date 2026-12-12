@@ -1,0 +1,38 @@
+{
+  "id": "layout/text-font-features",
+  "spec": "04-value-encoding.md#fontfeatures",
+  "note": "Noto Sans digits are tabular by default (11.44 px at 20 px); the OpenType feature pnum switches to proportional figures, where 1 is 8.82 px wide. font_features is inherited, so it is set on the window. font_stretch 0.75 matches the nearest width: only the normal-width face is bundled, so HH keeps its 29.64 px. This checks only that fallback; that the width reaches font matching is checked by the unit test stretch_reaches_font_matching.",
+  "batches": [
+    {
+      "batch_id": 1,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "CREATE", "node": 1, "type": "window" },
+        { "op": "SET", "node": 1, "prop": "window_size", "value": [200, 100] },
+        { "op": "SET", "node": 1, "prop": "align_items", "value": "start" },
+        { "op": "CREATE", "node": 2, "type": "text" },
+        { "op": "APPEND", "node": 1, "child": 2 },
+        { "op": "SET_DATA", "node": 2, "prop": "text", "value": "1111" },
+        { "op": "SET", "node": 2, "prop": "font_size", "value": 20 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 1, "width": "inf", "text": "1111" }
+      ]
+    },
+    {
+      "batch_id": 2,
+      "flags": ["QUIET"],
+      "ops": [
+        { "op": "SET_DATA", "node": 1, "prop": "font_features", "value": [["pnum", 1]] },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 2, "width": "inf", "text": "1111" },
+        { "op": "QUERY", "node": 2, "kind": "node_rect", "request": 3 },
+        { "op": "SET", "node": 2, "prop": "font_stretch", "value": 0.75 },
+        { "op": "QUERY", "node": 2, "kind": "text_measure", "request": 4, "width": "inf", "text": "HH" }
+      ]
+    }
+  ],
+  "expect": [
+    { "type": "QUERY_RESULT", "b": 1, "a": 0, "v": [45.76, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 2, "a": 0, "v": [35.28, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 4, "a": 0, "v": [29.64, 27.24, 21.38, { "u32": 1 }] },
+    { "type": "QUERY_RESULT", "b": 3, "a": 0, "rect": [0, 0, 35, 27] }
+  ]
+}
