@@ -22,8 +22,8 @@ use parley::fontique::{
 use parley::layout::{Affinity, Cluster, ClusterSide};
 use parley::setting::{FontFeature, Tag};
 use parley::{
-    Alignment, FontContext, FontFeatures, FontStyle, FontWeight, Layout, LayoutContext,
-    LineHeight, PositionedLayoutItem, StyleProperty, TextWrapMode,
+    Alignment, FontContext, FontFeatures, FontStyle, FontWeight, Layout, LayoutContext, LineHeight,
+    PositionedLayoutItem, StyleProperty, TextWrapMode,
 };
 
 /// The emergency font of spec 12.1.
