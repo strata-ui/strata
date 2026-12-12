@@ -284,6 +284,8 @@ impl Context {
             .filter(|p| !p.is_empty())
             .and_then(|p| trace::Tracer::create(&p));
         let mut kernel = Kernel::new(backend.info(), renderer);
+        // spec 17.1: the values `SYSTEM_SETTINGS` reports first
+        kernel.set_system_settings(backend.system_settings());
         // spec 24: STRATA_INIT_DEBUG reports lint diagnostics
         kernel.set_lint_always(config.flags & init_flags::DEBUG != 0);
         kernel.set_event_coalescing(config.max_event_coalesce_ms);

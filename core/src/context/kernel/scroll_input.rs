@@ -267,7 +267,7 @@ impl Kernel {
                 let step = view * 0.875 * if before == rtl { 1.0 } else { -1.0 };
                 let mut to = pos;
                 to[t.axis] = (pos[t.axis] + step).clamp(0.0, max[t.axis]);
-                let behavior = if self.reduce_motion {
+                let behavior = if self.reduce_motion() {
                     scroll_behavior::INSTANT
                 } else {
                     scroll_behavior::SMOOTH
@@ -541,7 +541,7 @@ impl Kernel {
         let Some(target) = self.snap_target(slot, id, mode, aim) else {
             return;
         };
-        let behavior = if self.reduce_motion {
+        let behavior = if self.reduce_motion() {
             scroll_behavior::INSTANT
         } else {
             scroll_behavior::SMOOTH

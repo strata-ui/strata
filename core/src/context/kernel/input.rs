@@ -91,10 +91,6 @@ pub(super) type Pointers = HashMap<u32, PointerState>;
 /// Click distance limits of spec 13.2 in logical px.
 const CLICK_SLOP_MOUSE: f32 = 4.0;
 const CLICK_SLOP_TOUCH: f32 = 10.0;
-/// System settings for the click count (headless values of `SYSTEM_SETTINGS`).
-const DOUBLE_CLICK_MS: f64 = 500.0;
-const DOUBLE_CLICK_DISTANCE: f32 = 4.0;
-
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -723,12 +719,13 @@ impl Kernel {
         };
         if let Some(node) = same(self, event_mask::CLICK) {
             let now = self.now_ms();
+            let (double_ms, double_px) = self.double_click();
             let state = self.pointers.entry(id).or_default();
             let count = match state.last_click {
                 Some(last)
                     if last.node == node
-                        && now - last.time_ms <= DOUBLE_CLICK_MS
-                        && distance(last.position, input.position) <= DOUBLE_CLICK_DISTANCE =>
+                        && now - last.time_ms <= double_ms
+                        && distance(last.position, input.position) <= double_px =>
                 {
                     last.count + 1
                 }
