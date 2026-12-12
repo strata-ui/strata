@@ -13,7 +13,7 @@ use crate::parser::Record;
 use crate::scene::{Shape, apply, fit_radii, inner, invert, transform};
 use crate::schema::enums::{
     activate_source, cursor, event_mask, host_pointer_kind, mouse_button, overflow, pointer_events,
-    pointer_type, state_mask,
+    pointer_type, state_mask, sticky,
 };
 use crate::schema::{NodeId, StateMask, event_type, prop};
 
@@ -183,7 +183,7 @@ impl Kernel {
         let layout = self.layout.get()?.as_ref()?;
         let window = root;
         let mut hit = None;
-        let mut kids: Vec<(i32, u32)> = Vec::new();
+        let mut kids: Vec<((i32, bool), u32)> = Vec::new();
         // walked in paint order, the last hit is topmost; each node gets the point in the
         // coordinates of its parent, before its own transform
         let mut stack = vec![(window, p)];
@@ -236,11 +236,16 @@ impl Kernel {
                     continue;
                 }
             }
-            // spec 11.8: paint order is tree order, stably reordered by z_index
+            // spec 11.8: paint order is tree order, stably reordered by z_index; spec 11.5:
+            // sticky nodes lie above their siblings of the same z_index
             kids.clear();
             kids.extend(self.nodes.children(slot).map(|c| {
                 let z = self.words(c, prop::Z_INDEX)[0];
-                (i32::from_ne_bytes(z.to_ne_bytes()), self.nodes.id(c).0)
+                let stuck = self.words(c, prop::STICKY)[0] != sticky::NONE;
+                (
+                    (i32::from_ne_bytes(z.to_ne_bytes()), stuck),
+                    self.nodes.id(c).0,
+                )
             }));
             kids.sort_by_key(|(z, _)| *z);
             stack.extend(kids.iter().rev().map(|(_, c)| (*c, p)));

@@ -12,7 +12,7 @@ pub mod virtual_list;
 use taffy as tf;
 
 use crate::nodes::{IdMap, IdSet};
-use crate::schema::NodeType;
+use crate::schema::{NodeType, prop};
 
 /// What layout reads from the node tree; implemented by the context (architecture.md: layout
 /// sits below the context and sees it only through this trait).
@@ -23,6 +23,12 @@ pub trait Source {
     fn children(&self, id: u32) -> Vec<u32>;
     /// Effective value of a fixed-size property (spec 07.1).
     fn fixed(&self, id: u32, prop: u16) -> [u32; 4];
+    /// Effective value of a data property (spec 04.4), empty when not set; layout reads the
+    /// grid track lists with it.
+    fn data(&self, id: u32, prop: u16) -> Vec<u8> {
+        let _ = (id, prop);
+        Vec::new()
+    }
     /// Content size of a leaf with content of its own (text), with lines broken at `width`
     /// (`None` = no limit, `Some(0.0)` = min-content); `None` for leaves without content.
     fn measure(&self, id: u32, width: Option<f32>) -> Option<[f32; 2]>;
@@ -224,6 +230,11 @@ pub struct Layout {
     depths: IdMap<u32, usize>,
     /// Each placed overlay's input and resolved anchor at its last pass.
     overlays: IdMap<u32, (overlay::OverlayRoot, Rect)>,
+    /// Nodes whose minimum or maximum size is `min_content` or `max_content`: the units of
+    /// `min_width`, `min_height`, `max_width` and `max_height`.
+    keywords: IdMap<u32, [u32; 4]>,
+    /// Sticky nodes (spec 11.5): edge and distance.
+    sticky: IdMap<u32, (u32, f32)>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -251,6 +262,8 @@ impl Default for Layout {
             visits: 0,
             depths: IdMap::default(),
             overlays: IdMap::default(),
+            keywords: IdMap::default(),
+            sticky: IdMap::default(),
         }
     }
 }
@@ -271,6 +284,21 @@ impl Layout {
         self.windows.remove(&id);
         self.scrolls.remove(&id);
         self.virtuals.remove(&id);
+        self.keywords.remove(&id);
+        self.sticky.remove(&id);
+    }
+
+    /// Remembers what of node `id`'s style layout handles beside Taffy: intrinsic size
+    /// keywords and sticky positioning.
+    fn note(&mut self, src: &impl Source, id: u32) {
+        match style::keywords(src, id) {
+            Some(units) => self.keywords.insert(id, units),
+            None => self.keywords.remove(&id),
+        };
+        match style::sticky_of(src, id) {
+            Some(s) => self.sticky.insert(id, s),
+            None => self.sticky.remove(&id),
+        };
     }
 
     /// Forgets the measured row sizes of a virtual list (`RESET` on `virtual_count`).
@@ -293,6 +321,7 @@ impl Layout {
         if let Some(&n) = self.map.get(&id) {
             let _ = self.tree.set_style(n, style::of(src, id));
             self.touched.insert(n);
+            self.note(src, id);
         }
     }
 
@@ -309,6 +338,15 @@ impl Layout {
         if style::patch(src, id, &mut patched, props) {
             let _ = self.tree.set_style(n, patched);
             self.touched.insert(n);
+            // only the size limits can bring or drop a keyword; sticky reads the node whole
+            if props.iter().any(|p| {
+                matches!(
+                    *p,
+                    prop::MIN_WIDTH | prop::MIN_HEIGHT | prop::MAX_WIDTH | prop::MAX_HEIGHT
+                )
+            }) {
+                self.note(src, id);
+            }
         } else {
             self.restyle(src, id);
         }
@@ -379,6 +417,7 @@ impl Layout {
             .ok()?;
         self.map.insert(id, n);
         self.touched.insert(n);
+        self.note(src, id);
         Some(n)
     }
 
@@ -449,6 +488,7 @@ impl Layout {
             }
         }
         self.touched.clear();
+        self.resolve_keywords(src, |n| on_path.contains_key(&n));
         let path_depth = on_path.values().copied().max().unwrap_or(0);
         let mut changed = Vec::new();
         let mut visited = IdSet::default();
@@ -549,10 +589,33 @@ impl Layout {
         let Some(top) = self.ensure(src, root) else {
             return;
         };
+        // nodes created just now are on no path yet; nothing else reads `touched` in the pass
+        if !self.keywords.is_empty() {
+            let fresh: IdSet<tf::NodeId> = self.touched.drain().collect();
+            self.resolve_keywords(src, |n| fresh.contains(&n));
+        }
         if !resized && !on_path.contains_key(&top) {
             return;
         }
         let mut root_style = style::of(src, root);
+        // resolve_keywords put lengths for `min_content` and `max_content` on the root;
+        // style::of has none for them, so they are kept
+        if let (Some(units), Ok(current)) = (self.keywords.get(&root), self.tree.style(top)) {
+            use crate::schema::enums::unit;
+            let keyword = |u: u32| matches!(u, unit::MIN_CONTENT | unit::MAX_CONTENT);
+            if keyword(units[0]) {
+                root_style.min_size.width = current.min_size.width;
+            }
+            if keyword(units[1]) {
+                root_style.min_size.height = current.min_size.height;
+            }
+            if keyword(units[2]) {
+                root_style.max_size.width = current.max_size.width;
+            }
+            if keyword(units[3]) {
+                root_style.max_size.height = current.max_size.height;
+            }
+        }
         let available = if let (Some(o), Some(anchor)) = (overlay, anchor) {
             // spec 16.5 step 4: an overlay sizes itself by its content, at most the area
             let limit = |d: tf::LengthPercentageAuto, v: f32| {
@@ -658,7 +721,10 @@ impl Layout {
                 bor.bottom,
             ];
             let old = self.placed.get(&id).copied();
-            if !(parent_moved || resized || on_path.contains_key(&node))
+            // a sticky node depends on its scroll ancestor and its parent, so it is placed again
+            // whenever it is reached
+            let sticky = self.sticky.get(&id).copied();
+            if !(parent_moved || resized || on_path.contains_key(&node) || sticky.is_some())
                 && old.is_some_and(|p| bits(&p.geometry) == bits(&geometry))
             {
                 continue;
@@ -672,7 +738,11 @@ impl Layout {
                 self.unplace(node);
                 continue;
             }
-            let origin = [parent[0] + x, parent[1] + y];
+            let mut origin = [parent[0] + x, parent[1] + y];
+            if let Some(stick) = sticky {
+                let shift = self.sticky_shift(src, node, origin, lay, stick);
+                origin = [origin[0] + shift[0], origin[1] + shift[1]];
+            }
             let rect = snap(origin[0], origin[1], lay.size.width, lay.size.height, scale);
             // a new scale factor (a node moved between windows) snaps the subtree again
             let moved = old.is_none_or(|p| {
@@ -702,7 +772,7 @@ impl Layout {
             // spec 11: with right to left a horizontal scroll area starts at the right; its
             // position counts leftwards from there
             let rtl = src.scroll_offset(id).is_some()
-                && src.fixed(id, crate::schema::prop::LAYOUT_DIRECTION)[0]
+                && src.fixed(id, prop::LAYOUT_DIRECTION)[0]
                     == crate::schema::enums::layout_direction::RTL;
             let scroll = src.scroll_offset(id).map(|want| {
                 let (max, anchor) = match &virtual_list {
@@ -785,6 +855,132 @@ impl Layout {
         };
     }
 
+    /// spec 11.5: how far a sticky node at `origin` moves to stay at its edge of the nearest
+    /// `scroll` ancestor's padding box, at most so far that its margin box stays inside its
+    /// parent's content box (a parent that is the scroll node itself does not limit it: its
+    /// content scrolls). Without a scroll ancestor nothing moves.
+    fn sticky_shift(
+        &self,
+        src: &impl Source,
+        node: tf::NodeId,
+        origin: [f32; 2],
+        lay: &tf::Layout,
+        (edge, offset): (u32, f32),
+    ) -> [f32; 2] {
+        use crate::schema::enums::sticky;
+        let parent = self.tree.parent(node);
+        let mut cur = parent;
+        let port = loop {
+            let Some(n) = cur else {
+                return [0.0; 2];
+            };
+            if let Some(&id) = self.tree.get_node_context(n)
+                && src.node_type(id) == Some(NodeType::Scroll)
+                && let Some(p) = self.placed.get(&id)
+            {
+                // the padding box: border box less the border
+                let g = p.geometry;
+                break [
+                    p.origin[0] + g[8],
+                    p.origin[1] + g[10],
+                    p.origin[0] + g[2] - g[9],
+                    p.origin[1] + g[3] - g[11],
+                ];
+            }
+            cur = self.tree.parent(n);
+        };
+        let limits = parent
+            .filter(|p| Some(*p) != cur)
+            .and_then(|p| self.tree.get_node_context(p))
+            .and_then(|id| self.placed.get(id))
+            .map(|p| {
+                [
+                    p.content.x,
+                    p.content.y,
+                    p.content.x + p.content.width,
+                    p.content.y + p.content.height,
+                ]
+            });
+        let m = lay.margin;
+        let (w, h) = (lay.size.width, lay.size.height);
+        let (start, end, size, margins, axis) = match edge {
+            sticky::TOP | sticky::BOTTOM => (port[1], port[3], h, (m.top, m.bottom), 1),
+            _ => (port[0], port[2], w, (m.left, m.right), 0),
+        };
+        let at = origin[axis];
+        let shift = if matches!(edge, sticky::TOP | sticky::LEFT) {
+            // pushed forward up to the parent's far edge
+            let room = limits.map_or(f32::INFINITY, |l| l[axis + 2] - (at + size + margins.1));
+            (start + offset - at).min(room).max(0.0)
+        } else {
+            // pulled back down to the parent's near edge
+            let room = limits.map_or(f32::NEG_INFINITY, |l| l[axis] - (at - margins.0));
+            (end - offset - (at + size)).max(room).min(0.0)
+        };
+        let mut out = [0.0; 2];
+        if shift.is_finite() {
+            out[axis] = shift;
+        }
+        out
+    }
+
+    /// Resolves `min_content` and `max_content` in the minimum and maximum sizes of the nodes
+    /// that are `due` (on the path of this pass's changes, or new) (spec 04.2): Taffy has no such
+    /// keywords there, so each is measured on a copy of its subtree and gets the length.
+    /// Deepest first, so a measured node's copy holds the resolved sizes of its descendants. A
+    /// height uses the content height at the max-content width.
+    fn resolve_keywords(&mut self, src: &impl Source, due: impl Fn(tf::NodeId) -> bool) {
+        let mut due: Vec<(usize, u32, tf::NodeId)> = self
+            .keywords
+            .keys()
+            .filter_map(|id| {
+                let n = *self.map.get(id)?;
+                due(n).then(|| {
+                    let depth =
+                        std::iter::successors(self.tree.parent(n), |p| self.tree.parent(*p))
+                            .count();
+                    (depth, *id, n)
+                })
+            })
+            .collect();
+        due.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (_, id, n) in due {
+            let (Some(&units), Ok(current)) = (self.keywords.get(&id), self.tree.style(n)) else {
+                continue;
+            };
+            let mut style = current.clone();
+            // the content alone: the node's own sizes do not count
+            let mut own = style.clone();
+            own.size = tf::Size::auto();
+            own.min_size = tf::Size::auto();
+            own.max_size = tf::Size::auto();
+            let Some([min, max, height]) = self.measure_copy(src, n, own, f32::INFINITY) else {
+                continue;
+            };
+            let pick = |u: u32, current: tf::LengthPercentageAuto, width: bool| {
+                use crate::schema::enums::unit;
+                let v = match (u, width) {
+                    (unit::MIN_CONTENT, true) => min,
+                    (unit::MAX_CONTENT, true) => max,
+                    (unit::MIN_CONTENT | unit::MAX_CONTENT, false) => height,
+                    _ => return current,
+                };
+                tf::LengthPercentageAuto::length(v)
+            };
+            style.min_size = tf::Size {
+                width: pick(units[0], style.min_size.width, true),
+                height: pick(units[1], style.min_size.height, false),
+            };
+            style.max_size = tf::Size {
+                width: pick(units[2], style.max_size.width, true),
+                height: pick(units[3], style.max_size.height, false),
+            };
+            if &style != current {
+                let _ = self.tree.set_style(n, style);
+            }
+        }
+    }
+
     /// The snapped border box of a node from the last pass, in window coordinates.
     pub fn rect(&self, id: u32) -> Option<Rect> {
         self.placed.get(&id).map(|p| p.rect)
@@ -803,6 +999,19 @@ impl Layout {
     pub fn content_size(&self, src: &impl Source, id: u32, width: f32) -> Option<[f32; 3]> {
         let &node = self.map.get(&id)?;
         self.placed.get(&id)?;
+        // the node itself as its properties say, not as its parent or window sized it
+        self.measure_copy(src, node, style::of(src, id), width)
+    }
+
+    /// Min-content width, max-content width and the height at `width` (infinite: no limit) of
+    /// a copy of `node`'s subtree with `root_style` as the node's style.
+    fn measure_copy(
+        &self,
+        src: &impl Source,
+        node: tf::NodeId,
+        root_style: tf::Style,
+        width: f32,
+    ) -> Option<[f32; 3]> {
         // the subtree in breadth-first order: node, depth, and where its children start
         let mut order: Vec<(tf::NodeId, usize, std::ops::Range<usize>)> = vec![(node, 0, 0..0)];
         let mut i = 0;
@@ -821,10 +1030,10 @@ impl Layout {
         scratch.disable_rounding();
         // the copy of each entry of `order`, made children first
         let mut copies: Vec<Option<tf::NodeId>> = vec![None; order.len()];
+        let mut root_style = Some(root_style);
         for (index, (n, _, kids)) in order.iter().enumerate().rev() {
-            // the node itself as its properties say, not as its parent or window sized it
             let style = if *n == node {
-                style::of(src, id)
+                root_style.take()?
             } else {
                 self.tree.style(*n).ok()?.clone()
             };

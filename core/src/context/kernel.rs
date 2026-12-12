@@ -153,6 +153,11 @@ fn data_diag(e: DataError, node: u32, what: &str) -> Diagnostic {
             node,
             format!("node {node}: {what} exceeds a limit of spec 05.7"),
         ),
+        DataError::Invalid => diag(
+            D::InvalidValue,
+            node,
+            format!("node {node}: {what} holds a value or unit that is not allowed there"),
+        ),
     }
 }
 
@@ -1260,6 +1265,12 @@ impl Kernel {
                 if !bytes.is_empty() {
                     formats::validate(format, bytes, batch.data_area())
                         .map_err(|e| data_diag(e, r.node, info.name))?;
+                }
+                // CSS: implicit tracks are single sizes, never an automatic repetition
+                if matches!(r.prop, prop::GRID_AUTO_COLUMNS | prop::GRID_AUTO_ROWS)
+                    && formats::has_repeat(bytes)
+                {
+                    return Err(data_diag(DataError::Invalid, r.node, info.name));
                 }
             }
             _ => return Err(value_diag(ValueError::WrongCommand, r.node, info)),

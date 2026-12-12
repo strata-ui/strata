@@ -135,6 +135,15 @@ impl Kernel {
                 .map_or([0.0; 2], |img| [img.width as f32, img.height as f32]);
             return Some(size);
         }
+        // spec 11.3: a path has the size of its `view_box`, otherwise of its bounds
+        if self.nodes.node_type(slot) == Some(NodeType::Path) {
+            let [_, _, w, h] = self.words(slot, prop::VIEW_BOX).map(f32::from_bits);
+            if w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite() {
+                return Some([w, h]);
+            }
+            let data = self.text(slot, prop::PATH_DATA);
+            return Some(crate::render::path_size(&data).unwrap_or([0.0; 2]));
+        }
         // spec 11.3: an input is 200 px wide and one line high, three with `multiline`
         if self.nodes.node_type(slot) == Some(NodeType::Input) {
             let style = self.text_style(slot);

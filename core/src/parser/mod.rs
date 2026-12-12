@@ -112,6 +112,9 @@ pub enum DataError {
     InvalidUtf8,
     /// A limit of spec 05.7 is exceeded (`LIMIT_EXCEEDED`).
     Limit,
+    /// The structure is sound, but a value in it is not allowed, such as a unit spec 04.2
+    /// does not allow there (`INVALID_VALUE`).
+    Invalid,
 }
 
 /// One 32-byte command record (spec 03.3).

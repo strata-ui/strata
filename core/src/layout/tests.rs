@@ -10,6 +10,7 @@ type TestNode = (NodeType, Vec<u32>, HashMap<u16, [u32; 4]>);
 #[derive(Default)]
 struct Tree {
     nodes: HashMap<u32, TestNode>,
+    data: HashMap<(u32, u16), Vec<u8>>,
 }
 
 impl Tree {
@@ -42,6 +43,10 @@ impl Source for Tree {
 
     fn measure(&self, _: u32, _: Option<f32>) -> Option<[f32; 2]> {
         None
+    }
+
+    fn data(&self, id: u32, p: u16) -> Vec<u8> {
+        self.data.get(&(id, p)).cloned().unwrap_or_default()
     }
 
     fn fixed(&self, id: u32, p: u16) -> [u32; 4] {
@@ -467,5 +472,86 @@ fn patching_a_style_equals_reading_it_whole() {
             !style::patch(&t, 1, &mut style, &[p]),
             "0x{p:04x} reads the node whole"
         );
+    }
+}
+
+/// Track lists that never passed `SET_DATA` (template parameters, template values) reach
+/// layout unchecked; one with a NaN, negative or not allowed track counts as empty (rule N6).
+#[test]
+fn unchecked_track_lists_are_ignored() {
+    let entry = |kind: u32, v1: f32, u1: u32, v2: f32, u2: u32| {
+        let mut b = Vec::new();
+        for w in [1, kind, v1.to_bits(), u1, v2.to_bits(), u2] {
+            b.extend(w.to_le_bytes());
+        }
+        b
+    };
+    for bytes in [
+        entry(0, f32::NAN, enums::unit::PX, 0.0, 0),
+        entry(0, -2.0, enums::unit::FR, 0.0, 0),
+        entry(1, 10.0, enums::unit::PX, f32::INFINITY, enums::unit::FR),
+        entry(3, 0.0, enums::unit::AUTO, 1.0, enums::unit::FR),
+        entry(0, 5.0, enums::unit::NONE, 0.0, 0),
+    ] {
+        let mut t = Tree::default();
+        t.node(1, NodeType::Window, &[2])
+            .node(2, NodeType::Box, &[3])
+            .node(3, NodeType::Box, &[]);
+        t.set(2, prop::DISPLAY, [enums::display::GRID, 0, 0, 0]);
+        for p in [
+            prop::GRID_TEMPLATE_COLUMNS,
+            prop::GRID_TEMPLATE_ROWS,
+            prop::GRID_AUTO_COLUMNS,
+            prop::GRID_AUTO_ROWS,
+        ] {
+            t.data.insert((2, p), bytes.clone());
+        }
+        let style = style::of(&t, 2);
+        assert!(style.grid_template_columns.is_empty(), "{bytes:?}");
+        assert!(style.grid_template_rows.is_empty());
+        assert!(style.grid_auto_columns.is_empty());
+        assert!(style.grid_auto_rows.is_empty());
+        let mut l = Layout::default();
+        l.pass(&t, &[(1, [100.0, 100.0], 1.0)]);
+        let r = l.rect(3).expect("laid out");
+        assert!(r.width.is_finite() && r.height.is_finite());
+    }
+}
+
+/// An overlay root keeps the length its `max_width: min_content` resolves to; the area does
+/// not replace it (spec 04.2, 16.5 step 4).
+#[test]
+fn an_overlay_root_keeps_its_keyword_limit() {
+    let mut t = Tree::default();
+    t.node(1, NodeType::Window, &[])
+        .node(10, NodeType::Box, &[11])
+        .node(11, NodeType::Box, &[12, 13])
+        .node(12, NodeType::Box, &[])
+        .node(13, NodeType::Box, &[]);
+    t.set(10, prop::MAX_WIDTH, [0, enums::unit::MIN_CONTENT, 0, 0])
+        .set(11, prop::FLEX_WRAP, [enums::flex_wrap::WRAP, 0, 0, 0]);
+    for id in [12, 13] {
+        t.px(id, prop::WIDTH, 30.0).px(id, prop::HEIGHT, 5.0).set(
+            id,
+            prop::FLEX_SHRINK,
+            [0, 0, 0, 0],
+        );
+    }
+    let area = rect(0.0, 0.0, 200.0, 100.0);
+    let overlays = [overlay::OverlayRoot {
+        root: 10,
+        scale: 1.0,
+        anchor: overlay::Anchor::Rect(rect(0.0, 0.0, 0.0, 0.0)),
+        placement: enums::placement::BOTTOM_START,
+        offset: [0.0, 0.0],
+        flip: false,
+        match_width: false,
+        area,
+    }];
+    let mut l = Layout::default();
+    for _ in 0..2 {
+        l.pass_with(&t, &[(1, [200.0, 100.0], 1.0)], &overlays);
+        // min-content 30: the row wraps; the area alone would allow its 60 px max-content
+        assert_eq!(l.rect(10).map(|r| [r.width, r.height]), Some([30.0, 10.0]));
     }
 }

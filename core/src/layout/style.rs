@@ -6,9 +6,10 @@ use taffy as tf;
 use tf::style_helpers::{line, span};
 
 use super::Source;
+use crate::parser::formats::{Track, track_kind, tracks};
 use crate::schema::enums::{
     align_content, align_items, align_self, display, flex_direction, flex_wrap, grid_auto_flow,
-    justify_content, layout_direction, overflow, position, scroll_axis, unit,
+    justify_content, layout_direction, overflow, position, scroll_axis, sticky, unit,
 };
 use crate::schema::{NodeType, prop};
 
@@ -109,6 +110,114 @@ impl<'a, S: Source> Reader<'a, S> {
         self.len(p).non_negative()
     }
 
+    /// One side of a grid track (spec 04.4 `TrackList`), with `em` turned into px; an `em`
+    /// size that overflows f32 becomes `auto`.
+    fn breadth(&self, (value, u): (f32, u32)) -> Len {
+        if u == unit::EM {
+            let px = value * self.em();
+            Len {
+                value: if px.is_finite() { px } else { 0.0 },
+                unit: if px.is_finite() { unit::PX } else { unit::AUTO },
+            }
+        } else {
+            Len { value, unit: u }
+        }
+    }
+
+    /// The minimum of a track: a length, a percentage or a keyword; anything else is `auto`.
+    fn track_min(&self, side: (f32, u32)) -> tf::MinTrackSizingFunction {
+        let len = self.breadth(side);
+        match len.unit {
+            unit::PX => tf::MinTrackSizingFunction::length(len.value),
+            unit::PERCENT => tf::MinTrackSizingFunction::percent(len.value / 100.0),
+            unit::MIN_CONTENT => tf::MinTrackSizingFunction::min_content(),
+            unit::MAX_CONTENT => tf::MinTrackSizingFunction::max_content(),
+            _ => tf::MinTrackSizingFunction::auto(),
+        }
+    }
+
+    /// The maximum of a track: [`Reader::track_min`] plus `fr`.
+    fn track_max(&self, side: (f32, u32)) -> tf::MaxTrackSizingFunction {
+        let len = self.breadth(side);
+        match len.unit {
+            unit::PX => tf::MaxTrackSizingFunction::length(len.value),
+            unit::PERCENT => tf::MaxTrackSizingFunction::percent(len.value / 100.0),
+            unit::MIN_CONTENT => tf::MaxTrackSizingFunction::min_content(),
+            unit::MAX_CONTENT => tf::MaxTrackSizingFunction::max_content(),
+            unit::FR => tf::MaxTrackSizingFunction::fr(len.value),
+            _ => tf::MaxTrackSizingFunction::auto(),
+        }
+    }
+
+    /// The sizing function of one entry; an automatic repetition gives its repeated track.
+    fn track(&self, t: Track) -> tf::TrackSizingFunction {
+        match t.kind {
+            // CSS: a single `fr` track is `minmax(auto, fr)`
+            track_kind::SINGLE if t.min.1 == unit::FR => tf::TrackSizingFunction {
+                min: tf::MinTrackSizingFunction::auto(),
+                max: self.track_max(t.min),
+            },
+            track_kind::SINGLE => tf::TrackSizingFunction {
+                min: self.track_min(t.min),
+                max: self.track_max(t.min),
+            },
+            track_kind::FIT_CONTENT => {
+                let limit = self.breadth(t.max);
+                tf::TrackSizingFunction {
+                    min: tf::MinTrackSizingFunction::auto(),
+                    max: if limit.unit == unit::PERCENT {
+                        tf::MaxTrackSizingFunction::fit_content_percent(limit.value / 100.0)
+                    } else {
+                        tf::MaxTrackSizingFunction::fit_content_px(limit.value)
+                    },
+                }
+            }
+            _ => tf::TrackSizingFunction {
+                min: self.track_min(t.min),
+                max: self.track_max(t.max),
+            },
+        }
+    }
+
+    /// The entries of a `TrackList` property, at most [`MAX_GRID_LINE`] of them; a list that
+    /// breaks the rules of spec 04.4 (data that did not pass `SET_DATA`) counts as empty.
+    fn tracks(&self, p: u16) -> Vec<Track> {
+        let mut list = tracks(&self.src.data(self.id, p));
+        list.truncate(MAX_GRID_LINE.unsigned_abs() as usize);
+        list
+    }
+
+    /// `grid_template_columns` or `grid_template_rows` (spec 11.2).
+    fn template<T: tf::CheapCloneStr>(&self, p: u16) -> Vec<tf::GridTemplateComponent<T>> {
+        self.tracks(p)
+            .into_iter()
+            .map(|t| match t.kind {
+                track_kind::AUTO_FILL | track_kind::AUTO_FIT => {
+                    tf::GridTemplateComponent::Repeat(tf::GridTemplateRepetition {
+                        count: if t.kind == track_kind::AUTO_FILL {
+                            tf::RepetitionCount::AutoFill
+                        } else {
+                            tf::RepetitionCount::AutoFit
+                        },
+                        tracks: vec![self.track(t)],
+                        line_names: Vec::new(),
+                    })
+                }
+                _ => tf::GridTemplateComponent::Single(self.track(t)),
+            })
+            .collect()
+    }
+
+    /// `grid_auto_columns` or `grid_auto_rows`; a repetition is not allowed there (the kernel
+    /// rejects it) and is skipped.
+    fn auto_tracks(&self, p: u16) -> Vec<tf::TrackSizingFunction> {
+        self.tracks(p)
+            .into_iter()
+            .filter(|t| t.kind < track_kind::AUTO_FILL)
+            .map(|t| self.track(t))
+            .collect()
+    }
+
     fn rect<T>(&self, props: [u16; 4], map: impl Fn(Len) -> T) -> tf::Rect<T> {
         let [top, right, bottom, left] = props.map(|p| map(self.len(p)));
         tf::Rect {
@@ -168,8 +277,8 @@ fn align_lines(value: u32) -> tf::AlignContent {
     }
 }
 
-/// Grid lines and spans beyond this are clamped; grid tracks are not supported yet and Taffy
-/// would create one implicit track per line (rule N6: bounded work for any input).
+/// Grid lines and spans beyond this are clamped, as are the entries of a track list; Taffy
+/// creates one implicit track per line (rule N6: bounded work for any input).
 const MAX_GRID_LINE: i32 = 1000;
 
 /// spec 04.1 `gridline`: start line, end line, span; 0 = auto, a span wins over the end line.
@@ -356,6 +465,37 @@ fn flex_and_grid<S: Source>(r: &Reader<'_, S>, style: &mut tf::Style) {
     };
     style.grid_column = placement(r.src.fixed(r.id, prop::GRID_COLUMN));
     style.grid_row = placement(r.src.fixed(r.id, prop::GRID_ROW));
+    // spec 11.2: tracks only matter to a grid container
+    if style.display == tf::Display::Grid {
+        style.grid_template_columns = r.template(prop::GRID_TEMPLATE_COLUMNS);
+        style.grid_template_rows = r.template(prop::GRID_TEMPLATE_ROWS);
+        style.grid_auto_columns = r.auto_tracks(prop::GRID_AUTO_COLUMNS);
+        style.grid_auto_rows = r.auto_tracks(prop::GRID_AUTO_ROWS);
+    }
+}
+
+/// The units of `min_width`, `min_height`, `max_width` and `max_height` of node `id` when one
+/// of them is `min_content` or `max_content` (spec 04.2), which Taffy does not resolve there;
+/// layout measures the node and sets lengths instead.
+pub(super) fn keywords(src: &impl Source, id: u32) -> Option<[u32; 4]> {
+    let units = [
+        prop::MIN_WIDTH,
+        prop::MIN_HEIGHT,
+        prop::MAX_WIDTH,
+        prop::MAX_HEIGHT,
+    ]
+    .map(|p| src.fixed(id, p)[1]);
+    units
+        .iter()
+        .any(|u| matches!(*u, unit::MIN_CONTENT | unit::MAX_CONTENT))
+        .then_some(units)
+}
+
+/// spec 11.5: the edge node `id` sticks to and its distance, `None` when it does not stick.
+pub(super) fn sticky_of(src: &impl Source, id: u32) -> Option<(u32, f32)> {
+    let edge = src.fixed(id, prop::STICKY)[0];
+    let offset = f32::from_bits(src.fixed(id, prop::STICKY_OFFSET)[0]);
+    (edge != sticky::NONE).then_some((edge, if offset.is_finite() { offset } else { 0.0 }))
 }
 
 fn overflow_of<S: Source>(r: &Reader<'_, S>, node_type: Option<NodeType>, style: &mut tf::Style) {
