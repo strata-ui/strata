@@ -94,7 +94,7 @@ pub(super) fn watch(wake: super::Waker) {
     #[cfg(target_os = "windows")]
     windows_impl::watch(wake);
     #[cfg(not(target_os = "windows"))]
-    let _ = wake;
+    drop(wake);
 }
 
 /// Stops waking the context that called [`watch`].
